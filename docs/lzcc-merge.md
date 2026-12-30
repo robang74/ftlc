@@ -714,3 +714,150 @@ The desired long-term arrangement is a relatively small divergence from upstream
 **The success criterion is not that LZCC 0.5.5 code survives inside FTLC 0.5.7. It is that the resulting LZCC continues to provide its original capabilities while benefiting from FTLC's subsequent development.**
 
 That is the objective future upgrade agents should preserve.
+
+---
+---
+
+## Continue the merge with v0.5.7 or finish with the v0.5.8?
+
+The live repository differs slightly from the state recorded in our previous session:
+
+| Branch   | Current head |
+| -------- | ------------ |
+| `master` | `b4d0130`    |
+| `devel`  | `2899a0a`    |
+| `lzcc`   | `9747c94`    |
+
+`devel` is five commits ahead of `master`, with no commits behind it. The unfinished port is therefore still isolated from `master` and `lzcc`.
+
+The significant discovery is that the upstream `v0.5.8` commit you linked, `5028e2f`, has `b4d0130`**—the exact current&#x20;**`robang74/ftlc`**&#x20;master head—as its parent**. In other words, upstream `0.5.8` is a direct continuation of the foundation already present in your repository, not a release based on some unrelated later history.
+
+That changes the decision materially: we may be able to move the unfinished port to the newer baseline without first importing `0.5.8` into `master`. I’ll check the actual `0.5.8` change set and the current `devel` documentation before making the recommendation.
+
+## **Recommendation: move the integration baseline to FTLC 0.5.8 now**
+
+I would **not spend time completing the 0.5.7 port first and then immediately upgrade it**. I recommend incorporating `0.5.8` into the integration work now, while preserving the existing `devel` history and treating the current port as unfinished.
+
+There are three reasons.
+
+### **1. The 0.5.8 update is directly relevant to LZCC**
+
+The upstream release was published on December 30, 2026. Its notes identify several changes that matter particularly to this port:
+
+- Experimental shared-library loading through `dlopen`, `dlsym`, `dlclose`, `dlerror` and `dladdr`.
+- Callbacks from loaded libraries into the application, including a new function-pointer conversion builtin.
+- Improved handling of calls into external code and their arguments and return values.
+- More precise ownership of static variables, local classes, lambdas and function-template addresses across multiple translation units.
+- C++ library improvements involving `std::flat_map` and `std::flat_set`.
+
+These are not peripheral improvements. They overlap with LZCC's shared-library integration, native ABI interoperability, function-pointer bridging and multi-translation-unit processing. [Upstream 0.5.8 release notes](https://github.com/rysana-os/ftlc/releases/tag/0.5.8?utm_source=chatgpt.com).
+
+### **2. There is substantial source-level overlap**
+
+I compared the changes between `master` and `devel` with the upstream `0.5.8` commit.
+
+DEVEL vs MASTER
+
+# **5**
+
+commits ahead
+
+UPSTREAM 0.5.8 vs MASTER
+
+# **1**
+
+commit ahead
+
+# **29**
+
+**Changed paths shared by the two developments**
+
+21 are compiler source files; the others include documentation and release workflow files.
+
+Some important overlaps include:
+
+| Area                      | Shared files                                                |
+| ------------------------- | ----------------------------------------------------------- |
+| Function pointers and ABI | `src/front/sema_funcptr.cpp`                                |
+| Driver                    | `src/driver/main.cpp`                                       |
+| Architecture              | `src/arch/x64/codegen.cpp`, `src/arch/a64/codegen.cpp`      |
+| Parsing                   | `src/front/parser_impl.h`, `parser.cpp`, `parse_exprs.cpp`  |
+| Semantic analysis         | `src/front/sema_library.cpp`                                |
+| Backend and IR            | `src/backend/backend.h`, `src/ir/ir.h`, `src/ir/inline.cpp` |
+
+The particularly important collision is `sema_funcptr.cpp`: LZCC has substantial changes there, and upstream 0.5.8 also makes a substantial change. The driver and both architecture backends are also affected.
+
+That means finishing the 0.5.7 port and then importing 0.5.8 would require revisiting exactly the same delicate areas. Resolving those differences once, against 0.5.8, is the more economical engineering path.
+
+### **3. The Git history makes the transition straightforward**
+
+The most useful finding is that upstream commit `5028e2f` has this parent:
+
+`b4d0130073301882fcef1bbd54048f210fa94761`
+
+That is exactly the current `robang74/ftlc` `master` head.
+
+So the history is particularly clean:
+
+```plaintext
+                    b4d0130
+                  FTLC 0.5.7
+                   /      \
+                  /        \
+             devel          upstream 0.5.8
+               |                  |
+       LZCC integration        5028e2f
+               |
+          current WIP
+```
+
+We do not need to import 0.5.8 into `master` first. We can integrate that upstream commit into the development work while leaving `master` and `lzcc` untouched.
+
+## **Is the previous merge report reliable enough?**
+
+Yes, as an engineering guide. The report currently present at [`docs/lzcc-merge.md`](https://github.com/robang74/ftlc/blob/devel/docs/lzcc-merge.md?utm_source=chatgpt.com) contains useful information that I would retain:
+
+- The intended two compiler personalities.
+- The distinction between native C ABI interoperability and full C++ ABI compatibility.
+- The parser, semantic-analysis, translation-unit and backend integration areas.
+- The need to preserve newer upstream mechanisms while adapting LZCC functionality.
+- A reasonable dependency-oriented order for carrying out the port.
+- The integration and regression-test checklist.
+
+The report is useful because it records the *intent* behind the integration, not just a collection of changed files.
+
+However, I would make one qualification explicit: **the report is not evidence that the integrated features have been successfully tested.** I found no GitHub Actions workflow run for the WIP commit's push event. That does not rule out local testing, but I cannot verify it from the repository's available CI history.
+
+I would also update the report's baseline from 0.5.7 to 0.5.8, and clearly distinguish work already integrated from work merely brought into the source tree but still awaiting validation.
+
+## **Proposed way forward**
+
+I would use the following approach:
+
+1. Preserve the current `devel` head, `2899a0a`, as an immutable recovery point. Do not rewrite or discard its WIP history.
+2. Integrate upstream commit `5028e2f` into a separate working line based on the existing `devel` work. Keep the merge ancestry visible.
+3. Resolve the overlapping compiler changes, paying particular attention to function-pointer bridging, translation-unit handling, native objects, driver dispatch and both architecture backends.
+4. Update the integration report to describe FTLC 0.5.8 as the new foundation.
+5. Continue publishing incremental WIP commits to the development line.
+6. Build and test both personalities and the additional LZCC capabilities. Do not label the port complete merely because the merge is clean.
+
+The key is to avoid treating the 0.5.8 changes as something to copy wholesale. Some upstream improvements may already solve problems LZCC previously implemented itself. In those cases, the preferred result is to preserve the LZCC capability using the newer upstream mechanism.
+
+**I would leave&#x20;**`master`**&#x20;at 0.5.7 and&#x20;**`lzcc`**&#x20;at 0.5.5 throughout this work.** No branch needs to be moved or rewritten as part of this decision. That avoids spending effort completing an intermediate version which we already know we would have to revisit.
+
+## Human decision
+
+1. `master` branch `HEAD` has been aligned with v0.5.8 also because the previous versions remain available on the same branch within the same repository
+
+2. `lzcc` and `master` branches are human-only changes, AI should leave that branches untouched because they work as codebases references.
+
+3. `develop` branch, as its name indicates, can be continued, AI should perform `git pull --rebase` before doing a `git push` and avoid (unless human operator asked for and ok-go granted) using the `--force` option.
+
+4. a local off-line repository made by the human operator is providing a back-up for the project in all their branches, so far adding more commits in `devel` branch is not going to destroy information even when `--force` option is granted to be used 
+
+
+
+
+
+
+
