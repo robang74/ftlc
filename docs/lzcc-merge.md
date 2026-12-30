@@ -6,26 +6,22 @@
 **Reference WIP commit:** `c2bc2c4` — WIP: port lzcc changes onto FTLC 0.5.7  
 **Intended maintenance direction:** Keep LZCC aligned with future upstream FTLC releases.
 
----
+<br>
 
 ## 1. Rationale
 
 ### 1.1 Why merge LZCC into a newer FTLC?
 
-LZCC is a fork of FTLC, not an independent compiler implementation.
-
-Its original development started from FTLC 0.5.5, adding capabilities that were not available in the original upstream project.
-
-The motivation for upgrading LZCC to FTLC 0.5.7 is therefore twofold:
+LZCC is a fork of FTLC, not an independent compiler implementation. Its original development started from FTLC 0.5.5, adding capabilities that were not available in the original upstream project. The motivation for upgrading LZCC to FTLC 0.5.7 is therefore twofold:
 
 1. Benefit from upstream improvements, bug fixes, optimizations, architecture support and language implementation changes.
 2. Preserve the additional functionality developed in LZCC, without turning the fork into an increasingly divergent and expensive-to-maintain compiler.
 
-The integration must accomplish both objectives.
+The integration must accomplish both objectives. Simply replacing LZCC's source files with the corresponding FTLC 0.5.7 files would defeat the purpose of the fork. Conversely, preserving every old implementation unchanged would prevent the fork from benefiting properly from upstream development. The appropriate strategy is to use the newest FTLC version as the foundation and port LZCC's additional functionality onto it.
 
-Simply replacing LZCC's source files with the corresponding FTLC 0.5.7 files would defeat the purpose of the fork. Conversely, preserving every old implementation unchanged would prevent the fork from benefiting properly from upstream development.
+> With lzcc, we can have FTLC’s extreme compile speed and its own runtime while still participating in the normal Unix toolchain world (objects, shared libraries, system linker, existing build systems, selective host-libc use). Without the native-object + driver + runtime-forwarding work, lzcc would just be “FTLC with a few extra language toys.” With it, you get a practical hybrid: use the fast closed-world mode when you want pure FTLC, and switch to the compatibility driver when you need to interoperate with the rest of the ecosystem. The language extensions and plugins are valuable, but they ride on top of a working interoperability foundation. Get the toolchain personality solid first; the rest becomes much easier to keep alive across future upstream FTLC bumps. That interoperability model is the difference that makes lzcc worth maintaining as a long-lived fork rather than a short-lived experiment.
 
-The appropriate strategy is to use the newest FTLC version as the foundation and port LZCC's additional functionality onto it.
+---
 
 ### 1.2 What must the resulting compiler provide?
 
@@ -63,6 +59,8 @@ Invoked as `lzcc`, or selected explicitly with `--driver=cc`, it should provide 
 - Git-based include support and additional language/compiler extensions.
 
 The two personalities must remain distinguishable. The normal FTLC invocation should not acquire unintended native-linking behavior merely because the LZCC driver is present.
+
+---
 
 ### 1.3 Preserve the actual interoperability contract
 
@@ -734,6 +732,8 @@ The significant discovery is that the upstream `v0.5.8` commit you linked, `5028
 
 That changes the decision materially: we may be able to move the unfinished port to the newer baseline without first importing `0.5.8` into `master`. I’ll check the actual `0.5.8` change set and the current `devel` documentation before making the recommendation.
 
+---
+
 ## **Recommendation: move the integration baseline to FTLC 0.5.8 now**
 
 I would **not spend time completing the 0.5.7 port first and then immediately upgrade it**. I recommend incorporating `0.5.8` into the integration work now, while preserving the existing `devel` history and treating the current port as unfinished.
@@ -830,6 +830,8 @@ However, I would make one qualification explicit: **the report is not evidence t
 
 I would also update the report's baseline from 0.5.7 to 0.5.8, and clearly distinguish work already integrated from work merely brought into the source tree but still awaiting validation.
 
+---
+
 ## **Proposed way forward**
 
 I would use the following approach:
@@ -845,7 +847,9 @@ The key is to avoid treating the 0.5.8 changes as something to copy wholesale. S
 
 **I would leave&#x20;**`master`**&#x20;at 0.5.7 and&#x20;**`lzcc`**&#x20;at 0.5.5 throughout this work.** No branch needs to be moved or rewritten as part of this decision. That avoids spending effort completing an intermediate version which we already know we would have to revisit.
 
-## Human decision
+---
+
+## Human decisions
 
 1. `master` branch `HEAD` has been aligned with v0.5.8 also because the previous versions remain available on the same branch within the same repository
 
