@@ -1111,6 +1111,8 @@ struct span {
   constexpr span(const array<U, M>& a) noexcept : __p(a.data()), __n((long)M) {}
   template <class R> requires(__ftl_span_rng<R, T>)
   constexpr explicit(Extent != dynamic_extent) span(R&& r) : __p(to_address(__ftl_span_b(r))), __n(__ftl_span_size(r)) {}
+  constexpr explicit(Extent != dynamic_extent) span(initializer_list<value_type> l) noexcept requires(is_const_v<T> && !is_array_v<T>)
+      : __p(l.begin()), __n((long)l.size()) {}
   template <class U, unsigned long M> requires(__ftl_span_elem<U, T> && (Extent == dynamic_extent || M == dynamic_extent || Extent == M))
   constexpr explicit(Extent != dynamic_extent && M == dynamic_extent) span(const span<U, M>& s) noexcept : __p(s.data()), __n((long)s.size()) {}
   constexpr explicit(Extent != dynamic_extent) span(initializer_list<value_type> l) requires(__builtin_ftl_cxx26() && is_const_v<T>)

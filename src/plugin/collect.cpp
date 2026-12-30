@@ -8,43 +8,6 @@ namespace Ftl {
 
 namespace Plugin {
 
-bool report(const Plugin* pl, const Vec<Message>& messages, SrcLoc fallback, const char* derive) {
-    if (messages.empty()) return false;
-    bool lift = !derive && link_warnings && diag_no_warnings();
-    if (lift) diag_set_no_warnings(false);
-    bool failed = false;
-    Diagnostic g;
-    bool have = false;
-    auto loc = [&](const Message& m) { return m.pos.loc_line ? SrcLoc{m.pos.loc_line, m.pos.col} : fallback; };
-    auto flush = [&] {
-        if (!have) return;
-        if (derive && (g.loc.line != fallback.line || g.loc.col != fallback.col))
-            g.notes.push_back({DiagNote::PluginExpansion, fallback,
-                               "in expansion of derive from plugin " + String(pl->name), {}});
-        diag_report(std::move(g));
-    };
-    for (const Message& m : messages) {
-        if (m.severity == Severity::Note) {
-            if (have) g.notes.push_back({DiagNote::Plain, loc(m), m.text, {}});
-            continue;
-        }
-        flush();
-        failed |= m.severity == Severity::Error;
-        have = m.severity == Severity::Error || warnings_on(pl);
-        if (!have) continue;
-        g = Diagnostic{};
-        g.loc = loc(m);
-        g.message = m.text;
-        g.severity = m.severity == Severity::Error ? DiagSeverity::Error : DiagSeverity::Warning;
-        if (m.severity == Severity::Warning) g.flag = warning_flag(pl);
-        if ((!m.fixit.empty() || m.len) && g.loc.line)
-            g.fix.push_back({m.len ? DiagFixEdit::At : DiagFixEdit::Token, g.loc, m.len, m.fixit});
-    }
-    flush();
-    if (lift) diag_set_no_warnings(true);
-    return failed;
-}
-
 String source_line(const Pos& p, u32 next) {
     static Mutex mu;
     Guard lock(mu);

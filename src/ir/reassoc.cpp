@@ -35,6 +35,10 @@ bool assoc_op(const Inst* i) {
         case Op::And:
         case Op::Or:
         case Op::Xor: return i->ty == Ty::I32 || i->ty == Ty::I64;
+        case Op::FAdd:
+        case Op::FMul:
+            return fast_math.associative && !fast_math.signed_zeros && fast_math.no_trapping && !rounding_math
+                && (i->ty == Ty::F32 || i->ty == Ty::F64);
         case Op::VOp: return i->ops.size() == 2 && assoc_vop(i->imm);
         default: return false;
     }

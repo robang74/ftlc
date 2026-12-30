@@ -48,7 +48,8 @@ enum class AsmOp : u8 {
     AtomicStore,   AtomicXchg,    AtomicXadd,    AtomicCas,     AtomicAnd,     AtomicOr,
     AtomicXor,     ThreadPtr,     ReturnAddr,    X87,           Fenv,          AtomicNand,
     NakedBlob,     Blob,          AtomicCas16,   ConstantP,     AsmImpossible, AsmStmt,
-    Trap,          Isb,           Nop,           A64Word,       ClearCache,
+    Trap,          Isb,           Nop,           A64Word,       ClearCache,    Rbit,          VirtualTimer,
+    CvaRegs,       CvaOverflow,   CvaGpOffset,   CvaFpOffset,
 };
 [[nodiscard]] constexpr bool asm_op_is_x86_only(AsmOp k) {
     switch (k) {
@@ -93,6 +94,17 @@ inline constexpr bool skip_teardown = false;
 inline constexpr bool skip_teardown = true;
 #endif
 
+inline bool repl_worker = false;
+inline bool c_cell = false;
+inline bool library_mode = false;
+struct CellError {};
+struct LibraryExit { int code; };
+[[noreturn]] inline void compiler_exit(int code) {
+    if (library_mode) throw LibraryExit{code};
+    std::exit(code);
+}
+void reset_cell_diagnostics();
+
 inline constexpr usize arena_chunk_size = usize{2} << 20;
 void* new_arena_chunk(usize size = arena_chunk_size);
 void release_arena_chunk(void* m, usize size);
@@ -100,6 +112,10 @@ void enable_arena_chunk_prefault();
 
 class Arena {
    public:
+    struct Destructor {
+        void* ptr;
+        void (*fn)(void*);
+    };
     void* alloc(usize size, usize align = 16) {
 #ifdef FTLC_ASAN_ARENA
         void* own = nullptr;
@@ -107,26 +123,53 @@ class Arena {
         return own;
 #endif
         usize p = (cur_ + align - 1) & ~(align - 1);
-        if (p + size > end_) {
-            usize chunk = size + align > chunk_size ? size + align : chunk_size;
-            cur_ = reinterpret_cast<usize>(new_arena_chunk(chunk));
-            end_ = cur_ + chunk;
-            p = (cur_ + align - 1) & ~(align - 1);
-        }
+        if (p + size > end_) return refill_alloc(size, align);
         cur_ = p + size;
         return reinterpret_cast<void*>(p);
     }
+    template <class T>
+    void track(T* p) {
+        if constexpr (!std::is_trivially_destructible_v<T>)
+            destructors_.push_back({static_cast<void*>(p), [](void* q) { static_cast<T*>(q)->~T(); }});
+    }
+    template <class T>
+    void destroy(T* p) {
+        p->~T();
+        if constexpr (!std::is_trivially_destructible_v<T>)
+            for (usize i = destructors_.size(); i-- > 0;)
+                if (destructors_[i].ptr == static_cast<void*>(p)) {
+                    destructors_[i] = destructors_.back();
+                    destructors_.pop_back();
+                    break;
+                }
+    }
     template <class T, class... A>
     T* make(A&&... args) {
-        return new (alloc(sizeof(T), alignof(T))) T(std::forward<A>(args)...);
+        T* p = new (alloc(sizeof(T), alignof(T))) T(std::forward<A>(args)...);
+        track(p);
+        return p;
     }
+    void reset();
+    ~Arena();
 
    private:
+    struct Chunk {
+        void* p;
+        usize size;
+    };
     static constexpr usize chunk_size = arena_chunk_size;
+    [[gnu::noinline]] void* refill_alloc(usize size, usize align);
+    Vec<Chunk> chunks_;
+    Vec<Destructor> destructors_;
+    usize next_chunk_ = 0;
     usize cur_ = 0, end_ = 0;
+    u64 epoch_ = 0;
+    friend Arena& arena();
 };
 
 Arena& arena();
+extern Atomic<u64> arena_epoch;
+void bump_arena_epoch();
 
 template <class C>
 Vec<C>& spare_containers() {
@@ -193,6 +236,9 @@ template <class T, class... Ts>
 }
 void write_output_file(const char* path, std::initializer_list<StringView> parts, bool executable);
 String current_dir();
+using OutputSink = bool (*)(const char* path, StringView data, bool executable, void* context);
+extern OutputSink output_sink;
+extern void* output_sink_context;
 extern String* output_copy;
 bool read_regular_file(const String& path, String& out, int open_flags = 0, bool any_kind = false);
 bool read_fd(int fd, String& out, bool any_kind = false);
@@ -260,9 +306,60 @@ extern Sanitize sanitize;
 inline bool signed_wrap = false;
 inline bool int_conversion_off = false;
 inline bool implicit_decl_off = false;
+inline bool freestanding = false;
+inline bool native_object = false;
+inline bool pic = false;
+inline bool runtime_object = false;
+inline bool external_runtime = false;
+inline bool module_object = false;
+inline bool allow_cross_tu_virtual = false;
+inline constexpr StringView runtime_prefix = "__ftlc_rt_";
+inline bool runtime_c_abi_symbol(StringView name) {
+    return !name.starts_with("__ftl_") && !name.starts_with("__builtin_");
+}
+inline String runtime_symbol_name(StringView name) {
+    String r(runtime_prefix);
+    static constexpr char hex[] = "0123456789ABCDEF";
+    for (unsigned char c : name) {
+        bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == '_' || c == '.';
+        if (plain) r += char(c);
+        else {
+            r += '_';
+            r += hex[c >> 4];
+            r += hex[c & 15];
+        }
+    }
+    return r;
+}
+inline bool c_abi = false;
+inline UnorderedMap<String, String> runtime_forward_symbols;
+[[nodiscard]] inline bool host_fp_bridge() {
+    return c_abi && native_object && (external_runtime || freestanding || pic);
+}
 inline bool profiling = false;
 inline int stack_protector = 0;
+inline bool dynamic_loading = false;
+// A function pointer's value is a number, from first_fn. With non-PIC --native-object it is an address too, which the
+// system's code can call: that of the number's slot, eight bytes each from native_fns, where the program puts jumps
+// when it starts. PIC module/runtime objects keep numbered function pointers and use C ABI bridges instead.
+inline constexpr i64 first_fn = 16, native_fns = 0x10000, native_fns_end = 0x200000;
+[[nodiscard]] inline bool native_fn_slots() { return native_object && !pic && !freestanding; }
+[[nodiscard]] inline i64 fn_pointer(i64 n) { return native_fn_slots() ? native_fns + 8 * n : n; }
+[[nodiscard]] inline i64 fn_number(i64 p) { return !native_fn_slots() ? p : p % 8 ? -1 : (p - native_fns) / 8; }
+// Values that are no function ids are addresses of the host's functions.
+[[nodiscard]] inline bool raw_function_pointers() { return dynamic_loading || native_fn_slots(); }
 inline bool rounding_math = false;
+struct FastMathOptions {
+    bool finite = false;
+    bool associative = false;
+    bool reciprocal = false;
+    bool signed_zeros = true;
+    bool no_math_errno = false;
+    bool no_trapping = false;
+    u8 fp_contract = 1;
+};
+inline FastMathOptions fast_math;
 inline bool popcnt_insn = false;
 
 struct DebugEnv {
@@ -379,11 +476,10 @@ class Interner {
     }
     [[gnu::noinline]] u32 add(StringView s, u64 h) {
         if (trial_names) [[unlikely]] return add_trial(s, h);
-        char* copy = static_cast<char*>(arena().alloc(s.size() + 1, 1));
-        std::memcpy(copy, s.data(), s.size());
-        copy[s.size()] = 0;
+        Unique<String> copy = std::make_unique<String>(s.data(), s.size());
         u32 id = u32(names_.size());
-        names_.push_back(StringView(copy, s.size()));
+        names_.push_back(StringView(copy->data(), copy->size()));
+        owned_names_.push_back(std::move(copy));
         hashes_.push_back(h);
         if (names_.size() * 2 > slots_.size()) grow();
         else insert_slot(h, id);
@@ -479,6 +575,7 @@ class Interner {
     Vec<u64> slots_;
     Vec<StringView> names_;
     Vec<u64> hashes_;
+    Vec<Unique<String>> owned_names_;
 };
 
 extern Interner global_interner;

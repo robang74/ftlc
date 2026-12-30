@@ -285,7 +285,7 @@ static void find_collects(LexResult& out, Vec<Token>& raw, Vec<TokenBytes>& stor
 static void find_plugin_attributes(LexResult& out, Vec<Token>& raw, Vec<TokenBytes>& store) {
     Vec<Pair<u32, const Plugin::Plugin*>> names;
     for (const Plugin::Plugin* pl : Plugin::all()) {
-        if (!pl->derives[0] && !pl->attributes[0] && !pl->collects[0] && !pl->named_use) continue;
+        if (!pl->derives[0] && !pl->transforms[0] && !pl->attributes[0] && !pl->collects[0] && !pl->named_use) continue;
         if (out.scoped_plugins
             && !contains(*out.scoped_plugins, pl))
             continue;
@@ -331,6 +331,32 @@ static void find_plugin_attributes(LexResult& out, Vec<Token>& raw, Vec<TokenByt
         raw.assign(t, t + n);
         store.clear();
     }
+}
+
+static void find_plugin_pragmas(LexResult& out, const Vec<Token>& raw, const Vec<TokenBytes>& store) {
+    const Token* t = store.empty() ? raw.data() : reinterpret_cast<const Token*>(store.data());
+    usize n = store.empty() ? raw.size() : store.size();
+    static const u32 sym_pragma = interner().intern("pragma");
+    static const u32 sym__Pragma = interner().intern("_Pragma");
+    usize before = out.plugin_uses.size();
+    for (usize k = 0; k < n; ++k) {
+        if (t[k].kind == Tok::Hash && t[k].line_start) {
+            if (k + 2 < n && t[k + 1].kind == Tok::Ident && t[k + 1].sym == sym_pragma && !t[k + 2].line_start
+                && t[k + 2].kind == Tok::Ident)
+                if (const Plugin::Plugin* pl = Plugin::find_pragma(interner().name(t[k + 2].sym)))
+                    out.plugin_uses.push_back({pl, k, t[k + 2].loc()});
+        } else if (t[k].kind == Tok::Ident && t[k].sym == sym__Pragma && k + 3 < n
+                   && t[k + 1].kind == Tok::LParen && t[k + 2].kind == Tok::StrLit
+                   && t[k + 3].kind == Tok::RParen) {
+            StringView name, rest;
+            if (Plugin::pragma_name(out.strings[t[k + 2].str], name, rest))
+                if (const Plugin::Plugin* pl = Plugin::find_pragma(name))
+                    out.plugin_uses.push_back({pl, k, t[k].loc()});
+        }
+    }
+    if (out.plugin_uses.size() == before) return;
+    stable_sort(out.plugin_uses,
+                     [](const LexResult::PluginUse& a, const LexResult::PluginUse& b) { return a.index < b.index; });
 }
 
 }

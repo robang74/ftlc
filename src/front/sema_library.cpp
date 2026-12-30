@@ -1450,7 +1450,9 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
     if (cxx() && fn_ && !unevaluated() && v->is_lvalue() && ((writes_in(v) && name != "emplace_back") || moves())) {
         Var* p = new_temp(obj_const(v) ? pointee_const_ptr(v->ty) : ptr(v->ty), loc);
         Expr* pre = assign(var_ref(p, loc), addr_of(v));
-        return comma(pre, vector_method(un(ExprKind::Deref, v->ty, var_ref(p, loc)), name, args, loc));
+        Expr* r = vector_method(un(ExprKind::Deref, v->ty, var_ref(p, loc)), name, args, loc);
+        bool element = (name == "front" || name == "back" || name == "at") && lvalue_like(r);
+        return element ? lvalue_comma(comma(pre, r)) : comma(pre, r);
     }
     if (!emplacing_) check_const_modifier(v, name, loc);
     Type* et = vector_element(v->ty);
@@ -1472,7 +1474,7 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
             Override emplacing(emplacing_, true);
             r = vector_method(deref(var_ref(pv, loc), loc), name, args, loc);
         }
-        return comma(comma(set, cast(r, void_type)), last_elem(pv));
+        return lvalue_comma(comma(comma(set, cast(r, void_type)), last_elem(pv)));
     }
     if (name == "emplace_back" && et->is_class() && cxx()
         && !(args.size() == 1 && args[0]->ty->is_class() && args[0]->ty->sd == et->sd)) {
@@ -1826,6 +1828,7 @@ bool Parser::exec_policy_arg(const Vec<Expr*>& args, usize callee) {
 }
 
 Vec<Expr*> Parser::parse_args() {
+    Override object(qual_obj_, nullptr);   // (in p->Base::f(p->x), Base::f is still asked for on *p afterwards)
     Vec<Expr*> args;
     usize callee = pos_ > 0 && toks_[pos_ - 1].kind == Tok::Ident ? pos_ - 1 : SIZE_MAX;
     expect(Tok::LParen);
@@ -3851,7 +3854,8 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         thr_used_seen_ = true;
         return int_lit(1, int_type, loc);
     }
-    if (nullary("__builtin_ftl_exceptions")) return int_lit(exc_active_ ? 1 : 0, int_type, loc);
+    if (nullary("__builtin_ftl_exceptions"))
+        return int_lit(lex_options.exceptions && exc_active_ ? 1 : 0, int_type, loc);
     if (nullary("__builtin_ftl_exc_park")) {
         if (!exc_active_) return int_lit(0, int_type, loc);
         Expr* p = assign(var_ref(exc_parked_, loc), bin(ExprKind::Add, int_type, var_ref(exc_parked_, loc), var_ref(exc_active_, loc)));
@@ -3877,11 +3881,14 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
                 : is(Tok::RParen) || is(Tok::RBrack) || is(Tok::RBrace)    ? -1
                                                                            : 0;
         expect(Tok::RParen);
-        if (!fn_ || !fn_->va) fatal(loc, "va_start used outside a variadic function");
-        return cast(assign(ap, var_ref(fn_->va, loc)), void_type);
+        if (c_varargs_fn(fn_)) return c_va_start(ap, loc);
+        Func* f = fn_ ? defer_home(fn_) : nullptr;
+        if (!f || !f->va) fatal(loc, "va_start used outside a variadic function");
+        return cast(assign(ap, f == fn_ ? var_ref(f->va, loc) : use_var(f->va, loc)), void_type);
     }
     if (name == "va_copy" || name == "__builtin_va_copy") {
         auto a = call_args();
+        if (c_abi_fn(fn_) || sysv_cxx_varargs()) return c_va_copy(arg_at(a, 0), arg_at(a, 1), loc);
         return cast(assign(arg_at(a, 0), arg_at(a, 1)), void_type);
     }
     if (name == "va_end" || name == "__builtin_va_end") {
@@ -3896,12 +3903,30 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         Type* t = type_name();
         expect(Tok::RParen);
         if (t->kind == TypeKind::Void) fatal(loc, "second argument to 'va_arg' is of incomplete type 'void'");
+        if (c_abi_fn(fn_)) return c_va_arg(ap, t, loc);
+        if (sysv_cxx_varargs() && !(cxx() && t->is_class() && !(t->is_struct() && t->size <= 8)))
+            return c_va_arg(ap, t, loc);
         bool two = (is_sf(t) && t->size == 16) || is_i128(t);
         i64 step = two ? 16 : 8;
         if (!cxx() && t->is_struct() && t->size > 8) step = (t->size + 7) / 8 * 8;
-        Expr* bumped = compound_assign(ExprKind::Add, ap, int_lit(step, long_type), loc);
-        Expr* p = binary(ExprKind::Sub, bumped, int_lit(step, long_type), loc);
-        if (t->is_float() && t->size == 4) return cast(pun(deref(cast(p, ptr(double_type)), loc)), t);
+        Expr* pre = nullptr;
+        Expr* p = nullptr;
+        if (sysv_cxx_varargs()) {
+            Var* tag = new_temp(ptr(char_type), loc);
+            Var* cur = new_temp(ptr(char_type), loc);
+            Expr* tp = cast(rvalue(ap), ptr(char_type));
+            auto ovp = [&]() { return bin(ExprKind::Add, ptr(char_type), var_ref(tag, loc), int_lit(8, long_type, loc)); };
+            pre = comma(assign(var_ref(tag, loc), tp),
+                        assign(var_ref(cur, loc), deref(cast(ovp(), ptr(ptr(char_type))), loc)));
+            pre = comma(pre, assign(deref(cast(ovp(), ptr(ptr(char_type))), loc),
+                                    bin(ExprKind::Add, ptr(char_type), var_ref(cur, loc), int_lit(step, long_type, loc))));
+            p = var_ref(cur, loc);
+        } else {
+            Expr* bumped = compound_assign(ExprKind::Add, ap, int_lit(step, long_type), loc);
+            p = binary(ExprKind::Sub, bumped, int_lit(step, long_type), loc);
+        }
+        auto wrap = [&](Expr* e) { return pre ? comma(pre, e) : e; };
+        if (t->is_float() && t->size == 4) return wrap(cast(pun(deref(cast(p, ptr(double_type)), loc)), t));
         if (two) {
             Var* tmp = new_temp(t, loc);
             Var* pw = new_temp(ptr(long_type), loc);
@@ -3910,11 +3935,11 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
             for (int h = 0; h < 2; ++h)
                 seq = comma(seq, assign(index(dst, int_lit(h, long_type), loc),
                                         index(var_ref(pw, loc), int_lit(h, long_type), loc)));
-            return comma(seq, var_ref(tmp, loc));
+            return wrap(comma(seq, var_ref(tmp, loc)));
         }
         if (cxx() && t->is_class() && !(t->is_struct() && t->size <= 8))
-            return deref(deref(cast(p, ptr(ptr(t))), loc), loc);
-        return pun(deref(cast(p, ptr(t)), loc));
+            return wrap(deref(deref(cast(p, ptr(ptr(t))), loc), loc));
+        return wrap(pun(deref(cast(p, ptr(t)), loc)));
     }
     if (name == "__builtin_bit_cast" && peek(1).kind == Tok::LParen) {
         next();
@@ -3975,6 +4000,9 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     }
     if (nullary("__builtin_ftl_optimizing")) return int_lit(lex_options.optimize ? 1 : 0, bool_type, loc);
     if (nullary("__builtin_ftl_cxx26")) return int_lit(lex_options.cxx26 ? 1 : 0, bool_type, loc);
+    if (nullary("__builtin_ftl_dlopen")) return int_lit(dynamic_loading, int_type, loc);
+    if (nullary("__builtin_ftl_native_object")) return int_lit(native_object, int_type, loc);
+    if (nullary("__builtin_ftl_c_abi")) return int_lit(c_abi, int_type, loc);
     if (nullary("__builtin_ftl_stack_protector")) return int_lit(stack_protector, int_type, loc);
     if (nullary("__builtin_ftl_hardened")) {
         hard_off_seen_ = !lex_options.hardened;
@@ -4422,5 +4450,216 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     return nullptr;
 }
 
+
+// C ABI variadic support (x86-64 SysV) using a private pointer-to-tag representation
+// for va_list (as seen by FTLC code) while the pointed-to 24-byte tag matches SysV.
+namespace {
+enum class VaCls : u8 { None, Int, Sse, Memory };
+static VaCls va_merge(VaCls a, VaCls b) {
+    if (b == VaCls::None || a == b) return a;
+    if (a == VaCls::None) return b;
+    if (a == VaCls::Memory || b == VaCls::Memory) return VaCls::Memory;
+    if (a == VaCls::Int || b == VaCls::Int) return VaCls::Int;
+    return VaCls::Sse;
+}
+static void va_cls_rec(const Type* t, u32 off, VaCls* cls, bool& bad) {
+    if (!t || !t->size) return;
+    if (off + t->size > 16) { bad = true; return; }
+    u32 first = off / 8, last = (off + t->size - 1) / 8;
+    if (last > 1) { bad = true; return; }
+    if (t->kind == TypeKind::Array) {
+        if (t->count <= 0 || !t->base || !t->base->size) return;
+        for (i64 k = 0; k < t->count && k < 64; ++k)
+            va_cls_rec(t->base, off + u32(k) * t->base->size, cls, bad);
+        return;
+    }
+    if (!t->is_struct()) {
+        for (u32 w = first; w <= last; ++w) cls[w] = va_merge(cls[w], t->is_float() ? VaCls::Sse : VaCls::Int);
+        return;
+    }
+    const StructDef* sd = t->sd;
+    if (!sd) { bad = true; return; }
+    StringView nm = interner().name(sd->name);
+    if (nm == "__ftl_ld" || nm == "__ftl_f128") { bad = true; return; }
+    if (nm.starts_with("__ftl_v")) {
+        for (u32 w = first; w <= last; ++w) cls[w] = va_merge(cls[w], VaCls::Sse);
+        return;
+    }
+    for (const BaseSpec& b : sd->bases)
+        if (b.ty) { if (b.is_virtual) bad = true; else va_cls_rec(b.ty, off + b.offset, cls, bad); }
+    for (const Field& fd : sd->fields) {
+        if (!fd.ty || !fd.ty->size) continue;
+        if (!fd.bit_width && fd.offset % max<u32>(fd.ty->align, 1)) { bad = true; continue; }
+        va_cls_rec(fd.ty, off + fd.offset, cls, bad);
+    }
+}
+static bool va_cls_type(const Type* t, VaCls* cls) {
+    if (!t || !t->is_struct() || !t->size || t->size > 16) return false;
+    cls[0] = cls[1] = VaCls::None;
+    bool bad = false;
+    va_cls_rec(t, 0, cls, bad);
+    return !bad && cls[0] != VaCls::Memory && cls[1] != VaCls::Memory;
+}
+}
+
+Expr* Parser::c_va_start(Expr* ap, SrcLoc loc) {
+    Var* tag = new_temp(array(long_type, 3), loc);
+    Expr* tagp = cast(addr_of(var_ref(tag, loc)), ptr(char_type));
+    auto fld = [&](i64 off, Type* ft) -> Expr* {
+        Expr* p = off ? bin(ExprKind::Add, ptr(char_type), tagp, int_lit(off, long_type, loc)) : tagp;
+        return deref(cast(p, ptr(ft)), loc);
+    };
+    Expr* seq = nullptr;
+    auto add = [&](Expr* e) { seq = seq ? comma(seq, e) : e; };
+    add(assign(fld(0, uint_type), cast(asm_expr(AsmOp::CvaGpOffset, 0, {}, loc), uint_type)));
+    add(assign(fld(4, uint_type), cast(asm_expr(AsmOp::CvaFpOffset, 0, {}, loc), uint_type)));
+    add(assign(fld(8, ptr(char_type)), cast(asm_expr(AsmOp::CvaOverflow, 0, {}, loc), ptr(char_type))));
+    add(assign(fld(16, ptr(char_type)), cast(asm_expr(AsmOp::CvaRegs, 0, {}, loc), ptr(char_type))));
+    add(cast(assign(ap, tagp), void_type));
+    return seq;
+}
+
+Expr* Parser::c_va_copy(Expr* dst, Expr* src, SrcLoc loc) {
+    Var* tag = new_temp(array(long_type, 3), loc);
+    Expr* tagp = cast(addr_of(var_ref(tag, loc)), ptr(char_type));
+    Expr* sb = cast(rvalue(src), ptr(char_type));
+    Expr* seq = nullptr;
+    for (int i = 0; i < 3; ++i) {
+        Expr* dp = cast(i ? bin(ExprKind::Add, ptr(char_type), tagp, int_lit(i * 8, long_type, loc)) : tagp,
+                         ptr(long_type));
+        Expr* sp = cast(i ? bin(ExprKind::Add, ptr(char_type), sb, int_lit(i * 8, long_type, loc)) : sb,
+                         ptr(long_type));
+        Expr* st = assign(deref(dp, loc), deref(sp, loc));
+        seq = seq ? comma(seq, st) : st;
+    }
+    seq = comma(seq, assign(dst, tagp));
+    return cast(seq, void_type);
+}
+
+Expr* Parser::c_va_arg(Expr* ap, Type* t, SrcLoc loc) {
+    if (t->kind == TypeKind::Array || t->kind == TypeKind::Func)
+        fatal(loc, "invalid type '{}' for va_arg", Types::display(t));
+    Var* tag = new_temp(ptr(char_type), loc);
+    Expr* pre = assign(var_ref(tag, loc), cast(rvalue(ap), ptr(char_type)));
+    Expr* tagp = var_ref(tag, loc);
+    auto fld = [&](i64 off, Type* ft) -> Expr* {
+        Expr* p = off ? bin(ExprKind::Add, ptr(char_type), tagp, int_lit(off, long_type, loc)) : tagp;
+        return deref(cast(p, ptr(ft)), loc);
+    };
+    auto gp_lv = [&]() { return fld(0, uint_type); };
+    auto fp_lv = [&]() { return fld(4, uint_type); };
+    auto ov_lv = [&]() { return fld(8, ptr(char_type)); };
+    auto rg_lv = [&]() { return fld(16, ptr(char_type)); };
+    auto gp_u = [&]() { return cast(gp_lv(), ulong_type); };
+    auto fp_u = [&]() { return cast(fp_lv(), ulong_type); };
+    auto append = [&](Expr*& seq, Expr* e) { seq = seq ? comma(seq, e) : e; };
+
+    Var* res = new_temp(t, loc);
+    Expr* res_ref = var_ref(res, loc);
+    Expr* res_addr = cast(addr_of(res_ref), ptr(char_type));
+
+    auto copy_chunks = [&](Expr*& seq, Expr* dst_base, i64 dst_off, Expr* src_ptr, i64 src_off, u32 len) {
+        u32 at = 0;
+        for (u32 c = 8; c; c /= 2)
+            while (at + c <= len) {
+                Type* ct = c == 8 ? ulong_type : c == 4 ? uint_type : c == 2 ? ushort_type : uchar_type;
+                Expr* dp = bin(ExprKind::Add, ptr(char_type), dst_base, int_lit(dst_off + at, long_type, loc));
+                Expr* sp = src_off + at ? bin(ExprKind::Add, ptr(char_type), src_ptr, int_lit(src_off + at, long_type, loc))
+                                        : src_ptr;
+                append(seq, assign(deref(cast(dp, ptr(ct)), loc), deref(cast(sp, ptr(ct)), loc)));
+                at += c;
+            }
+    };
+
+    auto scalar_va_arg = [&](bool is_fp) -> Expr* {
+        Type* lt = is_fp && t->kind == TypeKind::Float ? double_type : t;
+        Expr* cond;
+        Expr* reg_seq = nullptr;
+        if (is_fp) {
+            cond = binary(ExprKind::Le, fp_u(), int_lit(160, ulong_type, loc), loc);
+            Var* sp = new_temp(ptr(char_type), loc);
+            append(reg_seq, assign(var_ref(sp, loc), bin(ExprKind::Add, ptr(char_type), rvalue(rg_lv()), cast(fp_lv(), long_type))));
+            Expr* load = deref(cast(var_ref(sp, loc), ptr(lt)), loc);
+            if (lt != t) load = cast(load, t);
+            append(reg_seq, assign(res_ref, load));
+            append(reg_seq, assign(fp_lv(), bin(ExprKind::Add, uint_type, fp_lv(), int_lit(16, uint_type, loc))));
+        } else {
+            cond = binary(ExprKind::Le, gp_u(), int_lit(40, ulong_type, loc), loc);
+            Var* sp = new_temp(ptr(char_type), loc);
+            append(reg_seq, assign(var_ref(sp, loc), bin(ExprKind::Add, ptr(char_type), rvalue(rg_lv()), cast(gp_lv(), long_type))));
+            append(reg_seq, assign(res_ref, cast(deref(cast(var_ref(sp, loc), ptr(lt)), loc), t)));
+            append(reg_seq, assign(gp_lv(), bin(ExprKind::Add, uint_type, gp_lv(), int_lit(8, uint_type, loc))));
+        }
+        Expr* ov_seq = nullptr;
+        Var* op = new_temp(ptr(char_type), loc);
+        append(ov_seq, assign(var_ref(op, loc), rvalue(ov_lv())));
+        Expr* load = deref(cast(var_ref(op, loc), ptr(lt)), loc);
+        if (lt != t) load = cast(load, t);
+        append(ov_seq, assign(res_ref, load));
+        append(ov_seq, assign(ov_lv(), bin(ExprKind::Add, ptr(char_type), var_ref(op, loc), int_lit(8, long_type, loc))));
+        Expr* then_e = comma(reg_seq, res_ref);
+        Expr* else_e = comma(ov_seq, res_ref);
+        Expr* cond_e = select(t, cond, then_e, else_e, loc);
+        return comma(pre, cond_e);
+    };
+
+    if (t->is_float()) return scalar_va_arg(true);
+    if (!t->is_struct()) return scalar_va_arg(false);
+
+    VaCls cls[2] = {};
+    bool reg_ok = va_cls_type(t, cls);
+    int ngp = 0, nxs = 0;
+    if (reg_ok)
+        for (u32 w = 0; w * 8 < t->size && w < 2; ++w) {
+            if (cls[w] == VaCls::Int || cls[w] == VaCls::None) ++ngp;
+            else if (cls[w] == VaCls::Sse) ++nxs;
+            else reg_ok = false;
+        }
+    Expr* mem_seq = nullptr;
+    {
+        Var* op = new_temp(ptr(char_type), loc);
+        append(mem_seq, assign(var_ref(op, loc), rvalue(ov_lv())));
+        u32 align = t->align < 8 ? 8 : min<u32>(t->align, 16);
+        Var* sp = op;
+        if (align > 8) {
+            Var* al = new_temp(ptr(char_type), loc);
+            Expr* u = cast(var_ref(op, loc), ulong_type);
+            Expr* rounded = bin(ExprKind::BitAnd, ulong_type,
+                bin(ExprKind::Add, ulong_type, u, int_lit(align - 1, ulong_type, loc)),
+                int_lit(i64(~u64(align - 1)), ulong_type, loc));
+            append(mem_seq, assign(var_ref(al, loc), cast(rounded, ptr(char_type))));
+            sp = al;
+        }
+        copy_chunks(mem_seq, res_addr, 0, var_ref(sp, loc), 0, t->size);
+        u32 adv = (t->size + 7) & ~u32{7};
+        append(mem_seq, assign(ov_lv(), bin(ExprKind::Add, ptr(char_type), var_ref(sp, loc), int_lit(adv, long_type, loc))));
+    }
+    Expr* mem_branch = comma(mem_seq, res_ref);
+    if (!reg_ok) return comma(pre, mem_branch);
+
+    Expr* reg_seq = nullptr;
+    for (u32 w = 0; w * 8 < t->size && w < 2; ++w) {
+        u32 off = w * 8, len = min<u32>(8, t->size - off);
+        Var* sp = new_temp(ptr(char_type), loc);
+        if (cls[w] == VaCls::Sse) {
+            append(reg_seq, assign(var_ref(sp, loc), bin(ExprKind::Add, ptr(char_type), rvalue(rg_lv()), cast(fp_lv(), long_type))));
+            copy_chunks(reg_seq, res_addr, off, var_ref(sp, loc), 0, len);
+            append(reg_seq, assign(fp_lv(), bin(ExprKind::Add, uint_type, fp_lv(), int_lit(16, uint_type, loc))));
+        } else {
+            append(reg_seq, assign(var_ref(sp, loc), bin(ExprKind::Add, ptr(char_type), rvalue(rg_lv()), cast(gp_lv(), long_type))));
+            copy_chunks(reg_seq, res_addr, off, var_ref(sp, loc), 0, len);
+            append(reg_seq, assign(gp_lv(), bin(ExprKind::Add, uint_type, gp_lv(), int_lit(8, uint_type, loc))));
+        }
+    }
+    Expr* cond = nullptr;
+    if (ngp) cond = binary(ExprKind::Le, gp_u(), int_lit(48 - 8 * ngp, ulong_type, loc), loc);
+    if (nxs) {
+        Expr* c2 = binary(ExprKind::Le, fp_u(), int_lit(176 - 16 * nxs, ulong_type, loc), loc);
+        cond = cond ? binary(ExprKind::LogAnd, cond, c2, loc) : c2;
+    }
+    if (!cond) cond = int_lit(1, int_type, loc);
+    Expr* reg_branch = comma(reg_seq, res_ref);
+    return comma(pre, select(t, cond, reg_branch, mem_branch, loc));
+}
 }
 }

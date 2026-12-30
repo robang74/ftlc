@@ -15,7 +15,9 @@
 #include <unistd.h>
 
 #include "backend/backend.h"
+#include "driver/daemon.h"
 #include "front/libimage.h"
+#include "front/freestanding_prelude.h"
 #include "plugin/emit.h"
 #include "plugin/load.h"
 #include "front/parser.h"
@@ -212,18 +214,110 @@ WpArgs expand_wp_options(int argc, char** argv) {
 }
 
 struct LinkFlags {
+    bool exceptions = true, rtti = true;
     bool strict_aliasing = true;
     bool delete_null_checks = true;
     bool wrapv = false;
     bool rounding_math = false;
+    bool finite_math = false;
+    bool associative_math = false;
+    bool reciprocal_math = false;
+    bool signed_zeros = true;
+    bool no_math_errno = false;
+    bool no_trapping_math = false;
+    u8 fp_contract = 1;
     bool unsigned_char = !Ftl::arch_info.char_signed;
     bool debug = false;
     bool ssp = false, ssp_strong = false, ssp_all = false;
+    bool dlopen = false;
     bool hardened = false;
     bool common = false;
     bool frame_pointer = false;
     bool pie = false;
 };
+
+String ftlc_profile_path(const String& spec) {
+    if (spec.empty()) return spec;
+    if (access(spec.c_str(), R_OK) == 0) return spec;
+    String name = spec;
+    if (!name.ends_with(".forward")) name += ".forward";
+    Vec<String> dirs;
+    if (const char* d = std::getenv("LZCC_PROFILE_DIR"); d && *d) dirs.push_back(String(d));
+    dirs.push_back("profiles");
+    dirs.push_back("assets/profiles");
+    char exe[4096];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n > 0) {
+        exe[n] = 0;
+        String path(exe, usize(n));
+        usize slash = path.rfind('/');
+        if (slash != String::npos) {
+            String dir = path.substr(0, slash);
+            dirs.push_back(dir + "/profiles");
+            dirs.push_back(dir + "/assets/profiles");
+            dirs.push_back(dir + "/../profiles");
+            dirs.push_back(dir + "/../assets/profiles");
+            dirs.push_back(dir + "/../../profiles");
+            dirs.push_back(dir + "/../../assets/profiles");
+        }
+    }
+    for (const String& d : dirs) {
+        String p = d + "/" + name;
+        if (access(p.c_str(), R_OK) == 0) return p;
+    }
+    return spec;
+}
+
+static constexpr StringView lzcc_default_libc_profile =
+    "dlopen=dlopen\n"
+    "dlsym=dlsym\n"
+    "dlclose=dlclose\n"
+    "dlerror=dlerror\n"
+    "pthread_create=pthread_create\n"
+    "pthread_join=pthread_join\n"
+    "pthread_detach=pthread_detach\n"
+    "pthread_exit=pthread_exit\n";
+
+bool ftlc_read_forward_profile(const String& spec, Vec<Pair<String, String>>& out, String& err) {
+    String path = ftlc_profile_path(spec);
+    String data;
+    bool builtin = false;
+    if (access(path.c_str(), R_OK) != 0) {
+        if (spec != "libc" && spec != "libc.forward") {
+            err = String("cannot open profile '") + spec + "': " + std::strerror(errno);
+            return false;
+        }
+        builtin = true;
+        data = String(lzcc_default_libc_profile);
+    } else {
+        data = read_file(path.c_str());
+    }
+    usize at = 0;
+    while (at <= data.size()) {
+        usize end = data.find('\n', at);
+        if (end == String::npos) end = data.size();
+        StringView line(data.data() + at, end - at);
+        at = end + 1;
+        auto trim = [](StringView v) {
+            while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r')) v.remove_prefix(1);
+            while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r')) v.remove_suffix(1);
+            return v;
+        };
+        if (usize hash = line.find('#'); hash != StringView::npos) line = line.substr(0, hash);
+        line = trim(line);
+        if (line.empty()) continue;
+        usize eq = line.find('=');
+        StringView from = trim(eq == StringView::npos ? line : line.substr(0, eq));
+        StringView to = trim(eq == StringView::npos ? line : line.substr(eq + 1));
+        if (from.empty() || to.empty()) {
+            err = String("malformed forwarding profile '") + (builtin ? String("libc (built-in)") : path) + "'";
+            return false;
+        }
+        out.push_back({String(from), String(to)});
+        if (end == data.size()) break;
+    }
+    return true;
+}
 
 struct Options {
     const char* input = nullptr;
@@ -231,6 +325,8 @@ struct Options {
     Vec<String> lib_dirs;
     Vec<String> exports;
     Vec<Pair<usize, String>> libs;
+    Vec<String> dylibs;
+    Vec<String> framework_dirs;
     String dep_file, dep_target;
     String output = Ftl::target_os_windows ? "a.exe" : "a.out";
     Vec<String> include_dirs;
@@ -254,16 +350,29 @@ struct Options {
     bool deps_only = false;
     Lang lang = Lang::ByExtension;
     bool cxx26 = false;
+    bool exceptions = true;
+    bool rtti = true;
+    bool reflection = false;
     Ftl::FixMode fix = Ftl::FixMode::Off;
     enum class Tri : i8 { Default, Off, On };
     Tri contracts_on = Tri::Default;
     u8 contracts = Ftl::ContractEnforce;
     Tri x87_long_double = Tri::Default;
     u8 pic = 0, pie = 0;
+    bool pic_given = false;
     bool reactor = false;
     bool strip = false;
     bool c_before_c23 = false;
     bool gnu89_inline = false;
+    bool native_object = false;
+    bool runtime_object = false;
+    bool external_runtime = false;
+    bool module_object = false;
+    bool allow_cross_tu_virtual = false;
+    Vec<Pair<String, String>> forward_symbols;
+    bool freestanding = false;
+    String entry = "_start";
+    bool entry_set = false;
     bool compile_only = false;
     bool syntax_only = false;
     u8 test_crash = 0;
@@ -277,6 +386,8 @@ struct Options {
     bool dep_phony = false;
     u8 strict_ansi = 0;
     bool emit_ir = false;
+    String emit_function;
+    bool native_libc = false;
     bool time_phases = false;
     bool time_json = false;
     bool strict_std = false;
@@ -349,16 +460,19 @@ static u64 target_attr_isa_x64(StringView spec) {
 #define FTLC_VERSION_FULL ""
 #endif
 
+bool lzcc_cli_mode = false;
+String cli_display_name;
+
 String target_triple() {
     const char* wasm = Ftl::target_ptr_size == 8 ? "wasm64" : "wasm32";
-    String arch = Ftl::per_arch<const char*>("x86_64", Ftl::target_os_macos ? "arm64" : "aarch64", wasm);
+    String arch = Ftl::per_arch<const char*>("x86_64", Ftl::target_os_macos ? "arm64" : "aarch64", "", wasm);
     const char* os = Ftl::target_os_linux ? "-linux-gnu" : Ftl::target_os_macos ? "-apple-darwin" : "-wasi";
     return arch + (Ftl::target_os_windows ? "-w64-mingw32" : os);
 }
 
 void print_version(FILE* to) {
     const char* stamp = std::getenv("FTLC_BUILD_STAMP") && *FTLC_VERSION_FULL ? FTLC_VERSION_FULL : nullptr;
-    std::fprintf(to, "ftlc %s (%s%s)%s%s\n", ftlc_public_version, Ftl::target_name().c_str(),
+    std::fprintf(to, "%s %s (%s%s)%s%s\n", lzcc_cli_mode ? "lzcc" : "ftlc", ftlc_public_version, Ftl::target_name().c_str(),
                  !(Ftl::target_is_x64 && Ftl::target_os_linux) ? ", experimental" : "", stamp ? ", build " : "",
                  stamp ? stamp : "");
 }
@@ -395,11 +509,17 @@ constexpr bool cross_compiler = !(Ftl::arch_info.arch == Ftl::Arch::A64 && Ftl::
 #else
 constexpr bool cross_compiler = true;
 #endif
-String program_name() { return cross_compiler ? "ftlc-" + Ftl::target_name() : String("ftlc"); }
+String program_name() {
+    if (!cli_display_name.empty()) return cli_display_name;
+    return cross_compiler ? "ftlc-" + Ftl::target_name() : String("ftlc");
+}
 
 constexpr Pair<const char*, const char*> help_topics[] = {
     {"output",
      "-o <file>\twrite the program to <file> (default: a.out)\n"
+#if defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX)
+     "--native-object\twrite one ELF object for cc -no-pie (requires -o)\n"
+#endif
      "-c\tcompile only: one .o file per source file\n"
      "-S\twrite an assembly listing (.s)\n"
      "-g\tadd debug information (-O0 unless -O is given)\n"
@@ -419,7 +539,18 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "--cache=off\tdo not use the cache (wins over FTLC_CACHE=1)\n"
      "--cache=stats\tshow where the cache is and how large\n"
      "--cache=clear\tempty the cache\n"
-     "--version, -V\tprint the version\n"},
+     "--version, -V\tprint the version\n"
+#if defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX)
+     "@Native objects (x86-64 Linux)\n"
+     "--native-object\twhole-program ELF object for cc -no-pie (requires -o)\n"
+     "--external-runtime\tnative object references a separate --runtime-object\n"
+     "--runtime-object\temit the FTLC runtime as a native object (no inputs)\n"
+     "--module-object\tmain-less PIC native module (implies --external-runtime)\n"
+     "--allow-cross-tu-virtual\tpermit cross-TU virtual dispatch in C++ object mode\n"
+     "-fPIC\temit position-independent code for native/module objects\n"
+     "--forward-symbol=<from>[=<to>]\tforward a runtime symbol to a host symbol\n"
+#endif
+     },
     {"language",
      "-x <lang>\ttreat the next inputs as c, c++, assembler or\n"
      "\tassembler-with-cpp (default: by extension)\n"
@@ -438,6 +569,9 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "-fstrict-std\tgive libstdc++'s hash values and glibc's random\n"
      "\tnumber sequence (the standard leaves both open)\n"
      "-fno-gnuc-macros\tdo not define __GNUC__ and the other GCC macros\n"
+     "-fno-exceptions\tdisable C++ exception handling\n"
+     "-fno-rtti\tdisable C++ runtime type information\n"
+     "-ffast-math\trelax floating-point math for speed\n"
      "-fcontracts\tC++26 contracts (experimental)\n"
      "-pthread\tdefine _REENTRANT (threads need nothing else)\n"},
     {"warnings",
@@ -492,6 +626,9 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "\tbuild at -O0 and -O3, run both, compare their\n"
      "\toutput (different output usually means undefined\n"
      "\tbehavior)\n"
+#if defined(FTL_ARCH_A64)
+     "--emit-function=<name>\twrite one function's raw ARM64 code to -o <file>\n"
+#endif
      "--facts=<file>\twrite the optimizer's decisions (inlining,\n"
      "\tvectorizing) to <file> as JSON\n"},
     {"target", nullptr},
@@ -529,7 +666,10 @@ String target_topic() {
         "\toption turns on F, BW, DQ and VL)\n"
         "-mprefer-vector-width=<n>\n"
         "\tthe widest vectors the optimizer uses\n"
-        "-fx87-long-double\tlong double is the x87 80-bit type\n",
+        "-fx87-long-double\tlong double is the x87 80-bit type\n"
+        "-fdlopen\tLinux: load glibc and let dlopen open shared\n"
+        "\tlibraries, such as graphics drivers\n",
+        "",
         "-march=<cpu>\tthe code is for ARMv8.0 and uses LSE atomics where the CPU\n"
         "\thas them; armv8.1-a or newer, or +lse: LSE only\n",
         String("-mexec-model=reactor\tbuild a module without main: the host calls\n"
@@ -625,8 +765,8 @@ String help_lines(StringView text, bool c) {
         for (auto [n, text] : help_topics) out += String(n) + " ";
         out += "all\n";
         if constexpr (Ftl::host_is_experimental) out = Ftl::experimental_host(c) + out;
-        std::fwrite(out.data(), 1, out.size(), stdout);
-        std::exit(0);
+        Ftl::diag_write_stdout(out);
+        Ftl::compiler_exit(0);
     }
     if (topic) {
         bool all = StringView(topic) == "all", found = all;
@@ -643,8 +783,8 @@ String help_lines(StringView text, bool c) {
             usage(("no help topic '" + String(topic) + "' (topics: " + topics + ", all)").c_str(), nullptr);
         }
         if constexpr (Ftl::host_is_experimental) out = Ftl::experimental_host(c) + out;
-        std::fwrite(out.data(), 1, out.size(), stdout);
-        std::exit(0);
+        Ftl::diag_write_stdout(out);
+        Ftl::compiler_exit(0);
     }
     const char* what = Ftl::target_is_x64 && Ftl::target_os_linux ? "a C and C++ compiler"
                        : Ftl::target_os_windows                   ? "a C and C++ compiler for Windows x64 (experimental)"
@@ -661,7 +801,6 @@ String help_lines(StringView text, bool c) {
                                                                      : "compile and link a program (a.out)");
     use("        ", "run <file> [args]...", "compile and run it (also a #! script)");
     use("        ", "help [<topic>]", "more options and details");
-    use("        ", "upgrade [<version>]", "get the newest version, or <version>");
     String run_it = Ftl::target_os_windows ? " && a.exe"
                     : Ftl::target_os_macos ? ""
                     : !Ftl::target_os_unix ? ""
@@ -689,23 +828,25 @@ String help_lines(StringView text, bool c) {
     out += String("Learn more:     ") + H + "https://rysana.com/ftlc" + R + "\n";
     out += String("Stay updated:   ") + H + "https://rysana.com/ftlc/news" + R + "\n";
     if constexpr (Ftl::host_is_experimental) out = Ftl::experimental_host(c) + out;
-    std::fwrite(out.data(), 1, out.size(), stdout);
-    std::exit(0);
+    Ftl::diag_write_stdout(out);
+    Ftl::compiler_exit(0);
 }
 
 [[noreturn]] void usage(const char* problem, const char* arg, bool usage_line) {
     bool c = Ftl::diag_color();
     const char* B = c ? "\x1b[1m" : "";
     const char* R = c ? "\x1b[0m" : "";
-    std::fprintf(
-        stderr, "%sftlc:%s %serror:%s %s%s%s\n", B, R, c ? "\x1b[1;31m" : "", R, problem, arg ? " " : "",
-        arg ? arg : ""
-    );
-    if (!usage_line) std::exit(2);
-    String p = program_name();
-    std::fprintf(stderr, "\n%sUsage:%s %s [options] <file.c|file.cpp|file.o>...   (see %s%s --help%s)\n", B, R, p.c_str(), B,
-                 p.c_str(), R);
-    std::exit(2);
+    String message = String(B) + (lzcc_cli_mode ? "lzcc" : "ftlc") + ":" + R + " " +
+        (c ? "\x1b[1;31m" : "") + "error:" + R + " " + String(problem);
+    if (arg) message += String(" ") + arg;
+    message += "\n";
+    if (usage_line) {
+        String p = program_name();
+        message += String("\n") + B + "Usage:" + R + " " + p + " [options] <file.c|file.cpp|file.o>...   (see " +
+            B + p + " --help" + R + ")\n";
+    }
+    Ftl::diag_write_stderr(message);
+    Ftl::compiler_exit(2);
 }
 
 [[noreturn]] __attribute__((format(printf, 1, 2))) void option_error(const char* fmt, ...) {
@@ -799,22 +940,21 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-flto"}, {"-flto=*"}, {"-fno-lto"}, {"-f[no-]fat-lto-objects"}, {"-fuse-linker-plugin"}, {"-f[no-]PIC"},
     {"-f[no-]pic"}, {"-f[no-]PIE"}, {"-f[no-]pie"}, {"-fvisibility=*"}, {"-fvisibility-inlines-hidden"}, {"-f[no-]keep-inline-dllexport"}, {"-fno-plt"},
     {"-f[no-]semantic-interposition"}, {"-f[no-]function-sections"}, {"-f[no-]data-sections"}, {"-fuse-ld=*"},
-    {"-flto-partition=*"}, {"-fno-gnu-unique"},
+    {"-flto-partition=*"}, {"-fno-gnu-unique"}, {"-f[no-]merge-constants"}, {"-f[no-]merge-all-constants"},
     {"-funroll-loops"}, {"-funroll-all-loops"}, {"-f[no-]tree-vectorize"}, {"-f[no-]tree-loop-vectorize"},
     {"-f[no-]tree-slp-vectorize"}, {"-f[no-]inline"}, {"-f[no-]inline-*"}, {"-f[no-]ipa-*"},
     {"-f[no-]omit-frame-pointer"}, {"-f[no-]optimize-sibling-calls"}, {"-fstrength-reduce"},
     {"-f[no-]tree-loop-distribute-patterns"}, {"-f[no-]schedule-insns"}, {"-f[no-]schedule-insns2"},
     {"-f[no-]prefetch-loop-arrays"}, {"-f[no-]peel-loops"}, {"-fvect-cost-model=*"}, {"-fsimd-cost-model=*"},
     {"-ftemplate-depth=*"}, {"-fconstexpr-depth=*"}, {"-fconstexpr-ops-limit=*"},
-    {"-f[no-]fast-math"}, {"-f[no-]finite-math-only"}, {"-f[no-]signed-zeros"}, {"-f[no-]associative-math"},
-    {"-f[no-]reciprocal-math"}, {"-f[no-]unsafe-math-optimizations"}, {"-f[no-]math-errno"}, {"-ffp-contract=*"},
-    {"-f[no-]trapping-math"}, {"-fexcess-precision=*"},
-    {"-f[no-]exceptions"}, {"-f[no-]rtti"}, {"-f[no-]asynchronous-unwind-tables"}, {"-f[no-]unwind-tables"},
+    {"-fexcess-precision=*"},
+    {"-f[no-]asynchronous-unwind-tables"}, {"-f[no-]unwind-tables"},
     {"-f[no-]threadsafe-statics"}, {"-fconcepts"}, {"-fcoroutines"}, {"-fno-short-enums"}, {"-fhosted"},
+    {"-f[no-]freestanding"},
     {"-fcontracts-client-check=none"}, {"-fcontracts-definition-check=on"}, {"-f[no-]contract-checks-outlined"},
     {"-f[no-]contract-disable-optimized-checks"}, {"-f[no-]contracts-conservative-ipa"},
     {"-fstrong-eval-order"}, {"-fstrong-eval-order=all"}, {"-fsigned-bitfields"}, {"-fuse-cxa-atexit"},
-    {"-fsized-deallocation"}, {"-faligned-new"}, {"-fextended-identifiers"},
+    {"-fsized-deallocation"}, {"-faligned-new"}, {"-fextended-identifiers"}, {"-fdefer-ts"},
     {"-f[no-]diagnostics-*"}, {"-f[no-]color-diagnostics"}, {"-f[no-]caret-diagnostics"}, {"-fmessage-length=*"}, {"-fdebug-prefix-map=*"},
     {"-fprofile-prefix-map=*"}, {"-f[no-]profile-correction"}, {"-f[no-]profile-partial-training"}, {"-fprofile-update=*"},
     {"-f[no-]profile-values"}, {"-f[no-]profile-reorder-functions"}, {"-fcanon-prefix-map"}, {"-f[no-]working-directory"}, {"-ftrack-macro-expansion*"},
@@ -845,7 +985,7 @@ bool takes_value(StringView a) {
     return a == "-o" || a == "-x" || a == "-I" || a == "-j" || a == "-l" || a == "-L" || a == "-MF" || a == "-MT" || a == "-MQ"
         || a == "-isystem" || a == "-iquote" || a == "-idirafter" || a == "-D" || a == "-U" || a == "-include"
         || a == "--color" || a == "--colour" || a == "-Xlinker" || a == "-Xassembler" || a == "--param"
-        || a == "--pgo-train" || a == "--embed-directory"
+        || a == "--pgo-train" || a == "--embed-directory" || a == "-e" || a == "--entry"
         || (Ftl::target_os_macos && (a == "-arch" || a == "-isysroot"));
 }
 
@@ -875,13 +1015,19 @@ Options parse_args(int argc, char** argv) {
     };
     Vec<String> link_warnings;
     Vec<String> unknown_warnings;
+    Vec<String> std_warnings;
+    auto note_std_warning = [&](const String& w) {
+        if (!contains(std_warnings, w)) std_warnings.push_back(w);
+    };
     bool unknown_warning_off = false;
     bool verbose = false;
     bool level_given = false;
     bool ssp_given = false;
+    String wl_export;
     String pic_option;
     bool trapv = false;
     i64 cxx_year = 0;
+    int char8 = -1;
     for (int i = 1; i < argc; ++i) {
         String a = argv[i];
         bool gnu = a.starts_with("-fdiagnostics-color=");
@@ -905,6 +1051,7 @@ Options parse_args(int argc, char** argv) {
     }
     if (!raw_diagnostics) Ftl::Plugin::install_explainers();
     bool stack_size = false;
+    String pic_macros;
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--std=", 6) == 0) ++argv[i];
         if (argv[i][0] != '-') {
@@ -926,9 +1073,57 @@ Options parse_args(int argc, char** argv) {
             o.opt_level = a.find_first_not_of('0', 2) == String::npos ? 0 : 3, level_given = true;
         else if (a == "-o" && i + 1 < argc) o.output = argv[++i], o.output_set = true;
         else if (a.starts_with("-o") && a.size() > 2) o.output = a.substr(2), o.output_set = true;
+        else if (a == "--native-object") {
+            if (!(Ftl::target_is_x64 && Ftl::target_os_linux))
+                option_error("'%s': native object output is supported only for x86-64 Linux", a.c_str());
+            o.native_object = true;
+        }
+        else if (a == "--runtime-object") {
+            if (!(Ftl::target_is_x64 && Ftl::target_os_linux))
+                option_error("'%s': runtime object output is supported only for x86-64 Linux", a.c_str());
+            o.native_object = true;
+            o.runtime_object = true;
+        }
+        else if (a == "--external-runtime") {
+            if (!(Ftl::target_is_x64 && Ftl::target_os_linux))
+                option_error("'%s': external runtime is supported only for x86-64 Linux", a.c_str());
+            o.native_object = true;
+            o.external_runtime = true;
+        }
+        else if (a == "--allow-cross-tu-virtual") o.allow_cross_tu_virtual = true;
+        else if (a == "--module-object" || a == "--shared-object") {
+            if (!(Ftl::target_is_x64 && Ftl::target_os_linux))
+                option_error("'%s': module object output is supported only for x86-64 Linux", a.c_str());
+            o.native_object = true;
+            o.external_runtime = true;
+            o.module_object = true;
+            if (a == "--shared-object") o.pic = 1, o.pic_given = true;
+        }
+        else if (a.starts_with("--forward-symbol=")) {
+            String spec = a.substr(17);
+            usize eq = spec.find('=');
+            String from = eq == String::npos ? spec : spec.substr(0, eq);
+            String to = eq == String::npos ? spec : spec.substr(eq + 1);
+            if (from.empty() || to.empty()) option_error("'%s': forward-symbol expects <from>[=<to>]", a.c_str());
+            o.forward_symbols.push_back({from, to});
+        }
+        else if (a.starts_with("--forward-profile=")) {
+            String spec = a.substr(18);
+            if (spec == "none") o.forward_symbols.clear();
+            else {
+                Vec<Pair<String, String>> loaded;
+                String err;
+                if (!ftlc_read_forward_profile(spec, loaded, err)) option_error("'%s': %s", a.c_str(), err.c_str());
+                for (auto& p : loaded) o.forward_symbols.push_back(std::move(p));
+            }
+        }
+        else if (a == "--no-forward" || a == "-fno-forward-runtime") o.forward_symbols.clear();
+        else if ((a == "-e" || a == "--entry") && i + 1 < argc) o.entry = argv[++i], o.entry_set = true;
+        else if (a.starts_with("--entry=")) o.entry = a.substr(8), o.entry_set = true;
         else if (a == "-c") o.compile_only = true;
         else if (a == "-E") o.preprocess = true;
         else if (a == "-P") o.linemarkers = false;
+        else if (a == "-fchar8_t" || a == "-fno-char8_t") char8 = a == "-fchar8_t";
         else if (a == "-dM") o.dump_macros = true;
         else if (a == "-S") o.assembly = true;
         else if (a == "-fsyntax-only") o.syntax_only = true;
@@ -945,9 +1140,22 @@ Options parse_args(int argc, char** argv) {
         } else if (a == "-MP") o.dep_phony = true;
         else if (a == "-M" || a == "-MM")
             o.preprocess = o.deps = o.deps_only = true, o.user_deps = a == "-MM";
+        else if (a == "-fPIC" || a == "-fpic" || a == "-fPIE" || a == "-fpie" || a == "-fno-PIC" || a == "-fno-pic"
+                 || a == "-fno-PIE" || a == "-fno-pie") {
+            // (The code is the same, but headers ask for the macros: the last of these options counts.)
+            String v = a.starts_with("-fno-") ? "" : a[2] == 'P' ? "2" : "1";
+            pic_macros = "#undef __PIC__\n#undef __pic__\n#undef __PIE__\n#undef __pie__\n";
+            bool pie = a.ends_with("IE") || a.ends_with("ie");
+            for (const char* m : {"PIC", "pic", "PIE", "pie"})
+                if (!v.empty() && (pie || m[2] == 'C' || m[2] == 'c'))
+                    pic_macros += String("#define __") + m + "__ " + v + "\n";
+            o.pic = a.starts_with("-fno-") ? 0 : a[2] == 'P' ? 2 : 1;
+            o.pie = pie ? o.pic : 0;
+            o.pic_given = true;
+        }
         else if (a.starts_with("-fdeps-file=")) o.p1689_file = a.substr(12);
         else if (a.starts_with("-fdeps-target=")) o.p1689_target = a.substr(14);
-        else if (a == "-fmodules-ts" || a.starts_with("-fdeps-format=") || a.starts_with("-fmodule-mapper="))
+        else if (a == "-fmodules-ts" || a == "-fmodule-only" || a.starts_with("-fdeps-format=") || a.starts_with("-fmodule-mapper="))
             continue;
         else if (Ftl::target_os_macos && a == "-arch" && i + 1 < argc) {
             if (StringView(argv[++i]) != "arm64")
@@ -957,15 +1165,15 @@ Options parse_args(int argc, char** argv) {
         else if (!Ftl::target_is_x64 && a.starts_with("-mbranch-protection=")) {
             if (a != "-mbranch-protection=none" && !contains(ignored_hardening, a)) ignored_hardening.push_back(a);
         } else if (a == "-dumpmachine" || a == "-dumpversion" || a == "-dumpfullversion") {
-            if (a == "-dumpmachine") std::puts(target_triple().c_str());
-            else std::puts(a == "-dumpversion" ? "16" : "16.2.0");
-            std::exit(0);
+            if (a == "-dumpmachine") std::printf("%s\n", target_triple().c_str());
+            else std::printf("%s\n", a == "-dumpversion" ? "16" : "16.2.0");
+            Ftl::compiler_exit(0);
         } else if (a.starts_with("-print-prog-name=") || a.starts_with("-print-file-name=")) {
-            std::puts(a.c_str() + 17);
-            std::exit(0);
+            std::printf("%s\n", a.c_str() + 17);
+            Ftl::compiler_exit(0);
         } else if (a == "-print-search-dirs") {
-            std::puts("install: \nprograms: \nlibraries: ");
-            std::exit(0);
+            std::printf("install: \nprograms: \nlibraries: \n");
+            Ftl::compiler_exit(0);
         }
         else if (a == "-include" && i + 1 < argc) {
             String f = argv[++i];
@@ -977,10 +1185,25 @@ Options parse_args(int argc, char** argv) {
             (n == 7 ? o.quote_dirs : n == 8 ? o.system_dirs : o.after_dirs)
                 .push_back(a.size() > n ? a.substr(n) : String(argv[++i]));
         }
+        else if (a == "-framework" && i + 1 < argc) {
+#if !defined(FTL_OS_MACOS)
+            option_error("'-framework': macOS frameworks are only supported on macOS");
+#endif
+            o.dylibs.push_back(argv[++i]);
+        }
+        else if (a.starts_with("-F") && (a.size() > 2 || i + 1 < argc)) {
+            o.framework_dirs.push_back(a.size() > 2 ? a.substr(2) : String(argv[++i]));
+        }
         else if (a.starts_with("-Wl,") || a.starts_with("-Wa,")) {
             for (usize at = 4, e, v; a[2] == 'l' && at < a.size(); at = e + 1) {
                 e = min(a.find(',', at), a.size()), v = at + 2;
                 StringView flag = StringView(a).substr(at, e - at);
+                if (a.compare(at, e - at, "-framework") == 0 && e < a.size()) {
+                    usize ns = e + 1;
+                    e = min(a.find(',', ns), a.size());
+                    if (e > ns) o.dylibs.push_back(a.substr(ns, e - ns));
+                    continue;
+                }
                 if (Ftl::target_can_pie && (flag == "-pie" || flag == "--pie" || flag == "-static-pie" || flag == "-pic-executable" || flag == "--pic-executable")) o.link.pie = true;
                 if (Ftl::target_can_pie && (flag == "-no-pie" || flag == "--no-pie")) o.link.pie = false;
                 if (flag == "-shared" || flag == "--shared" || flag == "-Bshareable")
@@ -1002,7 +1225,11 @@ Options parse_args(int argc, char** argv) {
             if (!Ftl::target_os_unix) {
                 if (a[2] == 'l') wasm_link_options(o, a, link_warnings);
             } else if (a.contains(",--export=")) {
-                option_error("'%s' is a WebAssembly option: this ftlc does not write WebAssembly", a.c_str());
+                for (usize at = 4, e; at < a.size(); at = e + 1) {
+                    e = min(a.find(',', at), a.size());
+                    if (a.compare(at, 9, "--export=") == 0) o.exports.push_back(a.substr(at + 9, e - at - 9));
+                }
+                wl_export = a;
             } else if (a.contains(",stack-size=")) {
                 option_error("FTLC does not support '%s': the main thread's stack size comes from the "
                              "system (ulimit -s)", a.c_str());
@@ -1020,7 +1247,37 @@ Options parse_args(int argc, char** argv) {
         else if (a == "-fno-gnuc-macros")
             o.predefs += "#undef __GNUC__\n#undef __GNUC_MINOR__\n#undef __GNUC_PATCHLEVEL__\n#undef __GNUG__\n"
                          "#undef __GXX_ABI_VERSION\n#undef __GNUC_STDC_INLINE__\n#undef __GNUC_GNU_INLINE__\n";
-        else if (f_switch("strict-aliasing", o.link.strict_aliasing)
+        else if (a == "-ffast-math" || a == "-fno-fast-math") {
+            bool on = a == "-ffast-math";
+            o.link.finite_math = on, o.link.associative_math = on, o.link.reciprocal_math = on;
+            o.link.signed_zeros = !on, o.link.no_math_errno = on, o.link.no_trapping_math = on;
+            o.link.fp_contract = on ? 2 : 1;
+            if (on) o.link.rounding_math = false;
+        } else if (a == "-ffinite-math-only" || a == "-fno-finite-math-only") {
+            o.link.finite_math = a == "-ffinite-math-only";
+        } else if (a == "-fsigned-zeros" || a == "-fno-signed-zeros") {
+            o.link.signed_zeros = a == "-fsigned-zeros";
+        } else if (a == "-fassociative-math" || a == "-fno-associative-math") {
+            o.link.associative_math = a == "-fassociative-math";
+        } else if (a == "-freciprocal-math" || a == "-fno-reciprocal-math") {
+            o.link.reciprocal_math = a == "-freciprocal-math";
+        } else if (a == "-funsafe-math-optimizations" || a == "-fno-unsafe-math-optimizations") {
+            bool on = a == "-funsafe-math-optimizations";
+            o.link.associative_math = on, o.link.reciprocal_math = on;
+            o.link.signed_zeros = !on, o.link.no_trapping_math = on;
+        } else if (a == "-fmath-errno" || a == "-fno-math-errno") {
+            o.link.no_math_errno = a == "-fno-math-errno";
+        } else if (a == "-ftrapping-math" || a == "-fno-trapping-math") {
+            o.link.no_trapping_math = a == "-fno-trapping-math";
+        } else if (a.starts_with("-ffp-contract=")) {
+            StringView v = StringView(a).substr(14);
+            if (v == "off") o.link.fp_contract = 0;
+            else if (v == "on") o.link.fp_contract = 1;
+            else if (v == "fast" || v == "fast-honor-pragmas") o.link.fp_contract = 2;
+            else option_error("'%s': expected off, on or fast", a.c_str());
+        }
+        else if (f_switch("exceptions", o.link.exceptions) || f_switch("rtti", o.link.rtti)
+                 || f_switch("strict-aliasing", o.link.strict_aliasing)
                  || f_switch("delete-null-pointer-checks", o.link.delete_null_checks) || f_switch("wrapv", o.link.wrapv)
                  || f_switch("strict-overflow", o.link.wrapv, false) || f_switch("rounding-math", o.link.rounding_math)
                  || f_switch("unsigned-char", o.link.unsigned_char) || f_switch("signed-char", o.link.unsigned_char, false)
@@ -1033,6 +1290,10 @@ Options parse_args(int argc, char** argv) {
             o.link.ssp_all = a == "-fstack-protector-all";
             if (!Ftl::target_has_stack_protector && a[2] != 'n' && !contains(ignored_hardening, a))
                 ignored_hardening.push_back(a);
+        } else if (a == "-fdlopen" || a == "-fno-dlopen") {
+            o.link.dlopen = a == "-fdlopen";
+            if (o.link.dlopen && !Ftl::target_has_dlopen)
+                option_error("FTLC does not support '%s' on this target", a.c_str());
         } else if (a == "-fhardened") o.link.hardened = true;
         else if (a.starts_with("-fsanitize") || a.starts_with("-fno-sanitize"))
             sanitize_option(a);
@@ -1053,6 +1314,8 @@ Options parse_args(int argc, char** argv) {
             o.x87_long_double = a == "-fx87-long-double" ? Options::Tri::On : Options::Tri::Off;
         else if (a == "-fcontracts" || a == "-fno-contracts")
             o.contracts_on = a == "-fcontracts" ? Options::Tri::On : Options::Tri::Off;
+        else if (a == "-fexceptions" || a == "-fno-exceptions") o.exceptions = a != "-fno-exceptions";
+        else if (a == "-frtti" || a == "-fno-rtti") o.rtti = a != "-fno-rtti";
         else if (constexpr StringView flag = "-fcontract-evaluation-semantic="; a.starts_with(flag)) {
             static constexpr StringView names[] = {"ignore", "observe", "enforce", "quick_enforce"};
             auto n = std::ranges::find(names, StringView(a).substr(flag.size()));
@@ -1077,13 +1340,19 @@ Options parse_args(int argc, char** argv) {
             if (a.size() > n && a[n] != '=') option_error("unrecognized command-line option '%s'", a.c_str());
             o.profile = a.size() > n ? a.substr(n + 1) : String();
         } else if (a.starts_with("-f")) {
+            if (a == "-freflection") { o.reflection = true; continue; }
+            if (a == "-fno-reflection") { o.reflection = false; continue; }
             if (a == "-fno-omit-frame-pointer" || a == "-fomit-frame-pointer") o.link.frame_pointer = a[2] == 'n';
             const AcceptedOption* e = accepted_f_option(a);
             if (StringView p = StringView(a).substr(a.starts_with("-fno-") ? 5 : 2);
                 p == "pic" || p == "PIC" || p == "pie" || p == "PIE") {
                 o.pic = a[2] == 'n' ? 0 : p[1] == 'I' ? 2 : 1, o.pie = p[2] == 'e' || p[2] == 'E' ? o.pic : 0;
+                o.pic_given = true;
                 pic_option = o.pic ? a : String();
             }
+            if (StringView p = StringView(a).substr(a.starts_with("-fno-") ? 5 : 2); p == "freestanding")
+                o.freestanding = a[2] != 'n';
+            else if (p == "hosted") o.freestanding = false;
             if (a == "-fopenmp-simd" || a == "-fno-openmp-simd") continue;
             if (a == "-framework") option_error("'-framework': FTLC does not support Objective-C and Apple's frameworks yet");
             if (a == "-fopenmp" || a == "-fopenacc" || a.starts_with("-fopenmp-"))
@@ -1099,7 +1368,8 @@ Options parse_args(int argc, char** argv) {
             o.link.debug = a != "-g0";
         else if (a.starts_with("-mtls-dialect=") || a == "-momit-leaf-frame-pointer"
                  || a == "-mno-omit-leaf-frame-pointer"
-                 || (Ftl::target_is_x64 && (a == "-mavx256-split-unaligned-load" || a == "-mavx256-split-unaligned-store"
+                 || (Ftl::target_is_x64 && (a == "-mvzeroupper" || a == "-mno-vzeroupper"
+                                            || a == "-mavx256-split-unaligned-load" || a == "-mavx256-split-unaligned-store"
                                             || a == "-mno-avx256-split-unaligned-load"
                                             || a == "-mno-avx256-split-unaligned-store")))
             continue;
@@ -1118,7 +1388,10 @@ Options parse_args(int argc, char** argv) {
             else if (l == "assembler-with-cpp") o.lang = Options::Lang::AsmCpp;
             else option_error("'-x %s': expected c, c++, assembler or assembler-with-cpp", l.c_str());
         } else if (a == "--emit-ir") o.emit_ir = true;
-        else if (a.starts_with("-I") && (a.size() > 2 || i + 1 < argc))
+        else if (a == "--native-libc") {
+            if (!Ftl::target_os_macos) option_error("FTLC does not support '%s' on this target", a.c_str());
+            o.native_libc = true;
+        } else if (a.starts_with("-I") && (a.size() > 2 || i + 1 < argc))
             o.include_dirs.push_back(a.size() > 2 ? a.substr(2) : String(argv[++i]));
         else if (a.starts_with("--embed-dir=") || a.starts_with("--embed-directory=")
                  || (a == "--embed-directory" && i + 1 < argc)) {
@@ -1150,6 +1423,12 @@ Options parse_args(int argc, char** argv) {
             o.predefs += "#define " + name + " " + val + (val.ends_with('\\') ? "\n\n" : "\n");
         } else if (a == "--time") o.time_phases = true;
         else if (a == "--time=json") o.time_json = true;
+#if defined(FTL_ARCH_A64)
+        else if (a.starts_with("--emit-function=")) {
+            o.emit_function = a.substr(sizeof("--emit-function=") - 1);
+            if (o.emit_function.empty()) option_error("--emit-function requires a function name");
+        }
+#endif
         else if (a.starts_with("--facts=")) o.facts = a.substr(8);
         else if (a.starts_with("--pgo-train=")) o.pgo_train = a.substr(12);
         else if (a == "--pgo-train" && i + 1 < argc) o.pgo_train = argv[++i];
@@ -1166,12 +1445,12 @@ Options parse_args(int argc, char** argv) {
             print_version(stdout);
             if constexpr (Ftl::host_is_experimental)
                 std::fputs(Ftl::experimental_host(Ftl::diag_color()).c_str(), stdout);
-            std::exit(0);
+            Ftl::compiler_exit(0);
         } else if (a == "-v") {
             verbose = true;
         } else if (a == "--plugins") {
             list_plugins();
-            std::exit(0);
+            Ftl::compiler_exit(0);
         } else if (a.starts_with("--emit-vscode=")) {
             Ftl::Vscode::emit(a.substr(14));
         } else if (a == "--plugin-trace") Ftl::lex_options.plugin_trace = true, o.plugin_trace = true;
@@ -1232,12 +1511,20 @@ Options parse_args(int argc, char** argv) {
             o.zmm = a == "-mprefer-vector-width=512";
         else if (a.starts_with("-std=") && std_version(a.substr(5)) < 0)
             option_error("'%s': unknown language standard (for example c17, c23, c++20, c++23)", a.c_str());
-        else if (a == "-ansi") o.strict_ansi = 3, o.c_before_c23 = true, o.c_stdc_version = 0;
+        else if (a == "-ansi") {
+            o.strict_ansi = 3, o.c_before_c23 = true, o.c_stdc_version = 0;
+            note_std_warning("-ansi: C standards before C23 are not supported; compiling as C23");
+        }
         else if (a.starts_with("-std=")) {
             bool cxx = a.contains("++"), strict = !a.starts_with("-std=gnu");
+            int ver = std_version(a.substr(5));
             o.strict_ansi = cxx ? (o.strict_ansi & 1) | (strict ? 2 : 0) : (o.strict_ansi & 2) | (strict ? 1 : 0);
-            (cxx ? cxx_year : o.c_stdc_version) = std_version(a.substr(5));
+            (cxx ? cxx_year : o.c_stdc_version) = ver;
             o.c_before_c23 = o.c_stdc_version < 202311;
+            if (cxx && ver < 2023)
+                note_std_warning(a + ": C++ standards before C++23 are not supported; compiling as C++23");
+            else if (!cxx && ver < 202311)
+                note_std_warning(a + ": C standards before C23 are not supported; compiling as C23");
         } else if (a == "-s") o.strip = true;
         else if (a == "-pthread") o.predefs.insert(0, "#define _REENTRANT 1\n");
         else if (Ftl::target_is_x64 && a == "-mfpmath=sse") continue;
@@ -1255,7 +1542,9 @@ Options parse_args(int argc, char** argv) {
                        a.c_str());
         else if (a == "-m32" || a == "-mx32" || a == "-m16")
             option_error("'%s': this ftlc writes %d-bit programs only", a.c_str(), Ftl::arch_info.ptr_size * 8);
-        else if (a == "-nostdlib" || a == "-nostdlib++" || a == "-nodefaultlibs" || a == "-nostartfiles")
+        else if (a == "-nostdlib" || a == "-nodefaultlibs" || a == "-nostartfiles" || a == "--no-runtime")
+            o.freestanding = true;
+        else if (a == "-nostdlib++")
             option_error("'%s': FTLC does not support it: every program gets FTLC's own C and C++ runtime",
                        a.c_str());
         else if (a[0] == '-' && a.size() > 1) {
@@ -1273,6 +1562,8 @@ Options parse_args(int argc, char** argv) {
         }
         else o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
     }
+    o.exceptions = o.link.exceptions;
+    o.rtti = o.link.rtti;
     if (o.link.wrapv) Ftl::sanitize.checks &= ~(Ftl::SanSignedOverflow | Ftl::SanShiftBase);
     else if (trapv) Ftl::sanitize.checks |= Ftl::SanSignedOverflow, Ftl::sanitize.abort |= Ftl::SanSignedOverflow;
     if (o.link.hardened && !ssp_given) o.link.ssp_strong = true;
@@ -1291,24 +1582,78 @@ Options parse_args(int argc, char** argv) {
                                                        ? "stack canaries are not implemented for " + Ftl::target_name()
                                                        : String("FTLC does not implement this hardening")));
         for (const String& w : no_effect) Ftl::diag_driver_message(false, w);
+        for (const String& w : std_warnings) Ftl::diag_driver_message(false, w);
     }
     if (verbose && !getenv("FTLC_LINK_AGAIN")) {
-        print_version(o.inputs.empty() ? stdout : stderr);
-        if (o.inputs.empty()) std::exit(0);
+        print_version(o.inputs.empty() && !o.runtime_object ? stdout : stderr);
+        if (o.inputs.empty() && !o.runtime_object) Ftl::compiler_exit(0);
     }
     if (stack_size) option_error("'--stack': expected --stack,<bytes>");
-    if (o.inputs.empty()) usage("no input files", nullptr, true);
+    if (o.runtime_object && (o.external_runtime || o.module_object))
+        option_error("--runtime-object cannot be combined with --external-runtime or --module-object");
+    if (o.runtime_object) {
+        if (!o.inputs.empty()) option_error("--runtime-object does not take input files");
+        if (o.freestanding) option_error("--runtime-object cannot be combined with -ffreestanding");
+        if (o.compile_only || o.assembly || o.preprocess || o.syntax_only)
+            option_error("--runtime-object only writes a native object");
+        if (!o.output_set) o.output = "ftlc_runtime.o", o.output_set = true;
+        o.input = "<ftlc runtime>";
+    }
+    if (o.external_runtime && o.freestanding)
+        option_error("--external-runtime cannot be combined with -ffreestanding");
+    if (o.module_object && o.freestanding)
+        option_error("--module-object cannot be combined with -ffreestanding");
+    if (o.module_object && o.pic_given && o.pic == 0)
+        option_error("--module-object requires PIC; remove -fno-pic");
+    if (!o.forward_symbols.empty() && (!o.native_object || o.freestanding))
+        option_error("--forward-symbol requires native-object mode (--native-object, --runtime-object, or --module-object)");
+    if (o.entry_set && !o.freestanding)
+        option_error("-e/--entry is only valid with -ffreestanding");
+    if (o.inputs.empty() && !o.runtime_object) usage("no input files", nullptr, true);
+    if (!o.emit_function.empty()) {
+        if (!o.output_set || o.output == "-") option_error("--emit-function requires -o <file>");
+        if (o.compile_only || o.preprocess || o.assembly || o.emit_ir || o.syntax_only || o.deps
+            || o.pgo != Options::Pgo::None || !o.pgo_train.empty())
+            option_error("--emit-function cannot be combined with other output modes or profiling");
+    }
+    if (o.native_object && (o.compile_only || o.assembly || o.preprocess || !o.output_set))
+        option_error("--native-object requires -o app.o and a whole program");
+    if (Ftl::target_os_unix && !o.native_object && !wl_export.empty())
+        option_error("'%s' is an option for WebAssembly%s", wl_export.c_str(),
+                     Ftl::target_is_x64 && Ftl::target_os_linux ? " and --native-object" : ": this ftlc does not write WebAssembly");
+    if (o.native_object && o.link.dlopen)
+        option_error("--native-object cannot be combined with -fdlopen (dlopen is the system's there)");
+    if (o.freestanding && !(Ftl::target_os_linux || Ftl::target_os_wasi))
+        option_error("freestanding is not implemented for %s yet (supported: x86-64/AArch64 Linux and WebAssembly)", Ftl::target_name().c_str());
     for (usize k = 0; k < o.inputs.size(); ++k) {
         StringView in = o.inputs[k];
         usize slash = in.rfind('/');
         StringView base = slash == StringView::npos ? in : in.substr(slash + 1);
         bool by_ext = o.input_langs[k] == Options::Lang::ByExtension;
-        if (!Ftl::target_is_x64 && (o.input_langs[k] >= Options::Lang::Asm || (by_ext && asm_extension(base))))
+        if (!Ftl::target_has_assembler && (o.input_langs[k] >= Options::Lang::Asm || (by_ext && asm_extension(base))))
             Ftl::fatal("'%s': assembly source files are supported on x86-64 only (this ftlc targets %s)", o.inputs[k],
                        Ftl::target_name().c_str());
+#if defined(FTL_OS_MACOS)
+        if (by_ext && base.ends_with(".dylib")) {
+            o.dylibs.push_back(o.inputs[k]);
+            o.inputs.erase(o.inputs.begin() + k);
+            o.input_langs.erase(o.input_langs.begin() + k);
+            --k;
+            continue;
+        }
+#endif
         if (by_ext && (base.ends_with(".so") || base.contains(".so.") || base.ends_with(".dylib")))
             Ftl::fatal("'%s': FTLC does not support shared libraries", o.inputs[k]);
     }
+#if defined(FTL_OS_MACOS)
+    for (String& d : o.dylibs) {
+        if (d.contains('/')) continue;
+        for (const String& fd : o.framework_dirs) {
+            String p = fd + "/" + d + ".framework/" + d;
+            if (file_exists(p)) { d = std::move(p); break; }
+        }
+    }
+#endif
 #if defined(__ftl_windows__)
     if (o.output_set && !o.compile_only && !o.assembly && !o.preprocess && !o.syntax_only
         && o.output.find('.', o.output.rfind('/') + 1) == String::npos && !o.output.starts_with("/dev/")
@@ -1354,13 +1699,18 @@ Options parse_args(int argc, char** argv) {
     if (cxx_year) {
         if (Ftl::sanitize.checks) Ftl::sanitize.cxx20_shift = cxx_year >= 2020;
         Ftl::diag_set_cxx_std(cxx_year), o.cxx26 = cxx_year >= 2026;
+        if (char8 < 0) char8 = cxx_year >= 2020;
     }
+    Ftl::lex_options.no_char8 = char8 == 0;
     if (o.contracts_on == Options::Tri::Off || (o.contracts_on == Options::Tri::Default && !o.cxx26)) o.contracts = 0;
+    if (o.reflection && !o.cxx26) option_error("'-freflection' only supported with '-std=c++26' or '-std=gnu++26'");
+    if (o.reflection && o.cxx26) o.predefs.insert(0, "#define __cpp_impl_reflection 202603L\n");
     for (usize k = 0; k < o.inputs.size(); ++k)
         if (const char* in = o.inputs[k]; in[0] == '-' && !in[1] && o.input_langs[k] == Options::Lang::ByExtension) {
             if (!o.preprocess) usage("-x c or -x c++ is required when the input is standard input ('-')", nullptr);
             o.input_langs[k] = Options::Lang::C;
         }
+    o.predefs.insert(0, pic_macros);   // (-D and -U win, wherever they stand)
     if (!o.inputs.empty()) o.input = o.inputs[0];
     if (o.fix != Ftl::FixMode::Off) Ftl::diag_fix_set_mode(o.fix, o.inputs);
     if constexpr (Ftl::target_is_x64) {
@@ -1381,6 +1731,7 @@ Options parse_args(int argc, char** argv) {
         if (sources) o.opt_level = 3, o.level_default = true;
     }
     o.level_given = level_given;
+    if (o.module_object && !o.pic_given) o.pic = max<u8>(o.pic, 1);
     if (Ftl::target_has_stack_protector && (o.link.ssp || o.link.ssp_strong || o.link.ssp_all))
         o.predefs.insert(0, o.link.ssp_all ? "#define __SSP_ALL__ 2\n"
                             : o.link.ssp ? "#define __SSP__ 1\n" : "#define __SSP_STRONG__ 3\n");
@@ -1394,7 +1745,7 @@ Options parse_args(int argc, char** argv) {
 
 struct TextScan {
     Vec<usize> includes, pragmas;
-    Vec<const Ftl::Plugin::Plugin*> scoped, ticked;
+    Vec<const Ftl::Plugin::Plugin*> scoped, ticked, pragma;
     bool unsure = false;
 };
 TextScan scan_text(StringView src, bool plugins = true) {
@@ -1406,8 +1757,8 @@ TextScan scan_text(StringView src, bool plugins = true) {
     static const Names names = [] {
         Names r;
         for (const Ftl::Plugin::Plugin* p : Ftl::Plugin::all())
-            if (p->support_headers[0] || p->collects[0] || p->uses[0] || p->derives[0] || p->attributes[0]
-                || p->named_use) {
+            if (p->support_headers[0] || p->collects[0] || p->uses[0] || p->derives[0] || p->transforms[0]
+                || p->attributes[0] || p->pragmas[0] || p->named_use) {
                 usize n = std::strlen(p->name);
                 auto c = u8(p->name[n - 1]);
                 r.cands.push_back(p);
@@ -1442,7 +1793,26 @@ TextScan scan_text(StringView src, bool plugins = true) {
                 while (d < e && (*d == ' ' || *d == '\t')) ++d;
                 if (usize(e - d) >= 7 && std::memcmp(d, "include", 7) == 0)
                     r.includes.push_back(usize(d - 1 - b));
-                else if (StringView(q, usize(e - q)).starts_with("#pragma GCC ")) r.pragmas.push_back(usize(q - b));
+                else if (usize(e - d) >= 6 && std::memcmp(d, "pragma", 6) == 0
+                         && (d + 6 == e || !ident[u8(d[6])])) {
+                    const char* w = d + 6;
+                    for (;;) {
+                        while (w < e && (*w == ' ' || *w == '\t')) ++w;
+                        if (w + 1 < e && *w == '\\' && (w[1] == '\n' || (w[1] == '\r' && w + 2 < e && w[2] == '\n'))) {
+                            w += w[1] == '\r' ? 3 : 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    const char* ws = w;
+                    while (w < e && ident[u8(*w)]) ++w;
+                    StringView word(ws, usize(w - ws));
+                    if (plugins && !word.empty())
+                        for (usize i = 0; i < nc; ++i)
+                            for (const char* pn : names.cands[i]->pragmas)
+                                if (pn && word == pn) r.spelled[i] |= 4;
+                    if (StringView(q, usize(e - q)).starts_with("#pragma GCC ")) r.pragmas.push_back(usize(q - b));
+                }
                 continue;
             }
             bool tick = *q == '`';
@@ -1497,6 +1867,7 @@ TextScan scan_text(StringView src, bool plugins = true) {
         for (const Part& part : parts) any |= part.spelled[i];
         if (any & 1) r.scoped.push_back(names.cands[i]);
         if (any & 2) r.ticked.push_back(names.cands[i]);
+        if (any & 4) r.pragma.push_back(names.cands[i]);
     }
     for (const Part& part : parts) r.unsure |= part.unsure;
     return r;
@@ -1745,6 +2116,7 @@ PreludeSelection prelude_selection(StringView src, TextScan* scanned, bool cxx) 
         if (b == StringView::npos) break;
         StringView h = src.substr(a + 1, b - a - 1);
         if (h == "bits/stdc++.h") sel.all = true;
+        if (h == "meta" && !(Ftl::lex_options.cxx26 && Ftl::lex_options.reflection)) continue;
         if (seen.insert(h).second) sel.headers.push_back(h);
         bool tg = h == "tgmath.h" || h == "ctgmath";
         if ((tg || h == "complex.h" || h == "ccomplex") && seen.insert("complex").second) sel.headers.push_back("complex");
@@ -1754,6 +2126,9 @@ PreludeSelection prelude_selection(StringView src, TextScan* scanned, bool cxx) 
                 if (seen.insert(d).second) sel.headers.push_back(d);
         if (h == "ftl/sha256.h")
             for (StringView d : {"array", "string", "string_view"})
+                if (seen.insert(d).second) sel.headers.push_back(d);
+        if (h == "meta")
+            for (StringView d : {"vector", "string", "string_view", "tuple", "variant", "functional", "span", "ranges"})
                 if (seen.insert(d).second) sel.headers.push_back(d);
     }
     bool dunder_import = false;
@@ -1777,7 +2152,7 @@ PreludeSelection prelude_selection(StringView src, TextScan* scanned, bool cxx) 
     i8 attrs = -1;
     for (const Ftl::Plugin::Plugin* p : Ftl::Plugin::all()) {
         if (sel.all || !(p->support_headers[0] || p->collects[0] || p->uses[0])) continue;
-        bool used = contains(sel.scan.ticked, p);
+        bool used = contains(sel.scan.ticked, p) || contains(sel.scan.pragma, p);
         if (!used && contains(sel.scan.scoped, p)) {
             if (attrs < 0)
                 attrs = src.find("[[") != StringView::npos || src.find("__collect") != StringView::npos;
@@ -1874,9 +2249,14 @@ PreludeSelection prelude_selection(StringView src, TextScan* scanned, bool cxx) 
 }
 
 void lex_prelude(const PreludeSelection& sel, bool cxx, Ftl::LexResult& lx) {
-    for (auto [names, text] : Ftl::prelude_sections())
+    for (auto [names, text] : Ftl::prelude_sections()) {
+        if (names.find("meta") != StringView::npos) {
+            if (!(Ftl::lex_options.cxx26 && Ftl::lex_options.reflection)) continue;
+            if (sel.all && sel.headers.empty()) continue;
+        }
         if ((cxx || names.starts_with("-c")) && Ftl::prelude_section_wanted(names, sel.headers, cxx && sel.all))
             Ftl::lex(text, lx);
+    }
 }
 
 Pair<const void*, usize> library_image() {
@@ -1910,7 +2290,11 @@ struct Unit {
     bool cxx = true;
     bool strict_std = false;
     bool cxx26 = false;
+    bool exceptions = true;
+    bool rtti = true;
+    bool reflection = false;
     bool no_warnings = false;
+    bool no_char8 = false;
     LinkFlags link;
     bool summarized = false;
     bool member = false;
@@ -1922,21 +2306,41 @@ struct LinkFlagField {
     bool inverted;
 };
 constexpr LinkFlagField link_flag_fields[] = {
+    {"noexcept", &LinkFlags::exceptions, true},   {"nortti", &LinkFlags::rtti, true},
     {"nosa", &LinkFlags::strict_aliasing, true}, {"nonull", &LinkFlags::delete_null_checks, true},
     {"wrapv", &LinkFlags::wrapv, false},         {"frm", &LinkFlags::rounding_math, false},
+    {"finite", &LinkFlags::finite_math, false},   {"assoc", &LinkFlags::associative_math, false},
+    {"recip", &LinkFlags::reciprocal_math, false}, {"szeros", &LinkFlags::signed_zeros, true},
+    {"noerrno", &LinkFlags::no_math_errno, false}, {"notrap", &LinkFlags::no_trapping_math, false},
     {"uchar", &LinkFlags::unsigned_char, false}, {"debug", &LinkFlags::debug, false},
     {"ssp", &LinkFlags::ssp, false},             {"sspstrong", &LinkFlags::ssp_strong, false},
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
-    {"common", &LinkFlags::common, false},
+    {"common", &LinkFlags::common, false},       {"dlopen", &LinkFlags::dlopen, false},
     {"fp", &LinkFlags::frame_pointer, false},
 };
 
 void code_flags(const Options& opt) {
     const LinkFlags& l = opt.link;
+    Ftl::lex_options.exceptions = l.exceptions, Ftl::lex_options.rtti = l.rtti;
     Ftl::lex_options.optimize = opt.opt_level > 0, Ftl::lex_options.optimize_size = opt.opt_level == 2, Ftl::lex_options.hardened = l.hardened;
+    Ftl::lex_options.exceptions = opt.exceptions;
+    Ftl::lex_options.rtti = opt.rtti;
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
+    Ftl::freestanding = opt.freestanding;
+    Ftl::native_object = opt.native_object;
+    Ftl::pic = Ftl::native_object && opt.pic != 0;
+    Ftl::runtime_object = opt.runtime_object;
+    Ftl::external_runtime = opt.external_runtime;
+    Ftl::module_object = opt.module_object;
+    Ftl::allow_cross_tu_virtual = opt.allow_cross_tu_virtual;
+    Ftl::c_abi = Ftl::target_is_x64 && Ftl::target_os_linux && (opt.native_object || opt.freestanding);
+    Ftl::runtime_forward_symbols.clear();
+    for (const auto& [from, to] : opt.forward_symbols) Ftl::runtime_forward_symbols[from] = to;
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
+    Ftl::dynamic_loading = l.dlopen;
+    Ftl::fast_math = {l.finite_math, l.associative_math, l.reciprocal_math, l.signed_zeros,
+                      l.no_math_errno, l.no_trapping_math, l.fp_contract};
 }
 
 bool runtime_library(StringView n) {
@@ -2088,7 +2492,7 @@ String asm_preprocess(const Options& opt, const char* path, StringView text, boo
         }
     }
     unlink(tmp.c_str()), unlink(reads.c_str());
-    if (!ok) std::exit(1);
+    if (!ok) Ftl::compiler_exit(1);
     String result;
     usize from = 0;
     for (usize at; (at = out.find("__FTL_DOLLAR__ ", from)) != String::npos; from = at + 15)
@@ -2098,12 +2502,30 @@ String asm_preprocess(const Options& opt, const char* path, StringView text, boo
 #endif
 }
 
+String meta_compat_predefs() {
+    static constexpr const char* text = R"FTL(#include <meta>
+consteval bool is_same_type(unsigned long a, unsigned long b) { return std::meta::is_same_type(a, b); }
+consteval unsigned long type_of(unsigned long r) { return std::meta::type_of(r); }
+consteval unsigned long remove_const(unsigned long r) { return std::meta::remove_const(r); }
+consteval unsigned long remove_cvref(unsigned long r) { return std::meta::remove_cvref(r); }
+consteval bool is_structural_type(unsigned long r) { return std::meta::is_structural_type(r); }
+consteval bool is_class_type(unsigned long r) { return std::meta::is_class_type(r); }
+consteval bool is_lvalue_reference_type(unsigned long r) { return std::meta::is_lvalue_reference_type(r); }
+consteval unsigned long object_of(unsigned long r) { return std::meta::object_of(r); }
+template <class T> consteval T extract(unsigned long r) { return std::meta::extract<T>(r); }
+template <class T, class R> consteval unsigned long substitute(T t, R r) { return std::meta::substitute(t, r); }
+template <class T> consteval unsigned long reflect_constant(T r) { return std::meta::reflect_constant(r); }
+template <class T> consteval unsigned long reflect_object(T r) { return std::meta::reflect_object(r); }
+template <class T> consteval unsigned long reflect_constant_string(T r) { return std::meta::reflect_constant_string(r); }
+template <class T> consteval unsigned long reflect_constant_array(T r) { return std::meta::reflect_constant_array(r); }
+)FTL";
+    return String(text);
+}
 String absolute_spelling(const String& p) {
     if (p.empty() || p[0] == '/') return p;
     String cwd = Ftl::current_dir();
     return cwd.empty() ? p : cwd + "/" + p;
-}
-Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* dirs = nullptr, usize k = 0) {
+}Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* dirs = nullptr, usize k = 0) {
     Unit u;
     StringView in(path);
     u.no_warnings = Ftl::diag_no_warnings();
@@ -2121,10 +2543,16 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
         u.src = asm_as_c(lang == Options::Lang::Asm ? u.src
                                                     : asm_main_lines(asm_preprocess(opt, path, u.src, true), path));
     if (opt.strict_ansi & (u.cxx ? 2 : 1)) u.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
+    // (An object keeps its source: the link must read it as it was compiled.)
+    if (u.cxx && !opt.link.exceptions) u.predefs.insert(0, "#undef __cpp_exceptions\n#undef __EXCEPTIONS\n");
+    if (u.cxx && !opt.link.rtti) u.predefs.insert(0, "#undef __cpp_rtti\n#undef __GXX_RTTI\n");
+    if (u.cxx && Ftl::lex_options.no_char8) u.no_char8 = true, u.predefs.insert(0, "#undef __cpp_char8_t\n#undef __cpp_lib_char8_t\n");
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
     u.strict_std = opt.strict_std;
-    u.cxx26 = opt.cxx26, u.contracts = u.cxx ? opt.contracts : 0;
+    u.cxx26 = opt.cxx26, u.reflection = opt.reflection, u.contracts = u.cxx ? opt.contracts : 0;
+    if (u.cxx && u.cxx26 && u.reflection) u.predefs.insert(0, meta_compat_predefs());
+    u.exceptions = opt.exceptions, u.rtti = opt.rtti;
     u.opt_level = opt.opt_level;
     u.isa = opt.isa;
     u.link = opt.link;
@@ -2148,9 +2576,15 @@ String serialize_unit(const Unit& u) {
     put_field(out, "strict", u.strict_std ? "1" : "0");
     if (u.no_warnings) put_field(out, "nowarn", "1");
     if (u.cxx26) put_field(out, "cxx26", "1");
+    if (u.no_char8) put_field(out, "nochar8", "1");
+    if (u.reflection) put_field(out, "reflection", "1");
     if (u.contracts) put_field(out, "contracts", std::to_string(u.contracts));
+    if (!u.exceptions) put_field(out, "noexc", "1");
+    if (!u.rtti) put_field(out, "nortti", "1");
     for (const LinkFlagField& f : link_flag_fields)
         if (u.link.*f.flag != LinkFlags{}.*f.flag) put_field(out, f.key, u.link.*f.flag != f.inverted ? "1" : "0");
+    if (u.link.fp_contract != LinkFlags{}.fp_contract)
+        put_field(out, "fpcontract", std::to_string(u.link.fp_contract));
     if (Ftl::sanitize.checks)
         put_field(out, "san", std::to_string(Ftl::sanitize.checks) + " " + std::to_string(Ftl::sanitize.abort) + " "
                                   + (Ftl::sanitize.trap ? "1" : "0") + (Ftl::sanitize.cxx20_shift ? "1" : "0"));
@@ -2188,7 +2622,12 @@ bool deserialize_unit(StringView in, Unit& u) {
         else if (key == "strict") u.strict_std = v == "1";
         else if (key == "nowarn") u.no_warnings = v == "1";
         else if (key == "cxx26") u.cxx26 = v == "1";
+        else if (key == "nochar8") u.no_char8 = v == "1";
+        else if (key == "reflection") u.reflection = v == "1";
         else if (key == "contracts") u.contracts = u8(std::atoi(v.c_str()));
+        else if (key == "noexc") u.exceptions = v != "1";
+        else if (key == "nortti") u.rtti = v != "1";
+        else if (key == "fpcontract") u.link.fp_contract = u8(std::atoi(v.c_str()));
         else if (auto f = std::ranges::find(link_flag_fields, key, &LinkFlagField::key); f != std::end(link_flag_fields))
             u.link.*f->flag = (v == "1") != f->inverted;
         else if (key == "san") {
@@ -2238,9 +2677,9 @@ void link_summary(const Ftl::Program& prog, bool cxx, Unit& u) {
     }
     for (const Ftl::Var* g : prog.globals)
         if (!g->weak_undef && (!g->undefined || g->referenced)) add(g->undefined ? u.undefs : u.defs, Ftl::interner().name(g->name));
-    for (u32 n : prog.asm_defs) add(u.defs, Ftl::interner().name(n));
-    for (u32 n : prog.asm_undefs) add(u.undefs, Ftl::interner().name(n));
-    u.summarized = true;
+   for (u32 sym : prog.asm_defs) add(u.defs, Ftl::interner().name(sym));
+   for (u32 n : prog.asm_undefs) add(u.undefs, Ftl::interner().name(n));
+   u.summarized = true;
 }
 
 void lines(StringView t, auto&& each) {
@@ -2430,8 +2869,7 @@ void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
 }
 
 void write_stdout(StringView data) {
-    if (std::fwrite(data.data(), 1, data.size(), stdout) != data.size() || std::fflush(stdout) != 0)
-        Ftl::fatal("cannot write output file '-': %s", std::strerror(errno));
+    Ftl::diag_write_stdout(data);
 }
 
 void write_whole(const String& path, StringView data) {
@@ -2753,7 +3191,7 @@ struct ProviderPass {
                 if (sub[j].kind == Ftl::Tok::Ident && sub[j + 1].kind == Ftl::Tok::ColonColon
                     && (sub[j - 1].kind == Ftl::Tok::LBrack || sub[j - 1].kind == Ftl::Tok::Comma))
                     if (const Ftl::Plugin::Plugin* ap = Ftl::Plugin::find(Ftl::interner().name(sub[j].sym));
-                        ap && (ap->derives[0] || ap->attributes[0])
+                        ap && (ap->derives[0] || ap->transforms[0] || ap->attributes[0])
                         && !contains(unit_plugins, ap))
                         unit_plugins.push_back(ap);
         }
@@ -2977,12 +3415,53 @@ void link_again(const Ftl::Program& prog, const Vec<Ftl::IR::UndefinedUse>& unde
 #if defined(__wasi__)
     errno = ENOSYS;
 #else
-    setenv("FTLC_LINK_AGAIN", "1", 1);
-    execv("/proc/self/exe", argv.data());
-    execvp(main_argv[0], argv.data());
+    if (!Ftl::library_mode) {
+        setenv("FTLC_LINK_AGAIN", "1", 1);
+        execv("/proc/self/exe", argv.data());
+        execvp(main_argv[0], argv.data());
+    } else {
+        errno = ENOSYS;
+    }
 #endif
     Ftl::diag_note("an archive member the link left out defines '%s', but the link could not run again with it: %s",
                    args[0].c_str() + link_want_flag.size(), std::strerror(errno));
+}
+
+// A C worker may request the exact layout of a persistent record by defining
+// void __ftl_live_layout(State *). Flatten a single array dimension into lanes.
+static void live_fields(const Ftl::Type* t, String prefix, u32 base, u32 lanes, u32 stride) {
+    using namespace Ftl;
+    if (t->kind == TypeKind::Array) {
+        if (stride || t->count <= 0 || t->count > 1000000) fatal("unsupported live array '{}'", prefix);
+        return live_fields(t->base, prefix, base, u32(t->count), t->base->size);
+    }
+    if (t->kind == TypeKind::Struct) {
+        if (!t->sd || t->sd->is_union || !t->size) fatal("unsupported live record '{}'", prefix);
+        for (const Field& f : t->sd->fields) {
+            if (!f.name || f.bit_width || f.is_volatile) fatal("unsupported live field in '{}'", prefix);
+            String name = prefix.empty() ? String() : prefix + ".";
+            name += interner().name(f.name);
+            if (name.size() >= 96) fatal("live field path too long: '{}'", name);
+            live_fields(f.ty, name, base + f.offset, lanes, stride);
+        }
+        return;
+    }
+    if (t->kind < TypeKind::Bool || t->kind > TypeKind::Double || t->is_enum || t->atomic || t->bitw)
+        fatal("expected a numeric live field at '{}'", prefix);
+    std::printf("field %s %u %u %u %u %u\n", prefix.c_str(), unsigned(t->kind), base, t->size, lanes, stride);
+}
+
+static void live_layout(const Ftl::Program& prog) {
+    using namespace Ftl;
+    for (const Func* f : prog.funcs) {
+        if (f->runtime || !f->body || interner().name(f->name) != "__ftl_live_layout") continue;
+        const auto& args = f->ty->params;
+        if (args.size() != 1 || args[0]->kind != TypeKind::Ptr || args[0]->base->kind != TypeKind::Struct)
+            fatal("expected __ftl_live_layout to take one record pointer");
+        const Type* record = args[0]->base;
+        std::printf("layout %u %u\n", record->size, record->align);
+        live_fields(record, {}, 0, 1, 0);
+    }
 }
 
 static void report_missed_tail_calls(const ThinVec<Ftl::IR::MustTail>& list) {
@@ -3012,9 +3491,11 @@ static void report_missed_tail_calls(const ThinVec<Ftl::IR::MustTail>& list) {
     }
     diag_set_late(false);
     if (lift) diag_set_no_warnings(true);
+
 }
 
 int compile(Options& opt, Vec<Unit>* units, const char* object) {
+    if (object && units && units->size() == 1) opt.predefs = (*units)[0].predefs;
     Vec<Unit>* front_units = object && units && units->size() == 1 ? nullptr : units;
     using namespace Ftl;
     Ftl::loop_stats_on = opt.time_phases;
@@ -3023,7 +3504,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::LoopStats l0 = loops();
     auto t0 = stamp();
     profiling = opt.pgo != Options::Pgo::None;
-    enable_arena_chunk_prefault();
+    if (!library_mode) enable_arena_chunk_prefault();
     front_end_cache_group(true);
     Vec<u8> main_lines, foreign_main_lines;
     IncludeFiles inc{opt.include_dirs, opt.quote_count};
@@ -3041,7 +3522,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     bool cxx = false;
     bool mixed = false;
     bool deferred = false;
-    Vec<u8> unit_langs, unit_common, unit_contracts;
+    Vec<u8> unit_langs, unit_common, unit_contracts, unit_no_char8;
     String main_text;
     bool hygiene = false;
     bool every_header = false;
@@ -3067,8 +3548,12 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             opt.gnu89_inline = first_c->gnu89_inline;
         }
         for (bool LinkFlags::*l : {&LinkFlags::strict_aliasing, &LinkFlags::delete_null_checks, &LinkFlags::wrapv,
-                                   &LinkFlags::rounding_math, &LinkFlags::unsigned_char, &LinkFlags::common})
+                                   &LinkFlags::rounding_math, &LinkFlags::finite_math, &LinkFlags::associative_math,
+                                   &LinkFlags::reciprocal_math, &LinkFlags::signed_zeros, &LinkFlags::no_math_errno,
+                                   &LinkFlags::no_trapping_math, &LinkFlags::unsigned_char, &LinkFlags::common})
             opt.link.*l = LinkFlags{}.*l;
+        bool any_cxx26 = false, any_reflection = false;
+        opt.link.fp_contract = LinkFlags{}.fp_contract;
         for (Unit& u : *units) {
             auto name = [](const Unit& v) { return (v.shown.empty() ? v.path : v.shown).c_str(); };
             if (u.link.unsigned_char != (*units)[0].link.unsigned_char)
@@ -3079,17 +3564,24 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 Ftl::fatal("'%s' and '%s' disagree on -fgnu89-inline: FTLC links all C units with one inline rule",
                            name(u), name(*first_c));
             unit_langs.push_back(u.cxx), unit_common.push_back(u.link.common), unit_contracts.push_back(u.contracts);
+            unit_no_char8.push_back(u.no_char8);
             cxx |= u.cxx;
             if (!opt.level_given) opt.opt_level = max(opt.opt_level, u.opt_level);
             u.scan = scan_text(u.src, false);
             opt.isa |= pragma_program_isa(u.src, u.isa, u.scan.pragmas);
             if (u.strict_std) Ftl::lex_options.strict_std = true, opt.strict_std = true;
-            if (u.cxx26) Ftl::lex_options.cxx26 = true;
+            any_cxx26 |= u.cxx26;
+            any_reflection |= u.reflection;
             Ftl::lex_options.contracts = max(Ftl::lex_options.contracts, u.contracts);
             for (const LinkFlagField& f : link_flag_fields)
                 if (u.link.*f.flag != LinkFlags{}.*f.flag) opt.link.*f.flag = u.link.*f.flag;
+            if (u.link.fp_contract != LinkFlags{}.fp_contract)
+                opt.link.fp_contract = u.link.fp_contract ? max(opt.link.fp_contract, u.link.fp_contract) : 0;
         }
+        opt.link.exceptions = opt.link.rtti = true;   // (only macros: each file's own predefs undefine them)
         code_flags(opt);
+        Ftl::lex_options.cxx26 = any_cxx26;
+        Ftl::lex_options.reflection = any_reflection;
         opt.input = (u0.shown.empty() ? u0.path : u0.shown).c_str();
         every_header = !pull_units(*units, plan, main_lines);
         bool may = any_of(plan.units, [](const auto& u) { return u.intrinsics; });
@@ -3111,6 +3603,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             parse_setup.line_reads = &plan.line_reads;
             parse_setup.unit_reads = &plan.unit_read_sets;
             parse_setup.exact_reads = &plan.unit_exact_reads;
+            parse_setup.unit_quoted = &plan.unit_quoted;
             parse_setup.read_after = &plan.unit_read_after;
             if (!spliced_known) spliced = scan_text(src), spliced_known = true;
             u32 line = 1;
@@ -3123,10 +3616,37 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             });
         }
         Ftl::set_line_map(user_map);
+        static struct {
+            const Ftl::ProgramFiles* plan;
+            Vec<u8> fresh;
+        } of;
+        of.plan = &plan;
+        for (const Unit& u : *units) of.fresh.push_back(u.fresh);
+        if (std::ranges::contains(of.fresh, 0) && std::ranges::contains(of.fresh, 1))
+            diag_set_compiled_lines([](void*, u32 line) {
+                const Vec<u32>& firsts = of.plan->unit_lines;
+                usize unit = usize(std::ranges::upper_bound(firsts, line) - firsts.begin());
+                if (!unit || unit > of.fresh.size() || of.fresh[unit - 1]) return false;
+                // A header that a source of this link reads too is reported for that source.
+                const auto& reads = of.plan->line_reads;
+                auto at = std::ranges::upper_bound(reads, line, {}, &Pair<u32, u32>::first);
+                if (u32 r = at == reads.begin() ? 0 : at[-1].second)
+                    for (usize u = 0; u < of.fresh.size() && u < of.plan->unit_exact_reads.size(); ++u)
+                        if (of.fresh[u] && std::ranges::contains(of.plan->unit_exact_reads[u], r)) return false;
+                return true;
+            }, nullptr);
         parse_setup.main_lines = &main_lines;
         parse_setup.foreign_lines = &foreign_main_lines;
+    } else if (opt.runtime_object) {
+        opt.input = "<ftlc runtime>";
+        Ftl::lex_options.cxx26 = opt.cxx26, Ftl::lex_options.reflection = false;
+        Ftl::lex_options.contracts = opt.contracts;
+        code_flags(opt);
+        cxx = true;
     } else {
         cxx = input_lang(opt, opt.input) == Options::Lang::Cxx;
+        if (!units && cxx && opt.cxx26 && opt.reflection) opt.predefs.insert(0, meta_compat_predefs());
+        Ftl::lex_options.reflection = opt.reflection;
         if (opt.strict_ansi & (cxx ? 2 : 1)) opt.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
         String head = opt.predefs, isa_lines;
         const u64 head_isa = opt.isa;
@@ -3178,24 +3698,24 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::c_before_c23 = opt.c_before_c23;
     Ftl::c_stdc_version = opt.c_stdc_version;
     Ftl::gnu89_inline = opt.gnu89_inline;
+    Ftl::native_libc = opt.native_libc;
     Ftl::fcommon = opt.link.common, Ftl::unit_common = unit_common.empty() ? nullptr : &unit_common;
     Ftl::unit_contracts = unit_contracts.empty() ? nullptr : &unit_contracts;
+    Ftl::unit_no_char8 = unit_no_char8.empty() ? nullptr : &unit_no_char8;
     Ftl::macro_prefix_map = opt.macro_prefix_map;
     if (!Ftl::target_is_x64 && x87_long_double) Ftl::fatal("-fx87-long-double: the x87 80-bit type exists on x86-64 only");
 
     LexResult lx;
     PreludeSelection sel = prelude_selection(src, spliced_known ? &spliced : nullptr, cxx || mixed);
-    sel.all |= every_header;
+    sel.all |= every_header || opt.runtime_object;
     auto [img, img_size] = library_image();
-    const char* lib_from = Ftl::debug_env().libimage ? "image (FTLC_LIBIMAGE)" : "image (embedded)";
+    const char* lib_from = opt.freestanding
+        ? "none (freestanding)"
+        : Ftl::debug_env().libimage ? "image (FTLC_LIBIMAGE)" : "image (embedded)";
     LibraryLoad load;
-    bool from_image = load_library_image(img, img_size, cxx, opt.strict_std, sel.headers, sel.all, lx, load,
-                                         !Ftl::debug_env().libimage);
-    if (!from_image) {
-        lib_from = "source (no usable image)";
-        if (img && !Ftl::debug_env().libimage && !library_image_current(img, img_size) && !Ftl::diag_no_warnings())
-            Ftl::diag_driver_message(false, "the embedded library image is stale or corrupt (another library source or "
-                                            "layout); the library is lexed from source: rebuild ftlc");
+    bool from_image = false;
+    if (opt.runtime_object) {
+        lib_from = "source (runtime object)";
         init_keywords();
         lex_options.cxx = cxx;
         set_diag_file("<ftlc runtime>");
@@ -3203,18 +3723,48 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         lx.runtime_end = lx.tokens.size() - 1;
         set_diag_file("<ftlc prelude>");
         lex_prelude(sel, cxx, lx);
+    } else if (opt.freestanding) {
+        init_keywords();
+        lex_options.cxx = cxx;
+        set_diag_file("<ftlc freestanding prelude>");
+        lex(StringView(freestanding_prelude), lx);
+        lx.runtime_end = lx.tokens.size() - 1;
+    } else {
+        from_image = load_library_image(img, img_size, cxx, opt.strict_std, sel.headers, sel.all, lx, load,
+                                        !Ftl::debug_env().libimage);
+        if (!from_image) {
+            lib_from = "source (no usable image)";
+            if (img && !Ftl::debug_env().libimage && !library_image_current(img, img_size) && !Ftl::diag_no_warnings())
+                Ftl::diag_driver_message(false, "the embedded library image is stale or corrupt (another library source or "
+                                                "layout); the library is lexed from source: rebuild ftlc");
+            init_keywords();
+            lex_options.cxx = cxx;
+            set_diag_file("<ftlc runtime>");
+            lex(StringView(runtime_source), lx, true);
+            lx.runtime_end = lx.tokens.size() - 1;
+            set_diag_file("<ftlc prelude>");
+            lex_prelude(sel, cxx, lx);
+        }
     }
     lex_options.cxx = cxx;
     MixedLibrary mixed_lib{&load, {}};
-    if (mixed) mixed_lib.runtime = StringView(runtime_source);
-    if (mixed && !from_image) {
+    if (mixed && !opt.freestanding) mixed_lib.runtime = StringView(runtime_source);
+    if (mixed && !from_image && !opt.freestanding) {
         Token eof = take_back(lx.tokens);
         usize at = lx.tokens.size();
         lex_c_runtime_extras(mixed_lib.runtime, lx, lx.tokens);
         mixed_lib.extras = lx.tokens.size() - at;
         lx.tokens.push_back(eof);
     }
-    usize user_start = from_image ? 0 : lx.tokens.size() - 1;
+    if (opt.runtime_object) {
+        mixed_lib.runtime = StringView(runtime_source);
+        Token eof = take_back(lx.tokens);
+        usize at = lx.tokens.size();
+        lex_c_runtime_extras(mixed_lib.runtime, lx, lx.tokens);
+        mixed_lib.extras = lx.tokens.size() - at;
+        lx.tokens.push_back(eof);
+    }
+    usize user_start = opt.freestanding ? lx.tokens.size() - 1 : from_image ? 0 : lx.tokens.size() - 1;
     set_diag_file(std::strcmp(opt.input, "-") == 0 ? "<stdin>" : opt.input);
     diag_set_source(src.data(), src.size());
     diag_resolve_warning_groups(cxx);
@@ -3310,7 +3860,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     lx.scoped_plugins = nullptr;
     lx.providers = nullptr;
     if (from_image) user_start = reload_library_for_pasted_names(load, lx) + mixed_lib.extras;
-    if (mixed) {
+    if (mixed || opt.runtime_object) {
         lex_options.unit_langs = nullptr;
         lex_options.c_ranges.clear();
         parse_setup.unit_langs = &unit_langs;
@@ -3343,8 +3893,11 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (!object && !lx.plugins_used.empty())
         emitters = Plugin::with_hook(lx.plugins_used, true);
     Plugin::whole_program = !object;
-    parse_setup.main_optional = opt.assembly || object || opt.reactor;
+    parse_setup.for_object = object;
+    parse_setup.main_optional = opt.assembly || object || opt.reactor || opt.freestanding || opt.runtime_object
+        || opt.module_object || !opt.emit_function.empty();
     Program prog = parse(lx, user_start, cxx);
+    if (c_cell) live_layout(prog);
     if (opt.test_crash == 1) raise(SIGSEGV);
     if (opt.test_crash == 2) Ftl::fatal("internal: a check failed (--test-crash=internal)");
     Vec<Token>().swap(lx.tokens);
@@ -3394,28 +3947,62 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         diag_summary();
         return 0;
     }
-    if constexpr (Ftl::target_has_host_names)
+    if (Ftl::target_has_host_names || opt.native_object)
         for (const String& name : opt.exports) {
             auto it = find_if(prog.funcs, [&](const Func* f) {
-                return f->body && !(f->attrs & Ftl::FnAttr::Internal) && interner().name(f->name) == name;
+                if (!f->body || (f->attrs & Ftl::FnAttr::Internal)) return false;
+                StringView n = interner().name(f->name);
+                return n == name || (f->extern_c && n.ends_with("::" + name));
             });
             if (it == prog.funcs.end()) fatal("-Wl,--export={}: no function '{}' is defined", name, name);
             prog.host_names[*it][2] = interner().intern(name) + 1;
             if (!contains(prog.roots, *it)) prog.roots.push_back(*it);
         }
-    if (!prog.main && !opt.assembly && !opt.reactor) {
+    if (opt.runtime_object) {
+        for (Func* f : prog.funcs)
+            if (f->body && !f->dispatcher && !f->implicit && !contains(prog.roots, f))
+                prog.roots.push_back(f);
+    }
+    if (opt.module_object || (opt.external_runtime && !opt.runtime_object)) {
+        for (Func* f : prog.funcs)
+            if (f->body && !f->runtime && !f->dispatcher && !f->on_placeholders && (!f->implicit || f->link_name)
+                && !contains(prog.roots, f))
+                prog.roots.push_back(f);
+    }
+    if (opt.freestanding) {
+        Func* entry = nullptr;
+        for (Func* f : prog.funcs)
+            if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit
+                && interner().name(f->name) == opt.entry) {
+                entry = f;
+                break;
+            }
+        if (opt.native_object) {
+            for (Func* f : prog.funcs)
+                if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit
+                    && !contains(prog.roots, f))
+                    prog.roots.push_back(f);
+        } else {
+            if (!entry) fatal("undefined entry symbol '{}'", opt.entry);
+            if (!contains(prog.roots, entry)) prog.roots.push_back(entry);
+        }
+    }
+    if (!prog.main && !opt.assembly && !opt.reactor && !opt.freestanding && !opt.runtime_object && !opt.module_object
+        && opt.emit_function.empty()) {
         link_again(prog, {}, "main");
         fatal("undefined reference to 'main'");
     }
-    if (!prog.main)
-    {
+    if (!opt.emit_function.empty() && prog.main) fatal("--emit-function expects source without main");
+    if (!prog.main && !parse_setup.main_optional) fatal("undefined reference to 'main'");
+    if (!prog.main && !opt.freestanding && !opt.runtime_object && !opt.module_object) {
         auto exported = [&](const Func* f) {
             auto it = prog.host_names.find(const_cast<Func*>(f));
             return it != prog.host_names.end() && it->second[2];
         };
         bool by_name = opt.reactor && any_of(prog.funcs, [&](const Func* f) { return f->body && exported(f); });
         for (Func* f : prog.funcs)
-            if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit && (!by_name || exported(f)))
+            if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit && (!by_name || exported(f))
+                && !contains(prog.roots, f))
                 prog.roots.push_back(f);
     }
     Vec<Plugin::Emitted> emitted;
@@ -3500,10 +4087,12 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     mod.isa = opt.isa | (mod.popcnt ? Popcnt : 0);
     mod.fma = (opt.isa & Fma) != 0;
     Backend::CodegenOptions co;
+    co.entry = opt.entry.c_str();
     co.optimize = opt.opt_level > 0;
     co.isa = opt.isa;
     co.debug = opt.link.debug, co.input = opt.input, co.cxx = cxx;
     co.symbols = opt.assembly;
+    co.emit_function = opt.emit_function;
     co.stack_protector = Ftl::stack_protector;
     co.frame_pointer = opt.link.frame_pointer;
     co.pie = opt.link.pie;
@@ -3525,6 +4114,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     }
     if (facts) IR::Facts::on = true, IR::Facts::begin(mod);
     IR::optimize(mod, opt.opt_level, opt.emit_ir ? nullptr : &exe);
+    if (!opt.emit_ir)
+        for (IR::Function* f : mod.funcs)
+            if (!f->owned_blocks.empty()) IR::release_body(*f);
     if (exe.memo_on && memo.verify)
         std::fprintf(stderr, "ftlc: runtime memo: %zu functions verified\n", memo.hits.load());
     if (facts) IR::Facts::write(opt.facts, mod, opt.opt_level);
@@ -3538,7 +4130,46 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (diag_errors()) diag_finish();
     if (!undefined_uses.empty()) {
         erase_if(undefined_uses, [](const IR::UndefinedUse& u) { return !u.irf->undefined_called; });
+#if defined(FTL_OS_MACOS)
         if (!undefined_uses.empty() && !opt.assembly) {
+            bool allow_any = !opt.dylibs.empty() || opt.native_libc;
+            Vec<IR::UndefinedUse> still_undef;
+            for (const IR::UndefinedUse& u : undefined_uses) {
+                if (auto it = prog.asm_names.find(u.fn); it != prog.asm_names.end()) {
+                    mod.host_imports[u.irf] = {"*raw", String(interner().name(it->second))};
+                } else if (allow_any) {
+                    mod.host_imports[u.irf] = {"*", u.irf->name};
+                } else {
+                    still_undef.push_back(u);
+                }
+            }
+            undefined_uses = std::move(still_undef);
+        }
+#endif
+        if (opt.native_object) {
+            if (!undefined_uses.empty()) link_again(prog, undefined_uses);
+            for (auto u : undefined_uses) {
+                Func* f = u.fn;
+                auto scalar = [](const Type* t) {
+                    return (t->is_scalar() && t->size <= 8 && !(t->is_ptr() && t->base->kind == TypeKind::Func))
+                        || (Ftl::c_abi && ((t->is_struct() && t->size > 0)
+                                           || (t->kind == TypeKind::Ref && t->copy_in && t->base && t->base->is_struct())
+                                           || (t->is_ptr() && t->base && t->base->kind == TypeKind::Func)));
+                };
+                bool ftlc_cxx_import = cxx && !f->runtime && !f->extern_c && !f->c_linkage
+                    && f->link_name && f != prog.main && !prog.host_names.contains(f);
+                if (!ftlc_cxx_import) {
+                    if ((cxx && !f->extern_c && f->c_linkage != 1) || (f->ty->variadic && !Ftl::c_abi) ||
+                        (f->ty->base->kind != TypeKind::Void && !scalar(f->ty->base))
+                        || !std::ranges::all_of(f->ty->params, scalar))
+                        error(f->loc, "native import '{}' needs a C signature using scalars, data pointers or C structs", u.irf->name);
+                    mod.host_imports[u.irf].second = interner().name(f->name);
+                } else {
+                    mod.host_imports[u.irf].second = String(interner().name(f->link_name));
+                }
+            }
+            if (diag_errors()) diag_finish();
+        } else if (!undefined_uses.empty() && !opt.assembly) {
             link_again(prog, undefined_uses);
             IR::report_undefined(prog, undefined_uses, lo.units);
         }
@@ -3589,9 +4220,12 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (cache_session) cache_session->inputs_done();
     String exe_bytes;
     if (cache_session) Ftl::output_copy = &exe_bytes;
+#if defined(FTL_OS_MACOS)
+    Ftl::Backend::macos_dylibs = opt.dylibs;
+#endif
     exe.write(opt.output.c_str());
     Ftl::output_copy = nullptr;
-    if (cache_session) cache_session->wrote('x', opt.output, std::move(exe_bytes));
+    if (cache_session) cache_session->wrote(opt.native_object ? 'f' : 'x', opt.output, std::move(exe_bytes));
     {
         Vec<String> outputs;
         if (opt.output != "/dev/null" || !opt.plugin_out.empty()) {
@@ -3673,7 +4307,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         std::fprintf(stderr, "  %s%-18s %9.1f us%s\n", B, "total", total, R);
     }
     diag_summary();
-    if (skip_teardown && !cache_session && !std::getenv("FTLC_PROFILE")) {
+    if (skip_teardown && !repl_worker && !library_mode && !cache_session && !std::getenv("FTLC_PROFILE")) {
         std::fflush(nullptr);
         _exit(0);
     }
@@ -3729,7 +4363,7 @@ StringView uncached_variable() {
 
 bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache::Config& cfg, Ftl::Hash128& key,
                Ftl::Hash128& pack) {
-    if (opt.emit_ir || opt.syntax_only || opt.preprocess || opt.assembly || opt.time_phases
+    if (opt.emit_ir || !opt.emit_function.empty() || opt.syntax_only || opt.preprocess || opt.assembly || opt.time_phases
         || opt.time_json || opt.plugin_trace || !opt.facts.empty()
         || opt.pgo != Options::Pgo::None || !opt.pgo_train.empty()
         || opt.fix != Ftl::FixMode::Off)
@@ -3808,15 +4442,56 @@ static void catch_crashes(const Vec<const char*>& inputs) {
 #endif
 }
 
+#if !defined(__wasi__)
+#include "driver/lzcc.cpp"
+#else
+int lzcc_driver(int, char**) {
+    std::fprintf(stderr, "ftlc: error: the lzcc driver is not available in WebAssembly-hosted builds\n");
+    return 2;
+}
+#endif
+
 int main_on_large_stack(int argc, char** argv) {
     using namespace Ftl;
     auto [rsp_argc, rsp_argv] = expand_response_files(argc, argv);
     argc = rsp_argc, argv = rsp_argv;
+    StringView base_name = argv[0] ? StringView(argv[0]) : StringView("");
+    if (usize slash = base_name.rfind('/'); slash != StringView::npos) base_name = base_name.substr(slash + 1);
+    bool invoked_lzcc = base_name.starts_with("lzcc");
+    if (invoked_lzcc) lzcc_cli_mode = true, cli_display_name = String(base_name.empty() ? "lzcc" : base_name);
+    Vec<const char*> filtered;
+    filtered.reserve(usize(argc));
+    filtered.push_back(argv[0]);
+    int driver_override = 0;
+    for (int i = 1; i < argc; ++i) {
+        StringView a(argv[i]);
+        if (a.starts_with("--driver=")) {
+            StringView v = a.substr(9);
+            if (v == "ftlc") driver_override = 1;
+            else if (v == "cc") driver_override = 2;
+            else option_error("'--driver=' expects ftlc or cc");
+            continue;
+        }
+        filtered.push_back(argv[i]);
+    }
+    argc = int(filtered.size());
+    filtered.push_back(nullptr);
+    argv = const_cast<char**>(filtered.data());
+    bool native_flag = false;
+    for (int i = 1; i < argc; ++i) {
+        StringView a(argv[i]);
+        if (a == "--native-object" || a == "--runtime-object" || a == "--external-runtime" || a == "--module-object" ||
+            a == "--shared-object")
+            native_flag = true;
+    }
+    bool use_lzcc_driver = (driver_override == 2 || (driver_override == 0 && invoked_lzcc)) && !native_flag;
+    if (std::getenv("LZCC_BACKEND") && *std::getenv("LZCC_BACKEND")) use_lzcc_driver = false;
+    if (driver_override == 1) use_lzcc_driver = false;
+    if (use_lzcc_driver) return lzcc_driver(argc, argv);
     if (argc >= 2 && std::strcmp(argv[1], "help") == 0) help(argc > 2 ? argv[2] : nullptr);
     if (argc >= 2 && std::strcmp(argv[1], "run") == 0) return Run::main(argc, argv, 2, false);
     if (argc >= 2 && std::strcmp(argv[1], "upgrade") == 0)
-        return argc > 2 && (!std::strcmp(argv[2], "--help") || !std::strcmp(argv[2], "-h")) ? Upgrade::help()
-                                                                                         : Upgrade::main(argc, argv);
+        option_error("upgrade is disabled in lzcc: update from the fork and rebuild");
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--diff-opt") == 0) return Run::main(argc, argv, 1, true);
         if (argv[i][0] != '-') break;
@@ -3835,7 +4510,7 @@ int main_on_large_stack(int argc, char** argv) {
     }
     WpArgs wp = expand_wp_options(argc, argv);
     Options opt = parse_args(wp.argc, wp.argv);
-    catch_crashes(opt.inputs);
+    if (!library_mode) catch_crashes(opt.inputs);
     if (wp.source_dep_target && opt.deps && opt.input)
         opt.dep_target = make_quote(source_stem(opt.input) + ".o");
     BuildCache::Config cache_cfg = BuildCache::config(cache_flag);
@@ -3887,6 +4562,7 @@ int main_on_large_stack(int argc, char** argv) {
 
 #if defined(__linux__)
 static int source_jobs(const Options& o, const Vec<const char*>& sources) {
+    if (Ftl::library_mode) return 1;
     const char* value = std::getenv("FTLC_UNIT_JOBS");
     if (!value || sources.size() < 2 || (o.output_set && !o.syntax_only) || o.deps || o.fix != Ftl::FixMode::Off
         || o.plugin_trace || !o.plugin_out.empty() || !o.p1689_file.empty())
@@ -4024,6 +4700,7 @@ int compile_main(Options& opt) {
         if (!opt.output_set && !opt.inputs.empty()) opt.output = source_stem(opt.inputs[0]) + ".s";
     }
     auto forked = [](const char* what, auto&& fn) {
+        if (library_mode) return fn();
 #if defined(__wasi__)
         static_cast<void>(fn);
         return (Ftl::fatal("%s is not available in the WebAssembly ftlc", what), 1);
@@ -4109,6 +4786,10 @@ int compile_main(Options& opt) {
             String out = opt.output_set ? opt.output : source_stem(in) + ".o";
             Vec<Unit> units;
             units.push_back(unit_from_source(opt, in));
+            if (std::getenv("FTLC_UNCHECKED_OBJECTS") && !opt.syntax_only) {
+                write_whole(out, Ftl::Backend::object_file(serialize_unit(units[0])));
+                return 0;
+            }
             opt.input = in;
             if (sources.size() > 1) catch_crashes({in});
             return compile(opt, &units, out.c_str());
@@ -4124,6 +4805,7 @@ int compile_main(Options& opt) {
         }
         return status;
     }
+    if (opt.runtime_object) return compile(opt, nullptr, nullptr);
     Vec<Vec<Unit>> lib_units(opt.libs.size());
     Vec<String> lib_paths(opt.libs.size());
     bool libs_linked = false;
@@ -4136,6 +4818,19 @@ int compile_main(Options& opt) {
                 lib_paths[l] = std::move(p);
                 break;
             }
+#if defined(FTL_OS_MACOS)
+        if (lib_paths[l].empty() && !runtime_library(name)) {
+            Vec<String> ddirs = opt.lib_dirs;
+            for (const char* def : {"/opt/homebrew/lib", "/usr/local/lib", "/usr/lib"}) ddirs.push_back(def);
+            String base = name.starts_with(':') ? name.substr(1) : "lib" + name + ".dylib";
+            for (const String& dir : ddirs)
+                if (String p = dir + "/" + base; file_exists(p)) {
+                    opt.dylibs.push_back(p);
+                    lib_paths[l] = std::move(p);
+                    break;
+                }
+        }
+#endif
         if (lib_paths[l].empty() && !runtime_library(name))
             Ftl::fatal(
                 "-l%s: FTLC does not link prebuilt libraries (it builds a program and its dependencies from source): "
@@ -4175,11 +4870,6 @@ int compile_main(Options& opt) {
     if (!sources || all_w) {
         Ftl::diag_set_no_warnings(true);
         Ftl::Plugin::link_warnings = !all_w;
-    } else {
-        Vec<String> quiet;
-        for (const Unit& u : units)
-            if (!u.fresh) quiet.push_back(u.shown.empty() ? u.path : u.shown);
-        Ftl::diag_set_quiet_files(std::move(quiet));
     }
     return compile(opt, &units, nullptr);
 }
@@ -4347,6 +5037,7 @@ extern "C" __attribute__((target("arch=x86-64"), noinline)) void __ftl_cpu_gate(
 extern "C" long __ftl_chunks_all;
 extern "C" __attribute__((weak)) long __ftl_vec_floor;
 #endif
+#if !defined(LZCC_LIBRARY)
 int main(int argc, char** argv) {
 #if defined(__ftl_windows__)
     static Vec<char*> words;
@@ -4367,6 +5058,10 @@ int main(int argc, char** argv) {
     argc = int(words.size());
     words.push_back(nullptr), argv = words.data();
 #endif
+#if !defined(__wasi__) && !defined(__ftl_windows__)
+    int daemon_status = 0;
+    if (Ftl::Daemon::maybe_handle_cli(argc, argv, daemon_status)) return daemon_status;
+#endif
     main_argc = argc, main_argv = argv;
 #if defined(__FTLC__)
 #if defined(__x86_64__) && defined(__linux__)
@@ -4381,6 +5076,27 @@ int main(int argc, char** argv) {
     } args{argc, argv};
     return Ftl::run_with_large_stack(usize{256} << 20, [](void* p) {
         Args* a = static_cast<Args*>(p);
+#if defined(FTL_ARCH_A64) && defined(FTL_OS_MACOS)
+        if (a->argc == 4 && !std::strcmp(a->argv[1], "--repl-worker")) {
+            using namespace Ftl;
+            repl_worker = true;
+            c_cell = StringView(a->argv[2]).ends_with(".c");
+            char jobs[] = "-j", one[] = "1", cache[] = "--cache=off", opt[] = "-O3";
+            char emit[] = "--emit-function=ftl_cell", out[] = "-o", c17[] = "-std=c17";
+            char* av[] = {a->argv[0], jobs, one, cache, opt, emit, a->argv[2], out, a->argv[3], c_cell ? c17 : nullptr, nullptr};
+            // One newline requests a rebuild. Diagnostics go to stderr.
+            while (std::getchar() == '\n') {
+                reset_cell_diagnostics();
+                int rc = 1;
+                try { rc = main_on_large_stack(c_cell ? 10 : 9, av); }
+                catch (CellError&) {}
+                std::puts(rc ? "error" : "ok");
+                std::fflush(stdout);
+            }
+            return 0;
+        }
+#endif
         return main_on_large_stack(a->argc, a->argv);
     }, &args);
 }
+#endif

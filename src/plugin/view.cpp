@@ -443,9 +443,15 @@ void Parser::run_derive() {
     String attr_name(interner().name(pa.name));
     bool is_derive = false;
     for (const char* dn : pl->derives) is_derive |= dn && attr_name == dn;
-    if (!is_derive && !view_on_ && pa.outer.empty()) return;
+    bool is_transform = false;
+    for (const char* tn : pl->transforms) is_transform |= tn && attr_name == tn;
+    if (!is_derive && !is_transform && !view_on_ && pa.outer.empty()) return;
     if (is_derive && !pl->derive) {
         error(pa.at, "plugin `{}` has no derive hook for `{}::{}`", pl->name, pl->name, attr_name);
+        return;
+    }
+    if (is_transform && !pl->transform) {
+        error(pa.at, "plugin `{}` has no transform hook for `{}::{}`", pl->name, pl->name, attr_name);
         return;
     }
     Plugin::Program view;
@@ -549,16 +555,117 @@ void Parser::run_derive() {
         if (member) field_attrs_[entity][member].push_back(u32(view_attrs_.size()));
         view_attrs_.push_back(std::move(va));
     }
-    if (!is_derive) return;
+    if (!is_derive && !is_transform) return;
     spell_unnamed(view);
     d->attrs.push_back(attr);
     view.decls.push_back(d);
     vm.link_enums();
+    String source;
+    String body;
+    auto tok_at = [&](SrcLoc at) -> usize {
+        if (!at.line) return toks_.size();
+        for (usize k = 0; k < toks_.size(); ++k)
+            if (toks_[k].line == at.line && toks_[k].col == at.col) return k;
+        return toks_.size();
+    };
+    if (pa.src_begin.line && pa.src_end.line) source = diag_source_text(pa.src_begin, pa.src_end);
+    if (is_transform) {
+        auto token_at_loc = [&](SrcLoc at) -> usize {
+            if (!at.line) return SIZE_MAX;
+            for (usize k = pos_; k-- > 0;)
+                if (toks_[k].line == at.line && toks_[k].col == at.col) return k;
+            return SIZE_MAX;
+        };
+        usize tgt = token_at_loc(pa.target_at);
+        if (tgt == SIZE_MAX) tgt = token_at_loc(pa.at);
+        if (tgt < toks_.size()) {
+            usize end = tgt;
+            int depth = 0;
+            bool found = false;
+            for (usize i = tgt; i < toks_.size(); ++i) {
+                Tok k = toks_[i].kind;
+                if (k == Tok::LBrace && depth == 0) {
+                    usize c = closer(i);
+                    if (c < toks_.size()) { end = c; found = true; if (d->has_body) body = diag_source_range(toks_[i].loc(), toks_[c].loc()); }
+                    break;
+                }
+                if (k == Tok::Semi && depth == 0) { end = i; found = true; break; }
+                if (k == Tok::LParen || k == Tok::LBrack) ++depth;
+                else if (k == Tok::RParen || k == Tok::RBrack) --depth;
+                if (k == Tok::Eof) break;
+            }
+            usize start = tgt;
+            for (usize i = tgt + 1; i-- > 0;) {
+                Tok k = toks_[i].kind;
+                if (i == tgt) continue;
+                if (k == Tok::Semi || k == Tok::LBrace || k == Tok::RBrace) { start = i + 1; break; }
+                if (k == Tok::Ident && (toks_[i].sym == sym_support_mark_ || toks_[i].sym == sym_derive_mark_)) { start = i + 1; break; }
+                if (toks_[i].line == 0) { start = i + 1; break; }
+                start = i;
+            }
+            while (start < tgt && toks_[start].line == 0) ++start;
+            if (found && start <= end) source = diag_source_range(toks_[start].loc(), toks_[end].loc());
+        }
+    }
+    if (is_transform && d->has_body && body.empty()) {
+        usize e = tok_at(pa.src_end);
+        if (e < toks_.size()) {
+            if (toks_[e].kind == Tok::Semi && e > 0) --e;
+            if (toks_[e].kind == Tok::RBrace) {
+                usize o = opener(e);
+                if (o < toks_.size()) body = diag_source_range(toks_[o].loc(), toks_[e].loc());
+            }
+        }
+        if (body.empty() && !source.empty()) {
+            // Fallback for locations remapped by preprocessing: locate the declaration body
+            // by balancing the last top-level brace group in the declaration spelling.
+            usize open = StringView::npos, close = StringView::npos;
+            int depth = 0;
+            bool line_c = false, block_c = false, str = false, chr = false, esc = false;
+            for (usize k = 0; k < source.size(); ++k) {
+                char c = source[k], n = k + 1 < source.size() ? source[k + 1] : '\0';
+                if (line_c) { if (c == '\n') line_c = false; continue; }
+                if (block_c) { if (c == '*' && n == '/') ++k, block_c = false; continue; }
+                if (str || chr) {
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if ((str && c == '"') || (!str && c == '\'')) str = chr = false;
+                    continue;
+                }
+                if (c == '/' && n == '/') { line_c = true; ++k; continue; }
+                if (c == '/' && n == '*') { block_c = true; ++k; continue; }
+                if (c == '"') { str = true; continue; }
+                if (c == '\'') { chr = true; continue; }
+                if (c == '{') {
+                    if (depth++ == 0) { open = k; close = StringView::npos; }
+                } else if (c == '}' && depth > 0 && --depth == 0) {
+                    close = k;
+                }
+            }
+            if (open != StringView::npos && close != StringView::npos && close > open)
+                body = source.substr(open, close - open + 1);
+        }
+    }
+    if (is_transform && fn) {
+        auto populate = [&](auto& self, Type* t) -> void {
+            if (!t) return;
+            while (t->kind == TypeKind::Ref || t->kind == TypeKind::Ptr || t->kind == TypeKind::Array) t = t->base;
+            if (!t || !t->is_class() || !t->sd || !t->sd->complete || !t->sd->user_class) return;
+            if (!vm.decls.contains(t)) vm.class_decl(t, fn->loc);
+            for (const Field& f : t->sd->fields) self(self, f.ty);
+        };
+        populate(populate, fn->ty->base);
+        for (usize i = fn->hidden; i < fn->ty->params.size(); ++i) populate(populate, fn->ty->params[i]);
+    }
     Plugin::Out out;
     out.plugin = pl;
-    diag_add_expansion(SrcLoc{pa.at.line, pa.at.col - 1}, pa.at, "derive", pl->name, pa.at);
-    pl->derive(Plugin::DeriveIn{*d, d->attrs.back()}, out);
-    if (Plugin::report(pl, out.messages, pa.at, "derive")) return;
+    const char* hook_name = is_transform ? "transform" : "derive";
+    diag_add_expansion(SrcLoc{pa.at.line, pa.at.col - 1}, pa.at, hook_name, pl->name, pa.at);
+    if (is_transform)
+        pl->transform(Plugin::TransformIn{*d, d->attrs.back(), source, body}, out);
+    else
+        pl->derive(Plugin::DeriveIn{*d, d->attrs.back()}, out);
+    if (Plugin::report(pl, out.messages, pa.at, hook_name)) return;
     Vec<Token> tk;
     Vec<Pair<usize, SrcLoc>> placed;
     Vec<SrcLoc> noted;
@@ -593,8 +700,8 @@ void Parser::run_derive() {
         String x;
         for (const Plugin::Out::Piece& pc : out.pieces)
             x += pc.kind == Plugin::Out::Kind::String ? " \"" + pc.text + "\" " : pc.text;
-        std::fprintf(stderr, "%s:%u: plugin %s: derive %s on %s -> %s\n", diag_where(pa.at).c_str(), pa.at.col, pl->name,
-                     attr_name.c_str(), d->qualified.c_str(), x.c_str());
+        std::fprintf(stderr, "%s:%u: plugin %s: %s %s on %s -> %s\n", diag_where(pa.at).c_str(), pa.at.col, pl->name,
+                     hook_name, attr_name.c_str(), d->qualified.c_str(), x.c_str());
     }
     if (tk.empty()) return;
     if (lx_.lib_load)

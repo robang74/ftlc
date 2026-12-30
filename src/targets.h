@@ -7,7 +7,7 @@
 #if defined(FTL_ARCH_WASM32) || defined(FTL_ARCH_WASM64)
 #define FTL_ARCH_WASM 1
 #endif
-#if !defined(FTL_ARCH_X64) && !defined(FTL_ARCH_A64) && !defined(FTL_ARCH_WASM)
+#if !defined(FTL_ARCH_X64) && !defined(FTL_ARCH_A64) && !defined(FTL_ARCH_RISCV64) && !defined(FTL_ARCH_WASM)
 #define FTL_ARCH_X64 1
 #endif
 #if !defined(FTL_OS_LINUX) && !defined(FTL_OS_WASI) && !defined(FTL_OS_MACOS) && !defined(FTL_OS_WINDOWS)
@@ -16,7 +16,7 @@
 
 namespace Ftl {
 
-enum class Arch : u8 { X64, A64, Wasm };
+enum class Arch : u8 { X64, A64, Riscv64, Wasm };
 enum class LongDouble : u8 { X87, Double };
 
 struct ArchInfo {
@@ -77,7 +77,9 @@ inline constexpr HostPrefix target_host_prefixes[] = {{"__wasi_", "wasi_snapshot
 inline constexpr StringView target_start_hook = "__ftl_wasi_init";
 #elif defined(FTL_OS_MACOS)
 //@names-reported
-inline constexpr HostPrefix target_host_prefixes[] = {{"__darwin_", "/usr/lib/libSystem.B.dylib"}
+inline constexpr HostPrefix target_host_prefixes[] = {
+    {"__darwin_", "/usr/lib/libSystem.B.dylib"},
+    {"__core_foundation_", "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"}
 };
 //@end
 inline constexpr StringView target_start_hook = "__ftl_host_init";
@@ -96,11 +98,11 @@ inline constexpr LongDouble target_long_double = arch_info.long_double;
 inline constexpr bool target_is_x64 = arch_info.arch == Arch::X64;
 
 template <class T>
-constexpr T per_arch(T x64, T a64, T wasm) {
-    return arch_info.arch == Arch::X64 ? x64 : arch_info.arch == Arch::A64 ? a64 : wasm;
+constexpr T per_arch(T x64, T a64, T riscv64, T wasm) {
+    return arch_info.arch == Arch::X64 ? x64 : arch_info.arch == Arch::A64 ? a64 : arch_info.arch == Arch::Riscv64 ? riscv64 : wasm;
 }
 inline constexpr bool target_os_linux = os_info.name == "linux", target_os_macos = os_info.name == "macos",
-                      target_os_windows = os_info.name == "windows";
+                      target_os_windows = os_info.name == "windows", target_os_wasi = os_info.name == "wasi";
 inline constexpr bool target_os_unix = target_os_linux || target_os_macos || target_os_windows;
 inline constexpr bool host_is_experimental = !(target_is_x64 && target_os_linux);
 inline constexpr const char* experimental_host_name = !host_is_experimental ? ""
@@ -116,32 +118,36 @@ inline constexpr bool target_runs_here = target_os_windows;
 inline constexpr bool target_runs_here = target_os_linux;
 #endif
 
-inline constexpr bool target_has_x86_vector_ops = per_arch(true, false, false);
-inline constexpr bool target_has_neon = per_arch(false, true, false);
-inline constexpr bool target_has_vec128_int = per_arch(true, true, false);
-inline constexpr int target_vector_bits = per_arch(512, 128, 128);
-inline constexpr bool target_has_mulh = per_arch(true, true, false);
-inline constexpr bool target_has_base_index_disp = per_arch(true, false, false);
+inline constexpr bool target_has_x86_vector_ops = per_arch(true, false, false, false);
+inline constexpr bool target_has_neon = per_arch(false, true, false, false);
+inline constexpr bool target_has_vec128_int = per_arch(true, true, false, false);
+inline constexpr int target_vector_bits = per_arch(512, 128, 128, 128);
+inline constexpr bool target_has_mulh = per_arch(true, true, true, false);
+inline constexpr bool target_has_base_index_disp = per_arch(true, false, false, false);
 inline bool a64_lse = target_os_macos;
-inline constexpr bool target_has_fma = per_arch(true, true, false);
-inline constexpr bool target_fma_is_baseline = per_arch(false, true, false);
-inline constexpr bool target_popcnt_is_baseline = per_arch(false, true, true);
-inline constexpr bool target_has_jump_tables = per_arch(false, false, true);
-inline constexpr bool target_unrolls_nests = per_arch(true, false, true);
-inline constexpr bool target_fills_any_counter_loop = per_arch(false, true, true);
-inline constexpr bool target_min_is_x86 = per_arch(true, true, false);
-inline constexpr bool target_has_fp_to_u64 = per_arch(false, false, true);
-inline constexpr bool target_carries_loop_values = per_arch(false, true, false);
-inline constexpr bool target_fp_to_int_saturates = per_arch(false, true, false);
-inline constexpr bool target_has_overflow_flags = per_arch(true, true, false);
-inline constexpr bool target_floats_in_own_registers = per_arch(false, true, false);
-inline constexpr bool target_has_two_word_return = per_arch(true, true, true);
-inline constexpr bool target_bitfields_aapcs = per_arch(false, true, false);
-inline constexpr bool target_aggregates_word_aligned = per_arch(false, true, false);
-inline constexpr bool target_has_stack_protector = per_arch(true, false, false);
-inline constexpr bool target_clear_cache_is_noop = per_arch(true, false, true);
-inline constexpr bool target_fp_to_unsigned_negative_zero = per_arch(false, true, false);
-inline constexpr bool target_default_nan_negative = per_arch(true, false, true);
+inline constexpr bool target_has_fma = per_arch(true, true, true, false);
+inline constexpr bool target_fma_is_baseline = per_arch(false, true, true, false);
+inline constexpr bool target_popcnt_is_baseline = per_arch(false, true, true, true);
+inline constexpr bool target_has_jump_tables = per_arch(false, false, false, true);
+inline constexpr bool target_unrolls_nests = per_arch(true, false, false, true);
+inline constexpr bool target_fills_any_counter_loop = per_arch(false, true, true, true);
+inline constexpr bool target_min_is_x86 = per_arch(true, true, true, false);
+inline constexpr bool target_has_fp_to_u64 = per_arch(false, false, false, true);
+inline constexpr bool target_carries_loop_values = per_arch(false, true, false, false);
+inline constexpr bool target_fp_to_int_saturates = per_arch(false, true, false, false);
+inline constexpr bool target_has_overflow_flags = per_arch(true, true, true, false);
+inline constexpr bool target_floats_in_own_registers = per_arch(false, true, false, false);
+inline constexpr bool target_has_two_word_return = per_arch(true, true, true, true);
+inline constexpr bool target_bitfields_aapcs = per_arch(false, true, false, false);
+inline constexpr bool target_aggregates_word_aligned = per_arch(false, true, true, false);
+// File-scope asm with code, naked functions and .s files.
+inline constexpr bool target_has_assembler = per_arch(true, false, true, false);
+inline constexpr bool target_has_stack_protector = per_arch(true, false, false, false);
+inline constexpr bool target_has_dlopen = target_is_x64 && target_os_linux;
+inline constexpr bool target_clear_cache_is_noop = per_arch(true, false, false, true);
+inline constexpr bool target_fp_to_unsigned_negative_zero = per_arch(false, true, false, false);
+inline constexpr bool target_default_nan_negative = per_arch(true, false, false, true);
+inline constexpr bool target_weakly_ordered = per_arch(false, true, true, false);
 inline constexpr bool target_can_pie = target_os_linux;
 inline constexpr bool target_has_threads = target_os_unix;
 inline constexpr bool target_has_signals = target_os_unix;
@@ -170,11 +176,11 @@ inline const TargetOps& target_ops() {
 #else
 constexpr TargetOps target_ops() { return {}; }
 #endif
-inline constexpr bool target_args_right_to_left = per_arch(true, false, true);
-inline constexpr u32 target_function_align = per_arch(1u, 4u, 1u);
-inline constexpr i64 target_pthread_stack_min = per_arch<i64>(16384, target_os_macos ? 16384 : 131072, 16384);
+inline constexpr bool target_args_right_to_left = per_arch(true, false, false, true);
+inline constexpr u32 target_function_align = per_arch(1u, 4u, 4u, 1u);
+inline constexpr i64 target_pthread_stack_min = per_arch<i64>(16384, target_os_macos ? 16384 : 131072, 16384, 16384);
 inline constexpr u32 target_long_double_size = target_os_macos ? 8 : 16;
-inline constexpr int target_int_arg_regs = per_arch(6, 8, 6);
+inline constexpr int target_int_arg_regs = per_arch(6, 8, 8, 6);
 inline constexpr int target_fp_arg_regs = 8;
 inline constexpr u32 target_ptr_size = arch_info.ptr_size;
 inline constexpr u32 target_long_size = 8;

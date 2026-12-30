@@ -23,7 +23,7 @@ bool exact_in_double(const Inst* i) {
 }
 
 bool rounded_arith(Op op) {
-#define FTL_ROUNDED(b) (b(Op::FAdd) | b(Op::FSub) | b(Op::FMul) | b(Op::FDiv) | b(Op::FSqrt))
+#define FTL_ROUNDED(b) (b(Op::FAdd) | b(Op::FSub) | b(Op::FMul) | b(Op::FDiv) | b(Op::FFma) | b(Op::FSqrt))
     return op_in(op, FTL_ROUNDED(op_bit_lo), FTL_ROUNDED(op_bit_hi));
 #undef FTL_ROUNDED
 }
@@ -300,7 +300,7 @@ bool float_phi_webs(Function& f) {
     auto bits_of_double = [](const Inst* v) { return v->op == Op::Bitcast && v->ops[0]->ty == Ty::F64; };
     auto arith = [](const Inst* v) {
         return v->op == Op::FAdd || v->op == Op::FSub || v->op == Op::FMul || v->op == Op::FDiv || v->op == Op::FNeg
-            || v->op == Op::FSqrt || v->op == Op::FMin || v->op == Op::FMax || v->op == Op::FAbs;
+            || v->op == Op::FSqrt || v->op == Op::FMin || v->op == Op::FMax || v->op == Op::FAbs || v->op == Op::FFma;
     };
     auto computed = [&](const Inst* v) { return bits_of_double(v) && arith(v->ops[0]); };
     bool any = false;
@@ -334,7 +334,8 @@ bool float_phi_webs(Function& f) {
             i32 w = web[i->ops[k]];
             if (w < 0 || i->op == Op::Phi) continue;
             if (i->op == Op::Bitcast && i->ty == Ty::F64) cast_of[i] = root(w);
-            else if (!(i->op == Op::Store && k == 1 && i->mem == Ty::I64)) bad[root(w)] = 1;
+            else if (i->op == Op::Store && k == 1 && i->mem == Ty::I64) pays[root(w)] |= 2;
+            else bad[root(w)] = 1;
         }
     for (Inst* i : insts_of(f))
         if (arith(i))

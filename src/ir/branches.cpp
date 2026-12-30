@@ -828,6 +828,7 @@ static bool entered_from(const Block* s, const Block* b) {
 static void sink_to_successor(Function& f) {
     Vec<Inst*> found;
     for (Block* b : f.blocks) {
+        if (b->insts.size() > 1024) continue;
         Inst* t = b->terminator();
         if (!t || t->op != Op::CondBr) continue;
         for (Block* s : b->succs) {
@@ -1076,7 +1077,8 @@ void sink_increments(Function& f) {
             Inst* w = user[u->id];
             if (w->block != u->block) return j;
             if ((w->op == Op::Load || w->op == Op::Store) && w->ops[0] == u) {
-                for (usize q = j + 1; q < v.size(); ++q)
+                usize qend = std::min(v.size(), j + 256);
+                for (usize q = j + 1; q < qend; ++q)
                     if (v[q] == w) return q;
                 return j;
             }
@@ -1087,6 +1089,7 @@ void sink_increments(Function& f) {
     };
     for (Block* b : f.blocks) {
         const Vec<Inst*>& v = b->insts;
+        if (v.size() > 2048) continue;
         for (usize k = 0; k + 1 < v.size(); ++k) {
             Inst* a = v[k];
             if ((a->op != Op::Add && a->op != Op::Sub) || !a->ops[1]->is_const() || a->ops[0]->is_const()
@@ -1099,7 +1102,8 @@ void sink_increments(Function& f) {
             }
             usize last = k, folded = k, j = k + 1;
             const Inst* addr = nullptr;
-            for (; j + 1 < v.size(); ++j) {
+            usize jend = std::min(v.size() - 1, k + 256);
+            for (; j < jend; ++j) {
                 Inst* u = v[j];
                 if (contains(u->ops, a)) break;
                 if (contains(u->ops, x)) {

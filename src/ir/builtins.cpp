@@ -724,4 +724,96 @@ bool lower_builtin_calls(const Module& m, Function& f) {
     return any;
 }
 
+bool contract_fp_fma(const Module& m, Function& f) {
+    if (!fast_math.fp_contract || rounding_math || !fma_of(m.isa, f) || !target_ops().fma) return false;
+    bool any = false;
+    for (Block* b : f.blocks) {
+        for (usize k = 0; k < b->insts.size(); ++k) {
+            Inst* i = b->insts[k];
+            if ((i->op != Op::FAdd && i->op != Op::FSub) || (i->ty != Ty::F32 && i->ty != Ty::F64)) continue;
+            if (i->ops.size() != 2) continue;
+            auto product_of = [&](Inst* x) -> Inst* {
+                if (x->op == Op::FMul && x->ty == i->ty) return x;
+                if (x->op == Op::FRound32 && x->ops.size() == 1 && x->ops[0]->op == Op::FMul
+                    && x->ops[0]->ty == i->ty)
+                    return x->ops[0];
+                return nullptr;
+            };
+            Inst* mul = product_of(i->ops[0]);
+            Inst* other = mul ? i->ops[1] : nullptr;
+            if (!mul && i->op == Op::FAdd) {
+                mul = product_of(i->ops[1]);
+                if (mul) other = i->ops[0];
+            }
+            if (!mul || other == mul || mul->ops.size() != 2) continue;
+            auto loop_carried = [](const Inst* x) {
+                return x->op == Op::Phi || (x->op == Op::FRound32 && !x->ops.empty() && x->ops[0]->op == Op::Phi);
+            };
+            if (loop_carried(other)) continue;
+            if (i->op == Op::FSub) {
+                Inst* neg = IRBuilder(f).at(b, k).make(Op::FNeg, i->ty, {other});
+                set_form(i, Op::FFma, {mul->ops[0], mul->ops[1], neg});
+                ++k;
+            } else {
+                set_form(i, Op::FFma, {mul->ops[0], mul->ops[1], other});
+            }
+            any = true;
+        }
+    }
+    return any;
+}
+
+bool expand_fast_vector_divisions(Function& f) {
+    if constexpr (!target_has_x86_vector_ops) return false;
+    if (!fast_math.reciprocal || !fast_math.no_trapping || rounding_math) return false;
+    bool any = false;
+    constexpr i64 ymm = vop_l256 | vop_d256 | vop_x256 | vop_y256;
+    for (Block* b : f.blocks) {
+        int divs = 0, alu = 0;
+        for (Inst* j : b->insts) {
+            if (j->op == Op::FDiv && j->mem == Ty::F32 && (j->ty == Ty::V128 || j->ty == Ty::V256)) ++divs;
+            else if (is_vec_ty(j->ty) && (j->op == Op::FAdd || j->op == Op::FSub || j->op == Op::FMul
+                                          || j->op == Op::FFma || j->op == Op::VOp))
+                ++alu;
+        }
+        if (!divs || alu > divs * 2) continue;
+        for (usize k = 0; k < b->insts.size(); ++k) {
+            Inst* i = b->insts[k];
+            if (i->op != Op::FDiv || i->mem != Ty::F32) continue;
+            if (i->ty != Ty::V128 && i->ty != Ty::V256) continue;
+            Ty vt = i->ty;
+            Inst* num = i->ops[0];
+            Inst* den = i->ops[1];
+            i64 enc = 0x53 | 3072 | vop_unary;
+            if (vt == Ty::V256) enc |= ymm;
+            IRBuilder ib = IRBuilder(f).at(b, k);
+            Inst* r = ib.make(Op::VOp, vt, {den});
+            r->imm = enc;
+            auto vop = [&](Op op, Inst* x, Inst* y) {
+                Inst* n = ib.make(op, vt, {x, y});
+                n->mem = Ty::F32;
+                return n;
+            };
+            Inst* res = nullptr;
+            if (target_ops().fma) {
+                Inst* p = vop(Op::FMul, num, r);
+                Inst* q = vop(Op::FMul, den, p);
+                Inst* diff = vop(Op::FSub, num, q);
+                res = ib.make(Op::VOp, vt, {r, diff, p});
+                res->imm = 0xA8 | 1 << vop_map_shift | vop_dst_src | vop_vex | (vt == Ty::V256 ? ymm : 0);
+                res->mem = Ty::F32;
+            } else {
+                Inst* dr = vop(Op::FMul, r, den);
+                Inst* two_r = vop(Op::FAdd, r, r);
+                Inst* drr = vop(Op::FMul, r, dr);
+                Inst* corr = vop(Op::FSub, two_r, drr);
+                res = vop(Op::FMul, num, corr);
+            }
+            set_form(i, Op::Copy, {res});
+            any = true;
+        }
+    }
+    return any;
+}
+
 }

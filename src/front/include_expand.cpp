@@ -8,6 +8,7 @@
 
 #include "driver/include_report.cpp"
 #include "front/libimage.h"
+#include "plugin/plugin.h"
 #include "support/parallel.h"
 #include "support/scan.h"
 #include "support/track.h"
@@ -211,6 +212,27 @@ struct IncludeFiles {
         String n(name);
         if (at) *at = -1;
         if (n.empty()) return "";
+        StringView prefix;
+        if (const Ftl::Plugin::Plugin* pl = Ftl::Plugin::find_include_prefix(n, &prefix)) {
+            Ftl::Plugin::IncludeIn in{StringView(n), prefix, StringView(dir), angle};
+            Ftl::Plugin::IncludeOut out;
+            pl->include(in, out);
+            if (out.failed()) {
+                String text = out.messages.front().text;
+                for (const Ftl::Plugin::Message& m : out.messages)
+                    if (m.severity == Ftl::Plugin::Severity::Error) {
+                        text = m.text;
+                        break;
+                    }
+                Ftl::fatal("%s", text.c_str());
+            }
+            if (out.path.empty()) return "";
+            if (!exists(out.path))
+                Ftl::fatal("plugin '%s' resolved include '%s' to missing file '%s'", pl->name, n.c_str(), out.path.c_str());
+            for (const String& d : out.dirs)
+                if (none_of(dirs, [&](const String& x) { return x == d; })) dirs.push_back(d);
+            return out.path;
+        }
         if (n[0] == '/') return exists(n) ? n : "";
         if (!angle && from < 0)
             if (String path = dir + n; exists(path)) return path;
@@ -431,7 +453,7 @@ struct IncludeText {
                 g = String(word(dir, 6));
                 if (g.empty() || !has_next) return "";
                 if (branch) {
-                    *open_line = pos;
+                    *open_line = start;
                     g_line = i;
                     d = 1;
                     continue;

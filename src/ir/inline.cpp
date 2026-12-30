@@ -34,7 +34,8 @@ bool is_backend_builtin(const Function& f) {
 }
 static bool pins_frame(const Inst* i) {
     AsmOp k = asm_kind(i);
-    return k == AsmOp::Syscall || k == AsmOp::FrameAddr || k == AsmOp::NakedBlob;
+    return k == AsmOp::Syscall || k == AsmOp::FrameAddr || k == AsmOp::NakedBlob || k == AsmOp::CvaRegs
+        || k == AsmOp::CvaOverflow || k == AsmOp::CvaGpOffset || k == AsmOp::CvaFpOffset;
 }
 static inline bool is_noreturn_call(const Inst* i) {
     return i && i->op == Op::Call && never_returns(i->callee);
@@ -315,7 +316,10 @@ static bool inlining_callee(const Function* g) {
 static bool inlining_edge(const Inst* call, const Function* caller = nullptr) {
     const Function* g = call->callee;
     if (call->ops.size() < g->params.size() || call->musttail) return false;
-    if (caller && !g->fnptr_table.empty() && !call->ops[g->dispatch_arg]->is_const()) return false;
+    if (caller && !g->fnptr_table.empty()
+        && (g->dispatch_arg < 0 || usize(g->dispatch_arg) >= call->ops.size() || !call->ops[g->dispatch_arg]
+            || !call->ops[g->dispatch_arg]->is_const()))
+        return false;
     if (caller && g->fnptr_thunk && !caller->fnptr_table.empty()) return false;
     const Vec<Inst*>& in = call->block->insts;
     if (!g->always_inline && in.size() >= 2 && in.back()->op == Op::Unreachable && in[in.size() - 2] == call)
@@ -575,6 +579,7 @@ class Inliner {
 
     void inline_call(Inst* call) {
         Function& g = *call->callee;
+        if (g.blocks.empty()) return;
         if (Facts::on) [[unlikely]] Facts::inlined(f_, g, call);
         if (splice && inline_straight(call)) return;
         flush_splices();
@@ -1702,8 +1707,8 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
     constexpr u32 loop_hinted_limit = 200;
     constexpr u32 few_trips_limit = 300;
     constexpr i64 few_trips = 4;
-    constexpr u32 float_leaf_loop_limit = 100;
-    constexpr u32 loop_plain_limit = 100;
+    constexpr u32 float_leaf_loop_limit = 180;
+    constexpr u32 loop_plain_limit = 160;
     constexpr u32 two_site_loop_limit = 250;
     constexpr u32 two_site_caller_cap = 1250;
     constexpr u32 local_array_loop_limit = 1300;
@@ -2923,7 +2928,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                 cs.clear();
                 for (Inst* i : insts_of(f))
                     if (i->op == Op::Call && late_calls.contains(i) && i->callee->is_runtime
-                        && (i->callee->attrs & FnAttr::Const))
+                        && !i->callee->blocks.empty() && (i->callee->attrs & FnAttr::Const))
                         cs.push_back(i);
             };
             collect();
@@ -2950,6 +2955,10 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
 }
 
 static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const FuncPositions* known_pos) {
+    if (Ftl::runtime_object) {
+        for (Function* f : m.funcs) f->reachable = true;
+        return;
+    }
     FuncPositions own;
     if (!known_pos)
         for (usize k = 0; k < m.funcs.size(); ++k) own.emplace(m.funcs[k], u32(k));
@@ -2959,7 +2968,10 @@ static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const 
         f->reachable = f == m.main || f->name == "__ftl_exit"
             || (!target_start_hook.empty() && f->name == target_start_hook)
             || (stack_protector && (f->name == "__stack_chk_fail" || f->name == "__ftl_ssp_init"))
-            || (!m.main && !f->is_runtime && !(f->attrs & FnAttr::Internal));
+            || (!m.main && !f->is_runtime && !(f->attrs & FnAttr::Internal))
+            || !f->section.empty()
+            || (Ftl::external_runtime && !Ftl::runtime_object && !f->is_runtime
+                && !(f->attrs & FnAttr::Internal));
         if (f->reachable) work.push_back(f);
     }
     auto visit = [&](Function* g) {
@@ -2968,15 +2980,23 @@ static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const 
         work.push_back(g);
     };
     for (const auto& [w, name] : m.host_exports) visit(w);
+    for (const Global& g : m.globals)
+        for (const Global::Reloc& r : g.relocs)
+            if (!r.func_name.empty())
+                for (Function* f : m.funcs)
+                    if (f->name == r.func_name) visit(f);
+    for (Function* f : m.fn_entries)
+        if (f) visit(f);
   again:
     while (!work.empty()) {
         Function* f = take_back(work);
         for (Function* g : f->fnptr_table) visit(g);
+        if (f->alias_of) visit(f->alias_of);
         if (auto it = pos.find(f); it != pos.end()) {
             for (Function* g : callees[it->second]) visit(g);
         } else {
             for (Inst* i : insts_of(*f))
-                if (i->op == Op::Call) visit(i->callee);
+                if (i->op == Op::Call || (i->op == Op::GlobalAddr && i->func_addr)) visit(i->callee);
         }
     }
     if (m.asm_fixes) {

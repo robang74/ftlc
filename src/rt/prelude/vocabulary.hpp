@@ -746,7 +746,11 @@ class any {
       __copy = &__ftl_any_copy<T>;
     }
     __del = &__ftl_any_del<T>;
+#if __GXX_RTTI
     __t = &typeid(T);
+#else
+    __t = nullptr;
+#endif
     return *p;
   }
   void reset() {
@@ -756,7 +760,9 @@ class any {
     __copy = nullptr;
     __t = nullptr;
   }
+#if __GXX_RTTI
   const type_info& type() const noexcept { return __del ? *__t : typeid(void); }
+#endif
   void swap(any& o) {
     const type_info* t = __t; __t = o.__t; o.__t = t;
     void* p = __get(); __put(o.__get()); o.__put(p);

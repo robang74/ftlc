@@ -39,7 +39,7 @@ const UnsupportedFeature* unsupported_name(StringView n) {
         {"__builtin_va_arg_pack", &va_arg_pack}, {"__builtin_va_arg_pack_len", &va_arg_pack},
         {"__builtin_stack_save", &stack_save}, {"__builtin_stack_restore", &stack_save},
         {"__builtin_memcmp_eq", &memcmp_eq}, {"__builtin_cexpi", &cexpi}, {"__builtin_cexpif", &cexpi},
-        {"__builtin_cexpil", &cexpi}, {"__builtin_isinff", &isinf_fl}, {"__builtin_isinfl", &isinf_fl},
+        {"__builtin_cexpil", &cexpi},
         {"__builtin_unwind_init", &unwind_init}, {"__builtin_coro_suspended", &coro_suspended},
         {"__float80", &float80}};
     for (const Entry& e : exact)

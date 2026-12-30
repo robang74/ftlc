@@ -102,7 +102,7 @@ AliasInfo::AliasInfo(const Module& m, Function& f, bool lazy_args) : lazy_args_(
                         break;
                     case Op::GlobalAddr:
                     case Op::StrAddr: {
-                        if (i->imm < 0) {
+                        if (i->func_addr || i->imm < 0) {
                             own_class(i, new_class(0));
                             break;
                         }

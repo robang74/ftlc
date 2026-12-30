@@ -219,12 +219,20 @@ template <class F> constexpr bool __ftl_std_facet_v = false;
 template <class F> requires is_same_v<typename F::__ftl_std_facet, F> constexpr bool __ftl_std_facet_v<F> = true;
 template <class F> bool has_facet(const locale& l) {
   if constexpr (__ftl_std_facet_v<F>) return true;
+#if __GXX_RTTI
   else if constexpr (requires { F::id.__slot(); }) return dynamic_cast<const F*>(l.__find(F::id)) != nullptr;
+#else
+  else if constexpr (requires { F::id.__slot(); }) return static_cast<const F*>(l.__find(F::id)) != nullptr;
+#endif
   else return true;
 }
 template <class F> const F& use_facet(const locale& l) {
   if constexpr (requires { F::id.__slot(); }) {
+#if __GXX_RTTI
     const F* f = dynamic_cast<const F*>(l.__find(F::id));
+#else
+    const F* f = static_cast<const F*>(l.__find(F::id));
+#endif
     if constexpr (__ftl_std_facet_v<F> && requires { F::__ftl_in(l); }) {
       if (!f) f = &F::__ftl_in(l);
     } else if constexpr (__ftl_std_facet_v<F>) {

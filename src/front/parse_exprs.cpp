@@ -385,13 +385,17 @@ Type* Parser::ordering_type(int k) {
     return ordering_types_[k];
 }
 
-bool Parser::is_ordering_name(const Token& t, int q) const {
+bool Parser::is_ordering_name(const Token& t, int ns) const {
     if (t.kind != Tok::Ident) return false;
+    if (t.sym == S_strong_ordering || t.sym == S_weak_ordering || t.sym == S_partial_ordering) {
+        if (ns == qual_std || in_runtime()) return true;
+        if (ns >= 0) return (ns ? nss_[ns].using_std_pos != 0 : using_std_) && !lookup_in(u32(ns), t.sym);
+    }
     if (!spec_name(t.sym)) {
         need_decl(t.sym);
         return false;
     }
-    const Entry* e = q == qual_std ? nullptr : q >= 0 ? lookup_in(u32(q), t.sym) : lookup(t.sym);
+    const Entry* e = ns >= 0 ? lookup_in(u32(ns), t.sym) : lookup(t.sym);
     return !e && (t.sym == S_strong_ordering || t.sym == S_weak_ordering || t.sym == S_partial_ordering);
 }
 
@@ -1490,6 +1494,177 @@ bool Parser::member_ptr_declarator_ahead(usize k) {
     return false;
 }
 
+Expr* Parser::reflect_type_expr(SrcLoc loc) {
+    next();
+    next();
+    usize start = pos_;
+    usize p = pos_;
+    bool global = false;
+    if (toks_[p].kind == Tok::ColonColon) global = true, ++p;
+    Vec<u32> segs;
+    bool path_ok = true, angle = false;
+    for (;;) {
+        if (toks_[p].kind != Tok::Ident) { path_ok = false; break; }
+        segs.push_back(toks_[p].sym);
+        ++p;
+        if (toks_[p].kind == Tok::Lt) { angle = true; break; }
+        if (toks_[p].kind == Tok::ColonColon) { ++p; continue; }
+        break;
+    }
+    Tok after = toks_[p].kind;
+    if (after == Tok::Amp || after == Tok::AmpAmp || after == Tok::Star || after == Tok::LParen
+        || after == Tok::LBrack || after == Tok::Lt)
+        path_ok = false;
+    u64 info = 0;
+    if (path_ok && !angle && !segs.empty()) {
+        u32 ns = 0;
+        Type* cur = nullptr;
+        bool ok = true;
+        for (usize si = 0; si < segs.size() && ok; ++si) {
+            u32 sym = segs[si];
+            bool last = si + 1 == segs.size();
+            if (cur) {
+                Type* ct = Types::unqual(cur);
+                if (ct->is_enum) {
+                    const EnumDef* d = enum_def(ct);
+                    if (!d) { ok = false; break; }
+                    for (usize i = 0; d && i < d->scope.size(); ++i)
+                        if (d->scope[i].first == sym) {
+                            if (!last) { ok = false; break; }
+                            info = meta_enumerator_info(ct, u32(i));
+                            break;
+                        }
+                    if (!info) ok = false;
+                    break;
+                }
+                if (!ct->is_struct() || !ct->sd) { ok = false; break; }
+                if (Type* nt = ct->sd->nested_named(sym); nt && !last) { cur = nt; continue; }
+                if (Type* nt = ct->sd->nested_named(sym); nt) { info = meta_type_info(nt); break; }
+                for (auto& [n, td] : ct->sd->nested_templates)
+                    if (n == sym) {
+                        if (!last) { ok = false; break; }
+                        info = meta_template_info(td);
+                        break;
+                    }
+                if (info) break;
+                Func* mf = nullptr;
+                for (Func* m : ct->sd->methods.vec)
+                    if (m && m->method == sym && !m->is_ctor && sym != S_dtor) { mf = m; break; }
+                if (mf) {
+                    if (!last) { ok = false; break; }
+                    info = meta_function_info(mf);
+                    break;
+                }
+                u32 fi = 0;
+                bool found_field = false;
+                for (; fi < ct->sd->fields.size(); ++fi)
+                    if (ct->sd->fields[fi].name == sym) { found_field = true; break; }
+                if (found_field) {
+                    if (!last) { ok = false; break; }
+                    info = meta_member_info(ct, fi);
+                    break;
+                }
+                ok = false;
+                break;
+            }
+            const Entry* e = nullptr;
+            if (si == 0 && !global) e = lookup(sym);
+            else e = lookup_in(ns, sym, false);
+            if (!e) { ok = false; break; }
+            switch (e->kind) {
+                case EntryKind::Namespace:
+                    ns = u32(e->value);
+                    if (last) info = meta_namespace_info(ns);
+                    break;
+                case EntryKind::Type: {
+                    Type* t = static_cast<Type*>(e->p);
+                    if (last) {
+                        TemplateDef* tmpl = t->tmpl ? t->tmpl : (t->sd ? t->sd->tmpl : nullptr);
+
+                        if (tmpl && !angle && ((t->sd && !t->sd->complete && !t->sd->spec_of) || (!t->sd && t->tmpl))) info = meta_template_info(tmpl);
+                        else info = meta_type_info(t);
+                    } else cur = t;
+                    break;
+                }
+                case EntryKind::Template:
+                    if (!last) { ok = false; break; }
+                    info = meta_template_info(static_cast<TemplateDef*>(e->p));
+                    break;
+                case EntryKind::Func:
+                    if (!last) { ok = false; break; }
+                    info = meta_function_info(static_cast<Func*>(e->p));
+                    break;
+                case EntryKind::EnumConst: {
+                    if (!last) { ok = false; break; }
+                    Type* et = static_cast<Type*>(e->p);
+                    if (!et) { ok = false; break; }
+                    const EnumDef* d = enum_def(Types::unqual(et));
+                    if (!d) d = enum_def(et);
+                    u32 idx = 0;
+                    bool found = false;
+                    if (d)
+                        for (; d && idx < d->scope.size(); ++idx)
+                            if (d->scope[idx].first == sym) { found = true; break; }
+                    if (!found) { ok = false; break; }
+                    info = meta_enumerator_info(et, idx);
+                    break;
+                }
+                default: ok = false; break;
+            }
+            if (!ok || (info && last)) break;
+        }
+        if (ok && info) {
+            pos_ = p;
+            return int_lit(i64(info), ulong_type, loc);
+        }
+    }
+    pos_ = start;
+    Type* t = type_name();
+    TemplateDef* tmpl = t ? (t->tmpl ? t->tmpl : (t->sd ? t->sd->tmpl : nullptr)) : nullptr;
+    if (tmpl && !angle && ((t->sd && !t->sd->complete && !t->sd->spec_of) || (!t->sd && t->tmpl)))
+        return int_lit(i64(meta_template_info(tmpl)), ulong_type, loc);
+    return int_lit(i64(meta_type_info(t)), ulong_type, loc);
+}
+
+Expr* Parser::splice_expr(SrcLoc loc) {
+    if (!reflection_gate(loc, "reflection splices")) return nullptr;
+    expect(Tok::LBrack);
+    expect(Tok::Colon);
+    Func* save_fn = fn_;
+    usize tmark = temps_.size();
+    if (!fn_ && cxx()) fn_ = global_init_func();
+    Expr* e = expression();
+    if (!save_fn && temps_.size() > tmark) temps_.resize(tmark);
+    fn_ = save_fn;
+    expect(Tok::Colon);
+    expect(Tok::RBrack);
+    return e;
+}
+
+Expr* Parser::resolve_expression_splice(SrcLoc loc, Expr* raw) {
+    i64 v = 0;
+    if (raw->kind == ExprKind::Int) v = raw->ival;
+    else if (!const_eval(raw, &v)) return raw;
+    const MetaInfo* mi = meta_info(u64(v));
+    if (!mi) return raw;
+    if (mi->kind == MetaInfo::Enumerator) {
+        Type* et = mi->type;
+        const EnumDef* d = et ? enum_def(Types::unqual(et)) : nullptr;
+        if (!d && et) d = enum_def(et);
+        if (!d || mi->field >= d->scope.size()) fatal(loc, "reflection splice does not name an enumerator");
+        return int_lit(d->scope[mi->field].second, et, loc);
+    }
+    if (mi->kind == MetaInfo::Function) {
+        Func* f = mi->fn;
+        if (!f) fatal(loc, "reflection splice does not name a function");
+        if (f->cls && !f->is_static) fatal(loc, "member function splice requires '&'");
+        deduce_ret_now(f);
+        use(f);
+        return fn_ref(f, loc);
+    }
+    return raw;
+}
+
 Expr* Parser::builtin_operand(Expr* a, bool integral, SrcLoc loc) {
     if (!cxx() || !unref(a->ty)->is_struct()) return a;
     Func* m = arith_conversion(a, integral);
@@ -1554,6 +1729,12 @@ Expr* Parser::unary_full() {
     bool clit_static = false;
     bool ts1 = false;
     switch (peek().kind) {
+        case Tok::Caret:
+            if (peek(1).kind == Tok::Caret) {
+                if (!reflection_gate(loc, "reflection")) return nullptr;
+                return reflect_type_expr(loc);
+            }
+            break;
         case Tok::Minus:
         case Tok::Bang:
         case Tok::Tilde:
@@ -1583,6 +1764,32 @@ Expr* Parser::unary_full() {
             break;
         case Tok::Amp: {
             next();
+            if (cxx() && is(Tok::LBrack) && peek(1).kind == Tok::Colon) {
+                if (!reflection_gate(loc, "reflection splices")) return nullptr;
+                Expr* raw = splice_expr(loc);
+                i64 v = 0;
+                if (raw->kind == ExprKind::Int) v = raw->ival;
+                else if (!const_eval(raw, &v)) fatal(raw->loc, "reflection splice is not a constant expression");
+                const MetaInfo* mi = meta_info(u64(v));
+                if (!mi) fatal(loc, "reflection splice does not name an entity");
+                if (mi->kind == MetaInfo::Function) {
+                    Func* f = mi->fn;
+                    if (!f) fatal(loc, "reflection splice does not name a function");
+                    if (f->cls && !f->is_static) return member_fn_pointer(f, f->cls, loc);
+                    deduce_ret_now(f);
+                    use(f);
+                    return func_address(f, loc);
+                }
+                if (mi->kind == MetaInfo::Member && mi->owner && mi->owner->is_struct() && mi->owner->sd
+                    && mi->field < mi->owner->sd->fields.size()) {
+                    const Field& fld = mi->owner->sd->fields[mi->field];
+                    if (fld.bit_width) fatal(loc, "cannot take the address of a bit-field");
+                    u8 cv = u8((fld.is_const ? Type::cv_const : 0) | (fld.is_volatile ? Type::cv_volatile : 0));
+                    Type* mty = cv && cxx() ? Types::qual(fld.ty, cv) : fld.ty;
+                    return int_lit(fld.offset + 1, member_ptr_type(mi->owner, mty), loc);
+                }
+                fatal(loc, "address of reflection splice is not a function or data member");
+            }
             if (cxx())
                 if (Expr* pm = member_pointer(loc)) return pm;
             usize sv_amp = amp_pos_;
@@ -1773,14 +1980,22 @@ Expr* Parser::unary_full() {
                 next();
                 return exchange(co_ret_val_, nullptr);
             }
-            if (exc_active_ && is_ident(S_throw)) {
-                next();
-                return throw_expr(loc);
-            }
-            if (in_runtime() && is_ident(S_throw)) {
+            if (is_ident(S_throw) && in_runtime()) {
+                if (lex_options.exceptions && exc_active_) {
+                    next();
+                    return throw_expr(loc);
+                }
                 next();
                 if (is(Tok::Semi)) return call(rt(HookId::rt_uncaught), {}, loc);
                 return throw_to_terminate(assignment(), loc);
+            }
+            if (cxx() && is_ident(S_throw)) {
+                if (!lex_options.exceptions)
+                    fatal(loc, "exception handling disabled, use '-fexceptions' to enable");
+                if (exc_active_) {
+                    next();
+                    return throw_expr(loc);
+                }
             }
             if (cxx() && is_ident(S_new) && !lookup(peek().sym)) {
                 next();
@@ -2275,6 +2490,24 @@ Expr* Parser::postfix_full(Expr* e) {
             bool arrow = next().kind == Tok::Arrow;
             bool of_prvalue = !arrow && cxx() && e->ty->is_struct() && is_rvalue(e);
             if (arrow) e = finish_arrow(e, loc);
+            if (is(Tok::LBrack) && peek(1).kind == Tok::Colon) {
+                Expr* sp = splice_expr(loc);
+                i64 v = 0;
+                if (sp->kind == ExprKind::Int) v = sp->ival;
+                else if (!const_eval(sp, &v)) fatal(sp->loc, "member splice is not a constant expression");
+                const MetaInfo* mi = meta_info(u64(v));
+                if (!mi || mi->kind != MetaInfo::Member || !mi->owner || !mi->owner->sd || mi->field >= mi->owner->sd->fields.size())
+                    fatal(loc, "splice does not name a member");
+                const Field& sf = mi->owner->sd->fields[mi->field];
+                Type* s = e->ty;
+                u32 off = 0;
+                const VBase* via = nullptr;
+                const Field* fd = find_field(s, sf.name, &off, &via);
+                if (!fd || via) fatal(loc, "member splice is not accessible");
+                bool xv = e->xvalue || (cxx() && is_rvalue(e));
+                e = postfix(field_of(e, off, fd, xv));
+                continue;
+            }
             bool global_q = cxx() && is(Tok::ColonColon) && peek(1).kind == Tok::Ident;
             if (global_q) next();
             if (cxx() && is(Tok::Ident)) {
@@ -2508,13 +2741,21 @@ Expr* Parser::postfix_full(Expr* e) {
                 if (TemplateDef* td = member_templates_of(obj, name, tds, loc)) {
                     Vec<TArg> bound = parse_template_arg_list(td, &tds);
                     bool xobj = std::ranges::all_of(tds, [](const TemplateDef* t) { return t->xobj; });
-                    if (!is(Tok::LParen) && tds.size() == 1 && !xobj) {
-                        Vec<TArg> targs = bound;
-                        Expr* r = fn_template_value(td, targs, true, loc);
-                        if (r->kind == ExprKind::FuncRef && r->fn && r->fn->is_static) {
-                            e = is_pure(obj) ? r : comma(obj, r);
-                            continue;
+                    if (!is(Tok::LParen)) {   // a static member's specialization, named but not called
+                        Expr* named = static_member_template_ref(tds, bound, loc);
+                        if (!named) fatal(loc, "no static member function template '{}' matches these template arguments", nm);
+                        if (!overload_refs_.contains(named) && !template_refs_.contains(named->fn)) {
+                            check_func_access(e->ty, named->fn, loc);
+                            deduce_ret_now(named->fn);
+                            use(named->fn);
                         }
+                        if (has_effects(e)) {
+                            Expr* both = comma(cast(e, void_type), named);
+                            if (auto it = overload_refs_.find(named); it != overload_refs_.end()) overload_refs_[both] = Vec<Func*>(it->second);
+                            named = both;
+                        }
+                        e = named;
+                        continue;
                     }
                     e = finish_member_template_call(xobj ? e : obj, tds, bound, parse_args(), loc);
                     continue;
@@ -3080,7 +3321,8 @@ Expr* Parser::number_literal() {
         if (imag) return cplx_const(0, e->fval, t.suffix & SufFloat, loc);
         return udl_suffix(e, loc);
     }
-    if (t.suffix & SufChar8) return udl_suffix(int_lit(t.ival & 255, cxx() ? char8_type : uchar_type, loc), loc);
+    if (t.suffix & SufChar8) return udl_suffix(int_lit(no_char8() && plain_char_signed ? i64(i8(t.ival)) : t.ival & 255,
+                                                          !cxx() ? uchar_type : no_char8() ? char_type : char8_type, loc), loc);
     return udl_suffix(int_lit(t.ival, cxx() ? char_type : int_type, loc), loc);
 }
 
@@ -3375,7 +3617,7 @@ Expr* Parser::primary_cxx_method_call(u32 sym) {
 
 void Parser::static_member_templates(Type* c, u32 name, Vec<TemplateDef*>& tds) {
     for (TemplateDef* m : c->sd->member_templates)
-        if (m->name == name && !m->is_class && !m->is_ctor && m->is_static) tds.push_back(m);
+        if (m->name == name && !m->is_class && !m->is_ctor && m->is_static && !friend_tmpls_.contains(m)) tds.push_back(m);
 }
 
 Expr* Parser::static_fn_ref(Vec<Func*>& cands, Vec<TemplateDef*>& tds, SrcLoc loc) {
@@ -3721,7 +3963,7 @@ Expr* Parser::primary_member_paths(const Token& id, const Entry* e, bool qualifi
             collect_methods(c, id.sym, cands);
             bool tmpl = false;
             for (TemplateDef* m : c->sd->member_templates)
-                tmpl |= m->name == id.sym && !m->is_class && !m->is_ctor && m->is_static;
+                tmpl |= m->name == id.sym && !m->is_class && !m->is_ctor && m->is_static && !friend_tmpls_.contains(m);
             keep_static_non_friends(cands);
             if (cands.empty() && !tmpl) continue;
             return call_static(c, cands, tmpl);
@@ -3766,7 +4008,7 @@ Expr* Parser::string_literal(const Token& t, SrcLoc loc) {
         g->cv = Var::obj_const;
         return udl_suffix(var_ref(g, loc), loc, i64(cps.size()));
     }
-    Type* elem = !(t.suffix & SufStr8) ? char_type : cxx() ? char8_type : c_stdc_version > 201710 ? uchar_type : char_type;
+    Type* elem = !(t.suffix & SufStr8) || no_char8() ? char_type : cxx() ? char8_type : c_stdc_version > 201710 ? uchar_type : char_type;
     usize n = lx_.strings[t.str].size();
     prog_.large_strings |= n >= Program::large_string;
     Expr* e = mk(ExprKind::Str, array(elem, i64(n) + 1), loc);
@@ -4063,6 +4305,11 @@ Expr* Parser::primary_full() {
         case Tok::KwFalse: next(); return int_lit(0, bool_type, loc);
         case Tok::KwNullptr: next(); return int_lit(0, nullptr_type, loc);
         case Tok::LBrack:
+            if (cxx() && peek(1).kind == Tok::Colon) {
+                if (!reflection_gate(loc, "reflection splices")) return nullptr;
+                Expr* raw = splice_expr(loc);
+                return resolve_expression_splice(loc, raw);
+            }
             if (cxx()) return lambda(loc);
             break;
         case Tok::LParen: return paren_primary(loc);
@@ -4179,7 +4426,7 @@ Expr* Parser::primary_full() {
     usize qual_start = pos_;
     int qns = plain ? qual_none : skip_qualifiers(pre_qualified ? pre_ns : qual_none);
     if (!plain && pos_ == qual_start && is(Tok::ColonColon)) next();
-    if (cxx() && !plain && peek(1).kind == Tok::LParen && is_ordering_name(peek(), qns)) {
+    if (cxx() && !plain && peek(1).kind == Tok::LParen && is_ordering_name(peek(), past_global_std(qns, pos_))) {
         Type* ot = ordering_named(interner().name(peek().sym));
         next();
         next();
@@ -4188,9 +4435,13 @@ Expr* Parser::primary_full() {
         return cast(rvalue(x), ot);
     }
     if (cxx() && !plain && peek(1).kind == Tok::ColonColon && peek(2).kind == Tok::Ident) {
-        Type* ot = is_ordering_name(peek(), qns) ? ordering_named(interner().name(peek().sym)) : nullptr;
+        Type* ot = is_ordering_name(peek(), past_global_std(qns, pos_)) ? ordering_named(interner().name(peek().sym)) : nullptr;
         if (!ot && peek().kind == Tok::Ident)
-            if (Type* a = typedef_named(peek().sym); a && ordering_kind(a) >= 0) ot = a;
+            if (qns < 0) {
+                if (Type* a = typedef_named(peek().sym); a && ordering_kind(a) >= 0) ot = a;
+            } else if (const Entry* te = lookup_in(u32(qns), peek().sym); te && te->kind == EntryKind::Type) {
+                if (Type* a = static_cast<Type*>(te->p); ordering_kind(a) >= 0) ot = a;
+            }
         if (ot) {
             StringView m = interner().name(peek(2).sym);
             pos_ += 3;
@@ -4247,6 +4498,14 @@ Expr* Parser::primary_full() {
         if (n.starts_with("__builtin_") && n.size() > 10) {
             StringView m = n.substr(10);
             if (m == "memcpy_inline" || m == "memset_inline") m = m.substr(0, 6);
+            if ((m == "isnanf" || m == "isnanl" || m == "isinff" || m == "isinfl") && peek(1).kind == Tok::LParen)
+                if (Func* rf = runtime_func(m.substr(0, 5))) {   // (its parameter has the type the last letter says)
+                    ++pos_;
+                    Vec<Expr*> a = parse_args();
+                    if (a.size() != 1) fatal(loc, "{} expects 1 argument", n);
+                    use(rf);
+                    return call_func(rf, {cast(rvalue(a[0]), m.ends_with('f') ? float_type : ldouble_type)}, loc);
+                }
             u32 mapped = interner().intern(String(m));
             const Entry* me = lookup(mapped);
             Vec<Func*> mine;
@@ -4326,6 +4585,10 @@ Expr* Parser::primary_full() {
     const Token& id = peek();
     if (qualified && id.kind != Tok::Ident)
         fatal(id.loc(), "expected a name after '::' but found '{}'", token_name(id.kind));
+    // A namespace re-export can appear again after template instantiation has renamed the token.
+    if (cxx() && !plain && qns >= 0 && (id.sym == S_bind || interner().name(id.sym) == "__ftl_std_bind")
+        && ns_used_lib_at_.contains(u64(qns) << 32 | S_bind))
+        qns = qual_std;
     if (cxx() && !plain && is_ident(S_bind) && (qns == qual_std || !qualified))
         std_bind_rename(qns), memo_at = SIZE_MAX;
     StringView name = interner().name(id.sym);
@@ -4397,6 +4660,7 @@ Expr* Parser::primary_full() {
         return inf_nan_const(m, t, parse_args(), loc);
     }
     if (!e && peek(1).kind == Tok::LParen && cxx() && name == "typeid") {
+        if (!lex_options.rtti && !in_runtime()) fatal(loc, "cannot use 'typeid' with '-fno-rtti'");
         next();
         next();
         usize open = pos_;
@@ -4644,6 +4908,18 @@ Expr* Parser::primary_full() {
                       view_args_end_ == pos_ ? view_args_ : b->kind == ExprKind::Call ? b->args() : Vec<Expr*>{},
                       loc);
         if (b) return b;
+        // Do not discard the block-scope non-template overload when no imported template can accept the arguments.
+        if (lib_hides && lib_using(id.sym) && e->kind == EntryKind::Func) {
+            const Entry* l = lookup_q(qual_std, id.sym);
+            if (l && l->kind == EntryKind::Template) {
+                auto args = trial();
+                lib_hides = false;
+                for (TemplateDef* t = static_cast<TemplateDef*>(l->p); t && !lib_hides; t = t->next) {
+                    Vec<TArg> out;
+                    lib_hides = softly([&] { return deduce(t, args, out); });
+                }
+            }
+        }
         if (lib_hides) e_copy = *lookup_q(qual_std, id.sym);
         if (lib_hides && e->kind == EntryKind::Template)
             if (Expr* r = hooked_call(id.sym, qualified, adl, loc)) return r;
@@ -4704,9 +4980,10 @@ Expr* Parser::primary_full() {
         if (Expr* r = nominated_call(u32(qns), id.sym, loc)) return r;
     if (e && e->kind == EntryKind::Func) {
         if ((e->value & fn_nttp_throws) && peek(1).kind == Tok::LParen) ++not_noexcept_;
-        auto sibling = [e](const Entry& o) {
+        auto sibling = [&](const Entry& o) {
             return (o.kind == EntryKind::Func || (o.kind == EntryKind::Template && !static_cast<TemplateDef*>(o.p)->is_class))
-                && o.ns == e->ns && o.depth == e->depth;
+                && o.depth == e->depth
+                && (o.ns == e->ns || (!e->depth && !o.rt && ns_effective(o.ns) == ns_effective(e->ns)));
         };
         bool usings = cxx() && e->ns != static_cast<Func*>(e->p)->ns && !e->rt
             && any_of(table_[id.sym], [&](const Entry& o) { return sibling(o) && o.p != e->p; });
@@ -4900,6 +5177,11 @@ Expr* Parser::primary_full() {
     }
     if (cxx() && (name == "uncaught_exceptions" || name == "uncaught_exception") && peek(1).kind == Tok::LParen
         && !(e && !e->rt)) {
+        if (!lex_options.exceptions) {
+            next();
+            parse_args();
+            return int_lit(0, name == "uncaught_exceptions" ? int_type : bool_type, loc);
+        }
         init_exceptions();
         next();
         parse_args();
@@ -4919,7 +5201,6 @@ Expr* Parser::primary_full() {
         if (!pe || pe->kind != EntryKind::Type)
             fatal(loc, "'std::exception_ptr' needs <exception>, which is not included");
         Type* pt = static_cast<Type*>(pe->p);
-        init_exceptions();
         next();
         Type* et = nullptr;
         if (is(Tok::Lt)) {
@@ -4928,6 +5209,16 @@ Expr* Parser::primary_full() {
             close_angle();
         }
         auto a = parse_args();
+        if (!lex_options.exceptions && name == "current_exception") {
+            Var* r = prvalue_temp(pt, loc);
+            Expr* seq = assign(member(var_ref(r, loc), member_off(pt, HookId::exc_obj), ptr(void_type)),
+                               int_lit(0, ptr(void_type), loc));
+            seq = comma(seq, assign(member(var_ref(r, loc), member_off(pt, HookId::exc_type), int_type),
+                                    int_lit(0, int_type, loc)));
+            temp_dtor(r);
+            return comma(seq, var_ref(r, loc));
+        }
+        init_exceptions();
         return exception_ptr_call(name, pt, et, a, loc);
     }
     if ((name.starts_with("is_") || name.starts_with("has_")) && cxx() && peek(1).kind == Tok::Lt && !(e && !e->rt))
@@ -5455,8 +5746,8 @@ Expr* Parser::exception_ptr_call(StringView name, Type* pt, Type* et, Vec<Expr*>
         seq = comma(seq, assign(var_ref(exc_active_, loc), int_lit(1, int_type, loc)));
         return comma(seq, call(throw_point_, {}, loc));
     }
-    if (name == "make_exception_ptr" && !et && !decltype_depth_ && arg_at(a, 0)->ty->is_class()
-        && !nothrow_special(arg_at(a, 0)->ty, 1))
+    if (name == "make_exception_ptr" && lex_options.exceptions && !et && !decltype_depth_
+        && arg_at(a, 0)->ty->is_class() && !nothrow_special(arg_at(a, 0)->ty, 1))
         return lib_call("__ftl_make_eptr_copy", {arg_at(a, 0)}, loc);
     Var* r = prvalue_temp(pt, loc);
     Expr* seq;

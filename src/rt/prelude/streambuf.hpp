@@ -125,15 +125,21 @@ template <class C, class Tr, class A> class basic_osyncstream : public basic_ost
   syncbuf_type* rdbuf() const noexcept { return const_cast<syncbuf_type*>(&__sbuf); }
 };
 template <class C, class Tr> basic_ostream<C, Tr>& __ftl_emit_on_sync(basic_ostream<C, Tr>& os, bool on) {
+#if __GXX_RTTI
   if (auto* b = dynamic_cast<__ftl_syncbuf_any<C, Tr>*>(os.rdbuf())) b->__emit_on_sync(on);
+#else
+  (void)on;
+#endif
   return os;
 }
 template <class C, class Tr> basic_ostream<C, Tr>& emit_on_flush(basic_ostream<C, Tr>& os) { return __ftl_emit_on_sync(os, true); }
 template <class C, class Tr> basic_ostream<C, Tr>& noemit_on_flush(basic_ostream<C, Tr>& os) { return __ftl_emit_on_sync(os, false); }
 template <class C, class Tr> basic_ostream<C, Tr>& flush_emit(basic_ostream<C, Tr>& os) {
   os.flush();
+#if __GXX_RTTI
   if (auto* b = dynamic_cast<__ftl_syncbuf_any<C, Tr>*>(os.rdbuf()))
     if (!b->__emit()) os.setstate(ios_base::badbit);
+#endif
   return os;
 }
 //@section spanstream

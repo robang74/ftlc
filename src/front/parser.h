@@ -17,10 +17,12 @@ struct ParseSetup {
     const Vec<Pair<u32, u32>>* foreign_reads = nullptr;
     const Vec<Vec<u32>>* unit_reads = nullptr;
     const Vec<Vec<u32>>* exact_reads = nullptr;
+    const Vec<u8>* unit_quoted = nullptr;   // whether each has std::quoted
     const Vec<Vec<u32>>* read_after = nullptr;
     const Vec<u8>* unit_langs = nullptr;
     usize c_lib_begin = 0, c_lib_end = 0;
     bool main_optional = false;
+    bool for_object = false;   // other files can use what this one defines
 };
 extern ParseSetup parse_setup;
 

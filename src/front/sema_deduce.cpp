@@ -381,7 +381,7 @@ struct Deduction {
         if (a->kind == TypeKind::Dep && a->tmpl) {
             if (a->count != p->count) return false;
             *tt = a->tmpl;
-            bool ttps = p->tmpl->ttp_index >= 0 && a->tmpl->ttp_index >= 0 && !p->tmpl->ttp_pack;
+            bool ttps = p->tmpl->ttp_index >= 0 && !p->tmpl->ttp_pack && (a->tmpl->ttp_index >= 0 || rest_defaulted(a, n));
             for (usize j = 0; j < a->params.size() && (!ttps || j < n); ++j) al.push_back({a->params[j]});
             return true;
         }
@@ -453,9 +453,37 @@ struct Deduction {
         return r && r->kind == TypeKind::Dep && r->tmpl == td && r->params.size() == td->params.size() ? r : t;
     }
 
+    // Whether the arguments of t after the first n are the ones its template gives when they are left out.
+    bool rest_defaulted(Type* t, usize n) {
+        if (t->params.size() <= n) return true;
+        for (usize i = n; i < t->params.size(); ++i)
+            if (i >= t->tmpl->params.size() || t->tmpl->params[i].is_pack || !t->tmpl->params[i].dflt_pos) return false;
+        Vec<TArg> args;
+        for (usize i = 0; i < n; ++i) {
+            if (!t->params[i] || t->params[i]->kind == TypeKind::Void) return true;   // (nothing to work the rest out from)
+            args.push_back({t->params[i]});
+        }
+        Type* full = nullptr;
+        bool sv = exchange(ps.in_pattern_, true);
+        ps.softly([&] { return (full = ps.instantiate_class(t->tmpl, std::move(args))) != nullptr; });
+        ps.in_pattern_ = sv;
+        if (!full || full->kind != TypeKind::Dep || full->tmpl != t->tmpl || full->params.size() != t->params.size()) return false;
+        for (usize i = n; i < t->params.size(); ++i) {
+            const Type *x = full->params[i], *y = t->params[i];
+            if (!x || !y) return false;
+            if (x->kind == TypeKind::Void && y->kind == TypeKind::Void && (x->copy_in || y->copy_in)) {   // values
+                if (x->count != y->count || x->vph != y->vph || x->nt_obj() != y->nt_obj() || x->nt_fn() != y->nt_fn()) return false;
+            } else if (!ps.same_type(full->params[i], t->params[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool template_id(Type* p, Type* a) {
         if (usize i = usize(p->tmpl->ttp_index); p->tmpl->ttp_index >= 0 && i < out.size() && bound[i]
             && out[i].tt() && out[i].tt()->is_alias && !ps.alias_of_template(out[i].tt())
+            && out[i].tt() != ps.function_wrapper_template(false) && out[i].tt() != ps.function_wrapper_template(true)
             && std::ranges::all_of(p->params, [](Type* q) { return q && q->kind != TypeKind::Void; })) {
             Vec<TArg> as;
             for (Type* q : p->params) as.push_back(TArg{q});

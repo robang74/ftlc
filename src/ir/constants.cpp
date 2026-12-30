@@ -345,7 +345,7 @@ static bool fold_unwritten_load(const Module& m, Function& f, Block* b, usize& k
         if (usize(-1 - g->imm) >= f.local_consts.size()) return false;
         local = &f.local_consts[-1 - g->imm];
     } else if (g) {
-        if (usize(g->imm) >= n || written[g->imm]) return false;
+        if (usize(g->imm) >= n || written[g->imm] || m.globals[g->imm].external) return false;
         gl = &m.globals[g->imm];
     } else if (!str) return false;
     u32 w = ty_size(i->mem);
@@ -363,7 +363,7 @@ static bool fold_unwritten_load(const Module& m, Function& f, Block* b, usize& k
                 reloc = &r;
     if (reloc) {
         bool to_global = reloc->global_index >= 0 && usize(reloc->global_index) < n
-            && !m.globals[reloc->global_index].tls;
+            && !m.globals[reloc->global_index].tls && !m.globals[reloc->global_index].imported;
         bool to_string = reloc->global_index < 0 && reloc->string_index >= 0
             && usize(reloc->string_index) < m.strings.size();
         if (reloc->offset != u64(off) || w != target_ptr_size || i->ty != ptr_ty
@@ -490,7 +490,8 @@ void fold_unwritten_globals(Module& m) {
                 fatal("internal: fold_unwritten_globals: {} changed after lowering's scan", f->name);
 #endif
     m.global_uses_ready = false;
-    Vec<u8> written(n, 0), taken(n, 0);
+    // Live C globals can be written by previously compiled cells.
+    Vec<u8> written(n, c_cell), taken(n, c_cell);
     for (const Global& g : m.globals)
         for (const Global::Reloc& r : g.relocs)
             if (r.global_index >= 0 && usize(r.global_index) < n)
@@ -501,8 +502,12 @@ void fold_unwritten_globals(Module& m) {
     }
     for (usize g = 0; g < n; ++g) {
         const auto& name = m.globals[g].name;
-        if (name == "environ" || name == "__ftl_envp" || name == "__ftl_tls_info") written[g] = taken[g] = 1;
+        if (name == "environ" || name == "__ftl_envp" || name == "__ftl_tls_info" || name == "__ftl_dl_dlsym"
+            || name == "__ftl_native_fns")
+            written[g] = taken[g] = 1;
+        if (m.globals[g].imported) written[g] = taken[g] = 1;
         if (m.globals[g].readonly) written[g] = 0;
+        if (m.globals[g].external || m.globals[g].exported) written[g] = taken[g] = 1;
         if (m.globals[g].tls) taken[g] = 1;
     }
     m.address_taken_globals = std::move(taken);
@@ -2233,15 +2238,22 @@ bool constant_local_tables(const Module& m, Function& f) {
                 fills.push_back({i, o});
             } else bad[a->id] = 1;
         }
+    Vec<i32> aidx(n, -1);
+    for (usize ai = 0; ai < allocas.size(); ++ai) aidx[allocas[ai]->id] = i32(ai);
+    Vec<Vec<Fill>> fills_by(allocas.size());
+    for (const Fill& fl : fills) {
+        if (fl.st->lifetime) continue;
+        if (Inst* r = rt(fl.st->ops[0]); r && aidx[r->id] >= 0) fills_by[usize(aidx[r->id])].push_back(fl);
+    }
     bool changed = false;
     Vec<u8> image, set;
-    for (Inst* a : allocas) {
+    for (usize ai = 0; ai < allocas.size(); ++ai) {
+        Inst* a = allocas[ai];
         if (bad[a->id] || !var_load[a->id]) continue;
         image.assign(usize(a->imm), 0);
         set.assign(usize(a->imm), 0);
         bool ok = true, any = false;
-        for (const Fill& fl : fills) {
-            if (rt(fl.st->ops[0]) != a || fl.st->lifetime) continue;
+        for (const Fill& fl : fills_by[ai]) {
             const Inst* v = fl.st->ops[1];
             u64 bits = v->op == Op::FConst && fl.st->mem == Ty::F32 ? std::bit_cast<u32>(f32_value(v->fimm))
                                                                     : u64(v->imm);

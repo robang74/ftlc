@@ -8,6 +8,9 @@ curl -fsSL https://ftlc.sh | bash
 
 If the script prints an `export PATH=...` line, add it to `~/.bashrc` or `~/.zshrc`.
 
+This installs upstream FTLC. For this fork's `lzcc`, native-object, shared-runtime, and freestanding
+workflows, [build from source](build.md) and see the [fork guide](fork.md).
+
 ## First compile
 
 ```
@@ -42,6 +45,7 @@ This compiles and runs it; an unchanged file is not compiled again. A file whose
 
 ## Next
 
+- [Fork guide](fork.md): `lzcc`, native objects, runtime forwarding, and freestanding builds
 - [Command line](command-line.md)
 - [How FTLC differs from GCC and Clang](differences.md): read before porting a project.
 - [Diagnostics, warnings and fixes](diagnostics.md)

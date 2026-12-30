@@ -1,0 +1,10 @@
+# Forward FTLC runtime symbols to the host C library / dynamic loader / pthreads.
+# Format: runtime_symbol[=host_symbol]
+dlopen=dlopen
+dlsym=dlsym
+dlclose=dlclose
+dlerror=dlerror
+pthread_create=pthread_create
+pthread_join=pthread_join
+pthread_detach=pthread_detach
+pthread_exit=pthread_exit

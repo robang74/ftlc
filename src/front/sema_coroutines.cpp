@@ -180,7 +180,8 @@ bool Parser::coroutine_body(usize* resume) {
                 src(";");
             }
     }
-    if (has_exc_) src("try { try {");
+    const bool emit_eh = has_exc_ && lex_options.exceptions;
+    if (emit_eh) src("try { try {");
     struct Pending {
         int depth;
         bool yield;
@@ -267,7 +268,7 @@ bool Parser::coroutine_body(usize* resume) {
             continue;
         }
         if (t.kind == Tok::Ident && t.sym == sym_co_await_) t.sym = sym_co_await_kw_;
-        if (has_exc_ && t.kind == Tok::Ident && t.sym == S_catch && k + 4 <= close && toks_[k + 1].kind == Tok::LParen
+        if (emit_eh && t.kind == Tok::Ident && t.sym == S_catch && k + 4 <= close && toks_[k + 1].kind == Tok::LParen
             && toks_[k + 2].kind == Tok::Ellipsis && toks_[k + 3].kind == Tok::RParen && toks_[k + 4].kind == Tok::LBrace) {
             for (usize j = k; j < k + 5; ++j) tk.push_back(toks_[j]);
             ++d;
@@ -281,7 +282,7 @@ bool Parser::coroutine_body(usize* resume) {
         if (t.kind == Tok::LParen || t.kind == Tok::LBrack || t.kind == Tok::LBrace) ++d;
         if (k == handler_brace && k) handlers.push_back(d);
     }
-    if (has_exc_)
+    if (emit_eh)
         src("} catch (...) { if (__ftl_h->spare == 2) throw; __ftl_pr.unhandled_exception(); } } catch (...) { if "
             "(__ftl_h->spare != 2) { __ftl_co_escaped = 1; __ftl_co_exc = current_exception(); } }");
     src("}; }");

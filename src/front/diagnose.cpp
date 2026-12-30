@@ -666,7 +666,7 @@ void Parser::check_std_prefix(usize at) {
     if (std_prefix_state_ == 1 || soft_depth > 0) return;
     if (at >= toks_.size() || (at > 0 && toks_[at - 1].kind == Tok::ColonColon)) return;
     const Token& t = toks_[at];
-    if (t.kind != Tok::Ident) return;
+    if (t.kind != Tok::Ident || in_user_std_body(at)) return;
     if (std_names_.size() <= t.sym) std_names_.resize(t.sym + 1, 0);
     if (!std_names_[t.sym]) std_names_[t.sym] = std_header_of(interner().name(t.sym)) ? 2 : 1;
     if (std_names_[t.sym] == 1) return;

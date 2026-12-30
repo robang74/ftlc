@@ -78,6 +78,7 @@ constexpr Fixed fixed_ops[] = {
     {"vzeroall", "\xC5\xFC\x77"}, {"serialize", "\x0F\x01\xE8"}, {"rdpkru", "\x0F\x01\xEE"},
     {"wrpkru", "\x0F\x01\xEF"}, {"xtest", "\x0F\x01\xD6"}, {"xend", "\x0F\x01\xD5"}, {"endbr64", "\xF3\x0F\x1E\xFA"},
     {"wbnoinvd", "\xF3\x0F\x09"}, {"clui", "\xF3\x0F\x01\xEE"}, {"stui", "\xF3\x0F\x01\xEF"},
+    {"sysretq", "\x48\x0F\x07"}, {"lret", "\xCB"}, {"lretq", "\x48\xCB"}, {"lretl", "\xCB"},
     {"testui", "\xF3\x0F\x01\xED"}, {"xsusldtrk", "\xF2\x0F\x01\xE8"}, {"xresldtrk", "\xF2\x0F\x01\xE9"},
     {"fninit", "\xDB\xE3"}, {"fnclex", "\xDB\xE2"}, {"fwait", "\x9B"}, {"lock", "\xF0"}, {"rep", "\xF3"},
     {"repe", "\xF3"}, {"repz", "\xF3"}, {"repne", "\xF2"}, {"repnz", "\xF2"}, {"data16", "\x66"},
@@ -643,9 +644,11 @@ struct Assembler {
             if (t.empty()) return o.reg = 0, true;
             return t.size() == 3 && t[0] == '(' && t[1] >= '0' && t[1] <= '7' && t[2] == ')' && (o.reg = t[1] - '0', true);
         }
-        if ((s.starts_with("cr") || s.starts_with("db") || s.starts_with("dr")) && s.size() > 2)
             for (int k = 0; k < 16; ++k)
                 if (s.substr(2) == std::to_string(k)) return o.reg = k, o.cls = s[0] == 'c' ? 11 : 12, true;
+        static constexpr const char* const sregs[] = {"es", "cs", "ss", "ds", "fs", "gs"};
+        for (int k = 0; k < 6; ++k)
+            if (s == sregs[k]) return o.cls = 13, o.reg = k, true;
         return att_register(s, o.reg, o.cls);
     }
 
@@ -1149,6 +1152,9 @@ struct Assembler {
 
     void check_sizes(StringView name, int size, const Vec<Operand>& ops) {
         if (is_shift(name) || name == "crc32") return;
+        if (name == "in" || name == "out" || name == "inb" || name == "inw" || name == "inl" || name == "outb"
+            || name == "outw" || name == "outl" || name == "invpcid")
+            return;
         int want = size;
         for (const Operand& o : ops) {
             if (!o.gpr()) continue;
@@ -1190,6 +1196,43 @@ struct Assembler {
                 }
                 return true;
             }
+        auto sysreg = [](const Operand& o) { return o.kind == 'r' && o.cls >= 11 && o.cls <= 13; };
+        if (name == "mov" && n == 2 && (sysreg(ops[0]) || sysreg(ops[1]))) {
+            const Operand &src = ops[0], &dst = ops[1];
+            auto rex = [&](int extra, int rm, int reg) {
+                int bits = extra | (reg >= 8 ? 4 : 0) | (rm >= 8 ? 1 : 0);
+                if (bits) byte(0x40 | bits);
+            };
+            if (sysreg(src) && dst.gpr()) {
+                if (src.cls == 13) {
+                    if (dst.cls == 2) byte(0x66);
+                    rex(dst.cls == 8 ? 8 : 0, dst.reg, 0);
+                    byte(0x8C);
+                    modrm(src.reg, dst);
+                } else {
+                    rex(0, dst.reg, src.reg);
+                    byte(0x0F);
+                    byte(src.cls == 12 ? 0x21 : 0x20);
+                    modrm(src.reg, dst);
+                }
+                return true;
+            }
+            if (src.gpr() && sysreg(dst)) {
+                if (dst.cls == 13) {
+                    if (src.cls == 2) byte(0x66);
+                    rex(src.cls == 8 ? 8 : 0, src.reg, 0);
+                    byte(0x8E);
+                    modrm(dst.reg, src);
+                } else {
+                    rex(0, src.reg, dst.reg);
+                    byte(0x0F);
+                    byte(dst.cls == 12 ? 0x23 : 0x22);
+                    modrm(dst.reg, src);
+                }
+                return true;
+            }
+            return fail("invalid: operand type mismatch for 'mov'"), true;
+        }
         if ((name == "mov" || name == "movabs") && n == 2) {
             if (!sized()) return true;
             const Operand &src = ops[0], &dst = ops[1];
@@ -1281,6 +1324,40 @@ struct Assembler {
             else byte(0xCD), imm8(ops[0].imm);
             return true;
         }
+        auto io_size = [&](StringView stem) {
+            if (name == stem) {
+                if (n != 2) return 0;
+                const Operand& acc = stem == "in" ? ops[1] : ops[0];
+                return acc.kind == 'r' && acc.reg == 0 && !acc.high ? acc.cls : 0;
+            }
+            if (name.size() == stem.size() + 1 && name.starts_with(stem))
+                return name.back() == 'b' ? 1 : name.back() == 'w' ? 2 : name.back() == 'l' ? 4 : 0;
+            return 0;
+        };
+        auto io_port_imm = [&](i64 v) {
+            if (v < 0 || v > 255) v &= 0xff;
+            imm(v, 1);
+        };
+        if (int sz = io_size("in"); sz && n == 2) {
+            const Operand &src = ops[0], &dst = ops[1];
+            if (!(dst.kind == 'r' && dst.reg == 0 && dst.cls == sz))
+                return fail("invalid: operand type mismatch for '" + String(name) + "'"), true;
+            if (sz == 2) byte(0x66);
+            if (src.kind == 'i') return byte(sz == 1 ? 0xE4 : 0xE5), io_port_imm(src.imm), true;
+            if (src.kind == 'r' && src.reg == 2 && src.cls == 2) return byte(sz == 1 ? 0xEC : 0xED), true;
+            return fail("invalid: operand type mismatch for '" + String(name) + "'"), true;
+        }
+        if (int sz = io_size("out"); sz && n == 2) {
+            const Operand &src = ops[0], &dst = ops[1];
+            if (!(src.kind == 'r' && src.reg == 0 && src.cls == sz))
+                return fail("invalid: operand type mismatch for '" + String(name) + "'"), true;
+            if (sz == 2) byte(0x66);
+            if (dst.kind == 'i') return byte(sz == 1 ? 0xE6 : 0xE7), io_port_imm(dst.imm), true;
+            if (dst.kind == 'r' && dst.reg == 2 && dst.cls == 2) return byte(sz == 1 ? 0xEE : 0xEF), true;
+            return fail("invalid: operand type mismatch for '" + String(name) + "'"), true;
+        }
+        if (name == "invpcid" && n == 2 && ops[0].kind == 'm' && ops[1].kind == 'r')
+            return legacy(0, 0x66, "\x0F\x38\x82", &ops[1], 0, ops[0]), true;
         if ((name == "push" || name == "pop") && n == 1) {
             const Operand& o = ops[0];
             bool push = name == "push";

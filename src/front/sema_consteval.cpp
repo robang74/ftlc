@@ -1279,7 +1279,8 @@ struct ConstEval {
         if (e->kind >= ExprKind::Add && e->kind <= ExprKind::Ge) return binary(e);
         switch (e->kind) {
             case ExprKind::Int:
-                if (!e->ty->is_float()) return e->ival;
+                if (!e->ty->is_float())
+                    return e->bit_offset == 0x80 && e->fn ? fn_block(e->ival) : e->ival;
                 break;
             case ExprKind::Var:
                 if (!e->var->global && !e->ty->is_aggregate() && !no_reads)
@@ -1332,7 +1333,8 @@ struct ConstEval {
     [[gnu::noinline]] i64 eval_rest(Expr* e) {
         switch (e->kind) {
             case ExprKind::Int:
-                return e->ty->is_float() ? fval(f64(e->ival), e->ty) : e->ival;
+                return e->ty->is_float() ? fval(f64(e->ival), e->ty)
+                    : (e->bit_offset == 0x80 && e->fn ? fn_block(e->ival) : e->ival);
             case ExprKind::Float: return fval(e->fval, e->ty);
             case ExprKind::Str: return str_addr(e->ival);
             case ExprKind::Var:
@@ -2522,6 +2524,566 @@ struct ConstEval {
             }
         }
         auto vals = [&] { return Args{argstack.data() + base, argstack.size() - base}; };
+        if (StringView mn = interner().name(f->name); mn.contains("__ftl_meta_")) {
+            if (!ok) return 0;
+            usize ub = base + f->hidden;
+            auto info_arg = [&](usize i) -> u64 { return u64(argstack[ub + i]); };
+            auto type_of_info = [&](u64 id) -> Type* { return p->meta_reflected_type(id); };
+            if (mn.contains("__ftl_meta_type_of")) {
+                Type* t = type_of_info(info_arg(0));
+                return i64(p->meta_type_info(t));
+            }
+            if (mn.contains("__ftl_meta_remove_const")) {
+                Type* t = type_of_info(info_arg(0));
+                return i64(p->meta_type_info(t ? Types::unqual(t) : nullptr));
+            }
+            if (mn.contains("__ftl_meta_remove_cv")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                if (t->kind == TypeKind::Ref) return i64(p->meta_type_info(t));
+                if (t->kind == TypeKind::Array) return i64(p->meta_type_info(Types::unqual_elems(t)));
+                return i64(p->meta_type_info(Types::unqual(t)));
+            }
+            if (mn.contains("__ftl_meta_remove_extent")) {
+                Type* t = type_of_info(info_arg(0));
+                if (t && t->kind == TypeKind::Ref) return i64(p->meta_type_info(t));
+                Type* u = t ? Types::unqual(t) : nullptr;
+                if (u && u->kind == TypeKind::Array) return i64(p->meta_type_info(u->base));
+                return t ? i64(p->meta_type_info(t)) : 0;
+            }
+            if (mn.contains("__ftl_meta_extent")) {
+                Type* t = type_of_info(info_arg(0));
+                t = t ? Types::unqual(t) : nullptr;
+                return t && t->kind == TypeKind::Array && t->count > 0 ? t->count : 0;
+            }
+            if (mn.contains("__ftl_meta_add_const")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                if (t->kind == TypeKind::Ref || t->kind == TypeKind::Func) return i64(p->meta_type_info(t));
+                return i64(p->meta_type_info(Types::qual(t->kind == TypeKind::Array ? Types::unqual_elems(t) : Types::unqual(t), u8(t->cv | Type::cv_const))));
+            }
+            if (mn.contains("__ftl_meta_add_pointer")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                while (t->kind == TypeKind::Ref) t = t->base;
+                if (t->kind == TypeKind::Func && (t->fn_const || t->fn_vol || t->mref)) return i64(p->meta_type_info(t));
+                return i64(p->meta_type_info(Types::ptr(t)));
+            }
+            if (mn.contains("__ftl_meta_add_lvalue_reference")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                if (t->kind == TypeKind::Ref) return i64(p->meta_type_info(t->rref ? Types::ref(t->base) : t));
+                if (t->kind == TypeKind::Void || (t->kind == TypeKind::Func && (t->fn_const || t->fn_vol || t->mref)))
+                    return i64(p->meta_type_info(t));
+                return i64(p->meta_type_info(Types::ref(t)));
+            }
+            if (mn.contains("__ftl_meta_is_array_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && Types::unqual(t)->kind == TypeKind::Array ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_const_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && (t->cv & Type::cv_const) ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_volatile_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && (t->cv & Type::cv_volatile) ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_reference_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && t->kind == TypeKind::Ref ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_enum_type")) {
+                Type* t = type_of_info(info_arg(0));
+                t = t ? Types::unqual(t) : nullptr;
+                return t && (t->is_enum || p->enum_def(t)) ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_union_type")) {
+                Type* t = type_of_info(info_arg(0));
+                t = t ? Types::unqual(t) : nullptr;
+                return t && t->is_struct() && t->sd && t->sd->is_union ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_nonstatic_data_member")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                return mi && mi->kind == Parser::MetaInfo::Member ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_bit_field")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                if (!mi || mi->kind != Parser::MetaInfo::Member || !mi->owner || !mi->owner->is_struct() || !mi->owner->sd
+                    || mi->field >= mi->owner->sd->fields.size())
+                    return 0;
+                return mi->owner->sd->fields[mi->field].bit_width ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_public")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                if (!mi) return 0;
+                if (mi->kind == Parser::MetaInfo::Member && mi->owner && mi->owner->is_struct() && mi->owner->sd) {
+                    if (!mi->owner->sd->complete && mi->owner->sd->lazy) p->complete_lazy(mi->owner);
+                    if (mi->field >= mi->owner->sd->fields.size()) return 0;
+                    return std::ranges::any_of(mi->owner->sd->nonpub, [&](const auto& np) { return np.first == mi->owner->sd->fields[mi->field].name; }) ? 0 : 1;
+                }
+                if (mi->kind == Parser::MetaInfo::Function && mi->fn) return mi->fn->access == 0 ? 1 : 0;
+                return mi->kind == Parser::MetaInfo::Member || mi->kind == Parser::MetaInfo::Function ? 0 : 1;
+            }
+            if (mn.contains("__ftl_meta_size_of")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                if (t->is_struct() && t->sd && !t->sd->complete && t->sd->lazy) p->complete_lazy(t);
+                t = Types::unqual(t);
+                if (t->is_struct() && t->sd && !t->sd->complete) fatal(e->loc, "size_of: '{}' is incomplete", Types::display(t));
+                return t ? i64(t->size) : 0;
+            }
+            if (mn.contains("__ftl_meta_alignment_of")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                if (t->is_struct() && t->sd && !t->sd->complete && t->sd->lazy) p->complete_lazy(t);
+                t = Types::unqual(t);
+                if (t->is_struct() && t->sd && !t->sd->complete) fatal(e->loc, "alignment_of: '{}' is incomplete", Types::display(t));
+                return t ? i64(t->align) : 0;
+            }
+            if (mn.contains("__ftl_meta_remove_cvref")) {
+                Type* t = type_of_info(info_arg(0));
+                if (t && t->kind == TypeKind::Ref) t = t->base;
+                return i64(p->meta_type_info(t ? Types::unqual(t) : nullptr));
+            }
+            if (mn.contains("__ftl_meta_is_same_type")) {
+                Type* ta = type_of_info(info_arg(0)); Type* tb = type_of_info(info_arg(1));
+                return Parser::same_type(ta, tb) ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_structural_type")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                if (t->kind == TypeKind::Struct && t->sd && !t->sd->complete) p->complete_lazy(t);
+                return structural(t) ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_class_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && t->kind == TypeKind::Struct ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_lvalue_reference_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && t->kind == TypeKind::Ref && !t->rref ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_type")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                return mi && mi->kind == Parser::MetaInfo::Type ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_function")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                return mi && mi->kind == Parser::MetaInfo::Function ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_has_identifier"))
+                return p->meta_ident_sym(info_arg(0)) ? 1 : 0;
+            if (mn.contains("__ftl_meta_is_static_member")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                return mi && mi->kind == Parser::MetaInfo::Function && mi->fn && mi->fn->is_static ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_integral_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && !t->is_enum && t->is_integer() ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_floating_point_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && t->is_float() ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_dealias")) {
+                Type* t = type_of_info(info_arg(0));
+                return i64(p->meta_type_info(t ? Types::unqual(t) : nullptr));
+            }
+            if (mn.contains("__ftl_meta_template_of")) {
+                Type* t = type_of_info(info_arg(0));
+                if (t) {
+                    t = Types::unqual(t);
+                    if (t->kind == TypeKind::Struct && t->sd) {
+                        TemplateDef* td = t->sd->spec_of ? t->sd->spec_of : t->sd->tmpl;
+                        if (td) return i64(p->meta_template_info(td));
+                    }
+                }
+                return 0;
+            }
+            if (mn.contains("__ftl_meta_has_template_arguments")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                t = Types::unqual(t);
+                return t->kind == TypeKind::Struct && t->sd && (t->sd->spec_of || t->sd->tmpl) ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_return_type_of")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                if (!mi || mi->kind != Parser::MetaInfo::Function || !mi->fn) return 0;
+                Func* rfn = mi->fn;
+                p->deduce_ret_now(rfn);
+                return i64(p->meta_type_info(rfn->ty->base));
+            }
+            if (mn.contains("__ftl_meta_member_count")) {
+                Type* t = type_of_info(info_arg(0));
+                if (t && t->kind == TypeKind::Struct && t->sd) {
+                    if (!t->sd->complete) p->complete_lazy(t);
+                    return i64(p->meta_field_list(t).size());
+                }
+                return 0;
+            }
+            if (mn.contains("__ftl_meta_member_at")) {
+                Type* t = type_of_info(info_arg(0));
+                u64 idx = info_arg(1);
+                if (t && t->kind == TypeKind::Struct && t->sd) {
+                    if (!t->sd->complete) p->complete_lazy(t);
+                    Vec<u64> fs = p->meta_field_list(t);
+                    if (idx < fs.size()) return i64(fs[idx]);
+                }
+                return 0;
+            }
+            if (mn.contains("__ftl_meta_members_count")) {
+                const Vec<u64>& ms = p->meta_member_list(info_arg(0));
+                return i64(ms.size());
+            }
+            if (mn.contains("__ftl_meta_members_at")) {
+                const Vec<u64>& ms = p->meta_member_list(info_arg(0));
+                u64 idx = info_arg(1);
+                return idx < ms.size() ? i64(ms[idx]) : 0;
+            }
+            if (mn.contains("__ftl_meta_parameter_count")) {
+                const Vec<u64>& ps = p->meta_param_list(info_arg(0));
+                return i64(ps.size());
+            }
+            if (mn.contains("__ftl_meta_parameter_at")) {
+                const Vec<u64>& ps = p->meta_param_list(info_arg(0));
+                u64 idx = info_arg(1);
+                return idx < ps.size() ? i64(ps[idx]) : 0;
+            }
+            if (mn.contains("__ftl_meta_enumerator_count")) {
+                const Vec<u64>& es = p->meta_enum_list(info_arg(0));
+                return i64(es.size());
+            }
+            if (mn.contains("__ftl_meta_enumerator_at")) {
+                const Vec<u64>& es = p->meta_enum_list(info_arg(0));
+                u64 idx = info_arg(1);
+                return idx < es.size() ? i64(es[idx]) : 0;
+            }
+            if (mn.contains("__ftl_meta_template_arg_count")) {
+                return i64(p->meta_template_arg_list(info_arg(0)).size());
+            }
+            if (mn.contains("__ftl_meta_template_arg_at")) {
+                const Vec<u64>& as = p->meta_template_arg_list(info_arg(0));
+                u64 idx = info_arg(1);
+                return idx < as.size() ? i64(as[idx]) : 0;
+            }
+            if (mn.contains("__ftl_meta_substitute_impl")) {
+                const Parser::MetaInfo* tm = p->meta_info(info_arg(0));
+                TemplateDef* td = tm && tm->kind == Parser::MetaInfo::Template ? tm->tmpl : nullptr;
+                u64 n = info_arg(2);
+                i64 ptr = argstack[ub + 1];
+                if (!td || n > 128) return 0;
+                Vec<TArg> args;
+                for (u64 i = 0; i < n; ++i) {
+                    u8* raw = at(ptr + i64(i) * 8, 8, false);
+                    if (!raw) return 0;
+                    u64 id = 0;
+                    std::memcpy(&id, raw, 8);
+                    const Parser::MetaInfo* am = p->meta_info(id);
+                    if (!am) return 0;
+                    if (am->kind == Parser::MetaInfo::Type && am->type) {
+                        args.push_back(TArg(am->type));
+                    } else if (am->kind == Parser::MetaInfo::Value) {
+                        Type* vt = am->type ? Types::unqual(am->type) : nullptr;
+                        if (vt && vt->is_aggregate() && !am->bytes.empty()) {
+                            const void* id = vt->is_class() && vt->sd ? static_cast<const void*>(vt->sd) : static_cast<const void*>(vt);
+                            String key(reinterpret_cast<const char*>(&id), sizeof id);
+                            key.append(reinterpret_cast<const char*>(am->bytes.data()), am->bytes.size());
+                            Var*& same = p->nttp_objects_[key];
+                            Var* g = same;
+                            if (!g) {
+                                g = p->new_var(interner().intern("__nttp_reflect_" + std::to_string(p->nttp_counter_)), vt);
+                                g->data() = am->bytes;
+                                g->has_init = true;
+                                g->const_agg = g->nttp = true;
+                                g->internal = true;
+                                same = g;
+                                p->prog_.globals.push_back(g);
+                            }
+                            TArg a;
+                            a.set_obj(g);
+                            args.push_back(a);
+                        } else {
+                            TArg a;
+                            a.vty = nullptr;
+                            a.value = am->value;
+                            args.push_back(a);
+                        }
+                    } else if (am->kind == Parser::MetaInfo::Template && am->tmpl) {
+                        TArg a;
+                        a.set_tt(am->tmpl);
+                        args.push_back(a);
+                    } else {
+                        return 0;
+                    }
+                }
+                u32 sv_ns = p->cur_ns_;
+                p->cur_ns_ = td->ns;
+                Type* result = td->is_alias ? p->instantiate_alias(td, std::move(args)) : p->instantiate_class(td, std::move(args));
+                p->cur_ns_ = sv_ns;
+                return i64(p->meta_type_info(result));
+            }
+            if (mn.contains("__ftl_meta_data_member_spec")) {
+                Type* mt = type_of_info(info_arg(0));
+                const Expr* oa = e->cargs().size() > 1 ? e->cargs()[1] : nullptr;
+                Type* ot = oa ? oa->ty : nullptr;
+                if (ot && ot->kind == TypeKind::Ref) ot = ot->base;
+                if (ot && ot->kind == TypeKind::Ptr) ot = ot->base;
+                if (ot) ot = Types::unqual(ot);
+                String name;
+                int align = 0, bits = 0;
+                bool nx = false;
+                if (ot && ot->is_struct() && ot->sd) {
+                    p->complete_lazy(ot);
+                    i64 ptr = argstack[ub + 1];
+                    auto find_field = [&](const char* n) -> const Field* {
+                        u32 sym = interner().intern(n);
+                        for (const Field& f : ot->sd->fields)
+                            if (f.name == sym) return &f;
+                        return nullptr;
+                    };
+                    auto read_int = [&](const Field* f, int& out) {
+                        if (!f) return;
+                        usize n = min<usize>(f->ty ? f->ty->size : 4, 4);
+                        if (u8* q = at(ptr + f->offset, n, false)) {
+                            int v = 0;
+                            std::memcpy(&v, q, n);
+                            out = v;
+                        }
+                    };
+                    read_int(find_field("alignment"), align);
+                    read_int(find_field("bit_width"), bits);
+                    if (const Field* nf = find_field("no_unique_address"))
+                        if (u8* q = at(ptr + nf->offset, 1, false)) nx = *q != 0;
+                    if (const Field* nf = find_field("name")) {
+                        if (u8* q = at(ptr + nf->offset, 16, false)) {
+                            i64 sp = 0, sl = 0;
+                            std::memcpy(&sp, q, 8);
+                            std::memcpy(&sl, q + 8, 8);
+                            if (sp && sl > 0)
+                                if (u8* text = at(sp, usize(sl), false)) name.assign(reinterpret_cast<const char*>(text), usize(sl));
+                        }
+                    }
+                }
+                return i64(p->meta_member_spec_info(mt, name, align, bits, nx));
+            }
+            if (mn.contains("__ftl_meta_define_aggregate")) {
+                Type* t = type_of_info(info_arg(0));
+                i64 ptr = argstack[ub + 1];
+                u64 n = info_arg(2);
+                if (!t || n > 1024) return 0;
+                Vec<u64> specs;
+                for (u64 i = 0; i < n; ++i) {
+                    u8* raw = at(ptr + i64(i) * 8, 8, false);
+                    if (!raw) return 0;
+                    u64 id = 0;
+                    std::memcpy(&id, raw, 8);
+                    specs.push_back(id);
+                }
+                p->define_generated_aggregate(t, specs, e->loc);
+                return 0;
+            }
+            if (mn.contains("__ftl_meta_reflect_constant_impl")) {
+                const Expr* a = e->cargs().empty() ? nullptr : e->cargs()[0];
+                Type* vt = a ? Types::unqual(a->ty->kind == TypeKind::Ref ? a->ty->base : a->ty) : nullptr;
+                if (vt && vt->kind == TypeKind::Ptr && vt->base && vt->base->is_aggregate()) vt = Types::unqual(vt->base);
+                i64 v = argstack[ub];
+                Vec<u8> bytes;
+                if (vt && vt->is_aggregate() && vt->size) {
+                    if (u8* q = at(v, vt->size, false)) bytes.assign(q, q + vt->size);
+                    v = 0;
+                } else if (vt && vt->is_integer()) {
+                    v = norm(vt, v);
+                }
+                return i64(p->meta_value_info(vt, v, bytes));
+            }
+            if (mn.contains("__ftl_meta_offset_bytes")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                if (mi && mi->kind == Parser::MetaInfo::Member && mi->owner && mi->owner->is_struct() && mi->owner->sd
+                    && mi->field < mi->owner->sd->fields.size())
+                    return i64(mi->owner->sd->fields[mi->field].offset);
+                return 0;
+            }
+            if (mn.contains("__ftl_meta_source_file") || mn.contains("__ftl_meta_source_line") || mn.contains("__ftl_meta_source_column")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                SrcLoc loc{};
+                if (mi && mi->kind == Parser::MetaInfo::Type && mi->type && mi->type->sd && mi->type->sd->def_pos)
+                    loc = p->toks_[mi->type->sd->def_pos].loc();
+                else if (mi && mi->kind == Parser::MetaInfo::Function && mi->fn)
+                    loc = mi->fn->loc;
+                if (mn.contains("__ftl_meta_source_line")) return i64(loc.line);
+                if (mn.contains("__ftl_meta_source_column")) return i64(loc.col);
+                const char* fn = nullptr; u32 fl = 0;
+                if (loc.line) diag_line_file(loc.line, &fn, &fl);
+                i64 idx = i64(p->prog_.strings->size());
+                p->prog_.strings->push_back(fn ? String(fn) : String());
+                return str_addr(idx);
+            }
+            if (mn.contains("__ftl_meta_base_count")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                t = Types::unqual(t);
+                return t->is_struct() && t->sd ? i64(t->sd->bases.size()) : 0;
+            }
+            if (mn.contains("__ftl_meta_base_at")) {
+                Type* t = type_of_info(info_arg(0));
+                u64 i = info_arg(1);
+                if (!t) return 0;
+                t = Types::unqual(t);
+                if (t->is_struct() && t->sd && i < t->sd->bases.size())
+                    return i64(p->meta_type_info(t->sd->bases[i].ty));
+                return 0;
+            }
+            if (mn.contains("__ftl_meta_typed_annotation_count")) {
+                const Vec<u64>& as = p->meta_annot_list(info_arg(0));
+                Type* want = type_of_info(info_arg(1));
+                want = want ? Types::unqual(want) : nullptr;
+                i64 n = 0;
+                for (u64 id : as) {
+                    const Parser::MetaInfo* am = p->meta_info(id);
+                    if (am && am->type && want && Parser::same_type(Types::unqual(am->type), want)) ++n;
+                }
+                return n;
+            }
+            if (mn.contains("__ftl_meta_typed_annotation_at")) {
+                const Vec<u64>& as = p->meta_annot_list(info_arg(0));
+                Type* want = type_of_info(info_arg(1));
+                want = want ? Types::unqual(want) : nullptr;
+                u64 k = info_arg(2);
+                for (u64 id : as) {
+                    const Parser::MetaInfo* am = p->meta_info(id);
+                    if (am && am->type && want && Parser::same_type(Types::unqual(am->type), want)) {
+                        if (!k--) return i64(id);
+                    }
+                }
+                return 0;
+            }
+            if (mn.contains("__ftl_meta_display_string_len")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                String s;
+                if (mi && mi->kind == Parser::MetaInfo::Type && mi->type) s = Types::display(Types::unqual(mi->type));
+                else if (mi) { u32 sym = p->meta_ident_sym(info_arg(0)); if (sym) s = String(interner().name(sym)); }
+                return i64(s.size());
+            }
+            if (mn.contains("__ftl_meta_display_string")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                String s;
+                if (mi && mi->kind == Parser::MetaInfo::Type && mi->type) s = Types::display(Types::unqual(mi->type));
+                else if (mi) { u32 sym = p->meta_ident_sym(info_arg(0)); if (sym) s = String(interner().name(sym)); }
+                i64 idx = i64(p->prog_.strings->size());
+                p->prog_.strings->push_back(s);
+                return str_addr(idx);
+            }
+            if (mn.contains("__ftl_meta_define_static_string")) {
+                i64 pv = info_arg(0);
+                u64 n = info_arg(1);
+                String text;
+                if (pv && n) {
+                    if (u8* q = at(pv, usize(n), false)) text.assign(reinterpret_cast<const char*>(q), usize(n));
+                }
+                i64 idx = i64(p->prog_.strings->size());
+                p->prog_.strings->push_back(text);
+                return str_addr(idx);
+            }
+            if (mn.contains("__ftl_meta_annotation_count")) {
+                const Vec<u64>& as = p->meta_annot_list(info_arg(0));
+                return i64(as.size());
+            }
+            if (mn.contains("__ftl_meta_annotation_at")) {
+                const Vec<u64>& as = p->meta_annot_list(info_arg(0));
+                u64 idx = info_arg(1);
+                return idx < as.size() ? i64(as[idx]) : 0;
+            }
+            if (mn.contains("__ftl_meta_identifier_len")) {
+                u32 sym = p->meta_ident_sym(info_arg(0));
+                return sym ? i64(interner().name(sym).size()) : 0;
+            }
+            if (mn.contains("__ftl_meta_identifier")) {
+                u32 sym = p->meta_ident_sym(info_arg(0));
+                if (!sym) return 0;
+                auto it = p->meta_ident_strs_.find(sym);
+                if (it == p->meta_ident_strs_.end()) {
+                    i64 idx = i64(p->prog_.strings->size());
+                    p->prog_.strings->push_back(String(interner().name(sym)));
+                    it = p->meta_ident_strs_.emplace(sym, idx).first;
+                }
+                return str_addr(it->second);
+            }
+            if (mn.contains("__ftl_meta_is_pointer_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && t->kind == TypeKind::Ptr ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_rvalue_reference_type")) {
+                Type* t = type_of_info(info_arg(0));
+                return t && t->kind == TypeKind::Ref && t->rref ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_signed_type")) {
+                Type* t = type_of_info(info_arg(0));
+                t = t ? Types::unqual(t) : nullptr;
+                return t && !t->is_enum && (t->is_float() || (t->is_integer() && !t->is_unsigned())) ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_unsigned_type")) {
+                Type* t = type_of_info(info_arg(0));
+                t = t ? Types::unqual(t) : nullptr;
+                return t && t->is_integer() && !t->is_enum && t->is_unsigned() ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_complete_type")) {
+                Type* t = type_of_info(info_arg(0));
+                if (!t) return 0;
+                t = Types::unqual(t);
+                if (t->kind == TypeKind::Void) return 0;
+                if (t->kind == TypeKind::Array) return t->count >= 0 && t->base && t->base->size > 0 ? 1 : 0;
+                if (t->is_struct() && t->sd) {
+                    if (!t->sd->complete && t->sd->lazy) p->complete_lazy(t);
+                    return t->sd->complete ? 1 : 0;
+                }
+                return 1;
+            }
+            if (mn.contains("__ftl_meta_is_namespace")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                return mi && mi->kind == Parser::MetaInfo::Namespace ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_is_scope")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                if (!mi) return 0;
+                if (mi->kind == Parser::MetaInfo::Namespace) return 1;
+                if (mi->kind == Parser::MetaInfo::Type) {
+                    Type* t = mi->type ? Types::unqual(mi->type) : nullptr;
+                    return t && (t->is_struct() || t->is_enum || p->enum_def(t)) ? 1 : 0;
+                }
+                return 0;
+            }
+            if (mn.contains("__ftl_meta_is_template")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                return mi && mi->kind == Parser::MetaInfo::Template ? 1 : 0;
+            }
+            if (mn.contains("__ftl_meta_extract")) {
+                const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
+                Type* rt = f->ty->base;
+                if (mi && mi->kind == Parser::MetaInfo::Value) {
+                    if (mi->bytes.size() && rt && rt->is_aggregate()) {
+                        i64 slot = f->hidden ? argstack[base] : 0;
+                        if (u8* dst = slot ? at(slot, rt->size, true) : nullptr) {
+                            std::memset(dst, 0, rt->size);
+                            std::memcpy(dst, mi->bytes.data(), min<usize>(rt->size, mi->bytes.size()));
+                            return slot;
+                        }
+                        return 0;
+                    }
+                    return rt && rt->is_integer() ? norm(rt, mi->value) : mi->value;
+                }
+                if (!mi || mi->kind != Parser::MetaInfo::Annotation || !mi->type || !rt || rt->size == 0) return 0;
+                i64 slot = f->hidden ? argstack[base] : 0;
+                u8* dst = slot ? at(slot, rt->size, true) : nullptr;
+                if (!dst) return 0;
+                Vec<u8> img;
+                if (p->const_eval_data(mi->expr, rt, img) && img.size() >= rt->size)
+                    std::memcpy(dst, img.data(), rt->size);
+                else
+                    std::memset(dst, 0, rt->size);
+                return slot;
+            }
+        }
         i64 nv;
         if ((f->runtime || !f->body) && !f->ce_plain && native(f, vals(), &nv)) return nv;
         if (!ok) return 0;
@@ -2850,6 +3412,371 @@ bool Parser::int_binop(Expr* e, i64* out) {
     return ev.ok && (*out = wrap_int(v, e->ty), true);
 }
 
+u64 Parser::meta_function_info(Func* f) {
+    if (!f) return 0;
+    if (auto it = meta_func_ids_.find(f); it != meta_func_ids_.end()) return it->second;
+    u32 sym = 0;
+    if (f->cls) sym = !f->is_ctor && f->method != S_dtor ? f->method : 0;
+    else if (f->name) sym = f->name;
+    u64 id = meta_infos_.size() + 1;
+    MetaInfo mi;
+    mi.kind = MetaInfo::Function;
+    mi.owner = f->cls;
+    mi.fn = f;
+    mi.sym = sym;
+    meta_infos_.push_back(mi);
+    meta_func_ids_.emplace(f, id);
+    return id;
+}
+
+u64 Parser::meta_param_info(Func* f, u32 index) {
+    if (!f || f->hidden > f->ty->params.size() || index >= f->ty->params.size() - f->hidden) return 0;
+    auto key = Pair<Func*, u32>{f, index};
+    if (auto it = meta_param_ids_.find(key); it != meta_param_ids_.end()) return it->second;
+    u64 id = meta_infos_.size() + 1;
+    MetaInfo mi;
+    mi.kind = MetaInfo::Param;
+    mi.type = f->ty->params[f->hidden + index];
+    mi.fn = f;
+    mi.field = index;
+    mi.sym = index < f->param_names.size() ? f->param_names[index] : 0;
+    meta_infos_.push_back(mi);
+    meta_param_ids_.emplace(key, id);
+    return id;
+}
+
+u64 Parser::meta_enumerator_info(Type* enum_ty, u32 index) {
+    if (!enum_ty) return 0;
+    Type* et = Types::unqual(enum_ty);
+    const EnumDef* d = enum_def(et);
+    if (!d) d = enum_def(enum_ty);
+    if (!d || index >= d->scope.size()) return 0;
+    auto key = Pair<Type*, u32>{enum_ty, index};
+    if (auto it = meta_enum_ids_.find(key); it != meta_enum_ids_.end()) return it->second;
+    u64 id = meta_infos_.size() + 1;
+    MetaInfo mi;
+    mi.kind = MetaInfo::Enumerator;
+    mi.type = enum_ty;
+    mi.owner = enum_ty;
+    mi.field = index;
+    mi.sym = d->scope[index].first;
+    meta_infos_.push_back(mi);
+    meta_enum_ids_.emplace(key, id);
+    return id;
+}
+
+u64 Parser::meta_namespace_info(u32 ns) {
+    if (!ns) return 0;
+    if (auto it = meta_ns_ids_.find(ns); it != meta_ns_ids_.end()) return it->second;
+    u64 id = meta_infos_.size() + 1;
+    MetaInfo mi;
+    mi.kind = MetaInfo::Namespace;
+    mi.ns = ns;
+    mi.sym = ns < nss_.size() ? nss_[ns].sym : 0;
+    meta_infos_.push_back(mi);
+    meta_ns_ids_.emplace(ns, id);
+    return id;
+}
+
+u64 Parser::meta_template_info(TemplateDef* td) {
+    if (!td) return 0;
+    if (auto it = meta_template_ids_.find(td); it != meta_template_ids_.end()) return it->second;
+    u64 id = meta_infos_.size() + 1;
+    MetaInfo mi;
+    mi.kind = MetaInfo::Template;
+    mi.tmpl = td;
+    mi.sym = td->name;
+    meta_infos_.push_back(mi);
+    meta_template_ids_.emplace(td, id);
+    return id;
+}
+
+Vec<u64> Parser::meta_field_list(Type* t) {
+    Vec<u64> v;
+    if (!t) return v;
+    t = Types::unqual(t);
+    if (!t->is_struct() || !t->sd) return v;
+    if (!t->sd->complete && t->sd->lazy) complete_lazy(t);
+    Type* last_top = nullptr;
+    for (u32 i = 0; i < u32(t->sd->fields.size()); ++i) {
+        const Field& f = t->sd->fields[i];
+        if (f.top_anon) {
+            if (last_top == f.top_anon) continue;
+            last_top = f.top_anon;
+        } else {
+            last_top = nullptr;
+        }
+        v.push_back(meta_member_info(t, i));
+    }
+    return v;
+}
+
+u32 Parser::meta_ident_sym(u64 id) const {
+    const MetaInfo* m = meta_info(id);
+    if (!m) return 0;
+    switch (m->kind) {
+        case MetaInfo::Type:
+            if (m->type && m->type->is_struct() && m->type->sd) return m->type->sd->name;
+            return 0;
+        case MetaInfo::Member:
+            if (m->owner && m->owner->is_struct() && m->owner->sd && m->field < m->owner->sd->fields.size()) {
+                const Field& f = m->owner->sd->fields[m->field];
+                if (f.top_anon && f.top_anon != f.ty) return 0;
+                return f.name;
+            }
+            return 0;
+        case MetaInfo::Function:
+        case MetaInfo::Param:
+        case MetaInfo::Enumerator:
+        case MetaInfo::Namespace:
+        case MetaInfo::Template:
+            return m->sym;
+        default: return 0;
+    }
+}
+
+const Vec<u64>& Parser::meta_param_list(u64 id) {
+    if (auto it = meta_param_lists_.find(id); it != meta_param_lists_.end()) return it->second;
+    Vec<u64> v;
+    if (const MetaInfo* m = meta_info(id); m && m->kind == MetaInfo::Function && m->fn) {
+        Func* f = m->fn;
+        if (f->ty->params.size() > f->hidden)
+            for (u32 i = 0; i < u32(f->ty->params.size() - f->hidden); ++i) v.push_back(meta_param_info(f, i));
+    }
+    return meta_param_lists_.emplace(id, std::move(v)).first->second;
+}
+
+const Vec<u64>& Parser::meta_enum_list(u64 id) {
+    if (auto it = meta_enum_lists_.find(id); it != meta_enum_lists_.end()) return it->second;
+    Vec<u64> v;
+    if (const MetaInfo* m = meta_info(id); m && m->kind == MetaInfo::Type && m->type) {
+        Type* t = m->type;
+        const EnumDef* d = enum_def(Types::unqual(t));
+        if (!d) d = enum_def(t);
+        if (d)
+            for (u32 i = 0; i < u32(d->scope.size()); ++i) v.push_back(meta_enumerator_info(t, i));
+    }
+    return meta_enum_lists_.emplace(id, std::move(v)).first->second;
+}
+
+const Vec<u64>& Parser::meta_annot_list(u64 id) {
+    if (auto it = meta_annot_lists_.find(id); it != meta_annot_lists_.end()) return it->second;
+    Vec<u64> v;
+    MetaInfo m{};
+    if (const MetaInfo* src = meta_info(id)) m = *src;
+    if (m.kind == MetaInfo::Member) {
+        if (m.owner && m.owner->is_struct() && m.owner->sd && m.field < m.owner->sd->fields.size()) {
+            auto it = m.owner->sd->field_annotations.find(m.field);
+            if (it != m.owner->sd->field_annotations.end())
+                for (Expr* e : it->second) v.push_back(meta_annotation_info(e));
+        }
+    } else if (m.kind == MetaInfo::Function) {
+        if (m.fn)
+            for (Expr* e : m.fn->annotations) v.push_back(meta_annotation_info(e));
+    } else if (m.kind == MetaInfo::Type) {
+        Type* t = m.type ? Types::unqual(m.type) : nullptr;
+        if (t && t->is_struct() && t->sd) {
+            if (!t->sd->complete && t->sd->lazy) complete_lazy(t);
+            for (Expr* e : t->sd->annotations) v.push_back(meta_annotation_info(e));
+        }
+    }
+    return meta_annot_lists_.emplace(id, std::move(v)).first->second;
+}
+
+const Vec<u64>& Parser::meta_member_list(u64 id) {
+    if (auto it = meta_member_lists_.find(id); it != meta_member_lists_.end()) return it->second;
+    Vec<u64> v;
+    MetaInfo m{};
+    if (const MetaInfo* src = meta_info(id)) m = *src;
+    if (m.kind == MetaInfo::Type && m.type) {
+        Type* t = Types::unqual(m.type);
+        if (t->is_struct() && t->sd) {
+            if (!t->sd->complete && t->sd->lazy) complete_lazy(t);
+            for (Func* fn : t->sd->methods.vec)
+                if (fn && !fn->is_ctor && fn->method != S_dtor && fn->method) v.push_back(meta_function_info(fn));
+            for (u64 id : meta_field_list(t)) v.push_back(id);
+        } else if (t->is_enum) {
+            const Vec<u64>& es = meta_enum_list(id);
+            v.insert(v.end(), es.begin(), es.end());
+        }
+    } else if (m.kind == MetaInfo::Namespace) {
+        u32 ns = m.ns;
+        UnorderedSet<u64> seen;
+        auto add = [&](u64 x) {
+            if (x && seen.insert(x).second) v.push_back(x);
+        };
+        for (u32 sym = 0; sym < table_.size(); ++sym)
+            for (const Entry& e : table_[sym]) {
+                if (e.depth != 0 || e.member || e.rt || e.in_std || e.ns != ns) continue;
+                if (e.kind == EntryKind::Type) {
+                    Type* t = static_cast<Type*>(e.p);
+                    if (!t || (!t->is_struct() && !t->is_enum)) continue;
+                    if (t->is_struct() && t->sd && t->sd->ns != ns && ns_effective(t->sd->ns) != ns_effective(ns)) continue;
+                    add(meta_type_info(t));
+                } else if (e.kind == EntryKind::Template) {
+                    TemplateDef* td = static_cast<TemplateDef*>(e.p);
+                    if (td && td->is_class) add(meta_template_info(td));
+                } else if (e.kind == EntryKind::Func) {
+                    for (Func* f = static_cast<Func*>(e.p); f; f = f->next_overload)
+                        if (!f->runtime) add(meta_function_info(f));
+                } else if (e.kind == EntryKind::Namespace) {
+                    u32 child = u32(e.value);
+                    if (child && child != ns) add(meta_namespace_info(child));
+                }
+            }
+    }
+    return meta_member_lists_.emplace(id, std::move(v)).first->second;
+}
+
+const Vec<u64>& Parser::meta_template_arg_list(u64 id) {
+    if (auto it = meta_template_arg_lists_.find(id); it != meta_template_arg_lists_.end()) return it->second;
+    Vec<u64> v;
+    const MetaInfo* m = meta_info(id);
+    if (m && m->kind == MetaInfo::Type && m->type) {
+        Type* t = Types::unqual(m->type);
+        if (t->is_struct() && t->sd) {
+            TemplateDef* td = t->sd->spec_of ? t->sd->spec_of : t->sd->tmpl;
+            if (td) {
+                const auto& primary = t->sd->primary_args;
+                const auto& fallback = t->sd->bindings;
+                for (const TParamDef& p : td->params) {
+                    const TArg* found = nullptr;
+                    for (const auto& [sym, a] : primary)
+                        if (sym == p.sym) { found = &a; break; }
+                    if (!found)
+                        for (const auto& [sym, a] : fallback)
+                            if (sym == p.sym) { found = &a; break; }
+                    if (!found) continue;
+                    if (p.is_template && found->tt()) v.push_back(meta_template_info(found->tt()));
+                    else if (p.is_type) v.push_back(meta_type_info(found->ty));
+                    else v.push_back(meta_value_info(found->ty ? Types::unqual(found->ty) : nullptr, found->value));
+                }
+            }
+        }
+    }
+    return meta_template_arg_lists_.emplace(id, std::move(v)).first->second;
+}
+
+bool Parser::meta_vector_range(Expr* e, Type* t, Type*& elem, Vec<u64>& out) {
+    if (!t || !t->is_vector()) return false;
+    if (!t->sd || !t->sd->complete) complete_lazy(t);
+    elem = Types::unqual(t->base);
+    if (!elem || !(elem->is_integer() || elem->kind == TypeKind::Ptr || elem->is_enum)) return false;
+    ConstEval ev{this};
+    i64 obj = ev.eval(e);
+    if (!ev.ok) return false;
+    u8* base = ev.at(obj, t->size, false);
+    if (!base) return false;
+    const Field* df = nullptr;
+    const Field* sf = nullptr;
+    for (const Field& f : t->sd->fields) {
+        if (!f.name || !f.ty) continue;
+        StringView nm = interner().name(f.name);
+        if (f.ty->kind == TypeKind::Ptr && !df) df = &f;
+        if (f.ty->is_integer() && f.ty->size == 8 && (nm == "__size" || nm == "size" || nm == "__n")) sf = &f;
+        if (nm == "__b") df = &f;
+        if (nm == "__data") df = &f;
+    }
+    if (!df) return false;
+    i64 bp = 0;
+    std::memcpy(&bp, base + df->offset, min<usize>(df->ty->size, 8));
+    u64 n = 0;
+    if (sf) {
+        std::memcpy(&n, base + sf->offset, min<usize>(sf->ty->size, 8));
+    } else {
+        const Field* ef = nullptr;
+        for (const Field& f : t->sd->fields)
+            if (f.name && f.ty && f.ty->kind == TypeKind::Ptr && &f != df) { ef = &f; break; }
+        if (!ef) return false;
+        i64 ep = 0;
+        std::memcpy(&ep, base + ef->offset, 8);
+        if (!bp && !ep) return true;
+        if (!bp || ep < bp) return false;
+        n = u64(ep - bp) / elem->size;
+    }
+    if (!n) return true;
+    if (!bp || n > 4096) return false;
+    u64 es = elem->size;
+    for (u64 i = 0; i < n; ++i) {
+        u8* q = ev.at(bp + i64(i * es), es, false);
+        if (!q) return false;
+        u64 v = 0;
+        std::memcpy(&v, q, min<usize>(es, 8));
+        out.push_back(v);
+    }
+    return true;
+}
+
+void Parser::eval_consteval_block(Func* f, SrcLoc loc) {
+    ConstEval ev{this};
+    Expr* call = mk(ExprKind::Call, f->ty->base, loc);
+    call->fn = f;
+    ev.call(call);
+    ev.no_leak(loc);
+    if (!ev.ok) fatal(loc, "immediate block is not a constant expression");
+}
+
+bool Parser::const_eval_string(Expr* e, String& out) {
+    if (!e) return false;
+    if (e->kind == ExprKind::Str) {
+        if (u64(e->ival) < lx_.strings.size()) return out = lx_.strings[e->ival], true;
+        return false;
+    }
+    Type* t = Types::unqual(unref(e->ty));
+    if (t->kind == TypeKind::Ptr || t->kind == TypeKind::Array) {
+        Expr* x = e;
+        while (x->kind == ExprKind::Cast || x->kind == ExprKind::AddrOf || x->kind == ExprKind::Deref) x = x->a;
+        if (x != e) return const_eval_string(x, out);
+        return false;
+    }
+    if (t->is_struct() && t->sd) {
+        complete_lazy(t);
+        i64 poff = -1, loff = -1;
+        for (const Field& f : t->sd->fields) {
+            if (!f.name) continue;
+            StringView nm = interner().name(f.name);
+            if (nm == "__p") poff = f.offset;
+            else if (nm == "__n") loff = f.offset;
+        }
+        if (poff >= 0 && loff >= 0) {
+        ConstEval ev{this};
+        i64 v = ev.eval(e);
+        if (!ev.ok) return false;
+        u8* base = ev.at(v, t->size, false);
+        if (!base) return false;
+        i64 p = 0, n = 0;
+        std::memcpy(&p, base + poff, 8);
+        std::memcpy(&n, base + loff, 8);
+        if (n < 0 || n > (1 << 30)) return false;
+        if (!n) return out.clear(), true;
+        if (!p) return false;
+        u8* data = ev.at(p, usize(n), false);
+        if (!data) return false;
+        out.assign(reinterpret_cast<const char*>(data), usize(n));
+        return true;
+        }
+    }
+    if (!t->is_string()) return false;
+    ConstEval ev{this};
+    i64 v = ev.eval(e);
+    if (!ev.ok) return false;
+    u8* obj = ev.at(v, 24, false);
+    if (!obj) return false;
+    signed char flag = static_cast<signed char>(obj[23]);
+    if (flag >= 0) {
+        out.assign(reinterpret_cast<const char*>(obj), usize(flag));
+        return true;
+    }
+    i64 p = 0, n = 0;
+    std::memcpy(&p, obj, 8);
+    std::memcpy(&n, obj + 8, 8);
+    if (n < 0 || p == 0) return false;
+    const u8* d = ev.at(p, usize(n), false);
+    if (!d) return false;
+    out.assign(reinterpret_cast<const char*>(d), usize(n));
+    return true;
+}
+
 bool Parser::const_eval(Expr* e, i64* out, bool fp) {
     ce_hard_ = ce_off_end_ = ce_unread_ = false;
     ce_last_ = {0, e, nullptr, nullptr};
@@ -2965,6 +3892,26 @@ bool Parser::image_relocs(ConstEval& ev, u32 b, Type* t, Var* self, const Vec<u3
     bool to_self = self && self->global && !byte_storage(byte_storage, t);
     for (u32 off : ptrs) {
         i64 ptr;
+        if constexpr (target_ptr_size == 8)
+            if (off & fn_offset) {
+                u32 at = off & ~(union_offset | fn_offset | null_only_offset);
+                if (at + target_ptr_size > img.size()) continue;
+                ptr = ConstEval::get_ptr(img.data() + at);
+                if (!ptr) continue;
+                u64 fblk = ConstEval::blk_of(ptr);
+                Func* fn = nullptr;
+                for (auto& [fid, fb] : ev.fn_blocks)
+                    if (fb == fblk) {
+                        fn = func_of_id(fid);
+                        break;
+                    }
+                if (!fn) continue;
+                Var::Reloc r{at, -1};
+                r.func_target = fn;
+                relocs.push_back(r);
+                std::memset(img.data() + at, 0, target_ptr_size);
+                continue;
+            }
         bool null_only = off & null_only_offset, in_union = off & union_offset;
         if constexpr (target_ptr_size == 4)
             if (off & fn_offset) {
@@ -3032,7 +3979,7 @@ bool Parser::pointer_offsets(Type* t, u32 base, Vec<u32>& out) {
         case TypeKind::Ptr:
         case TypeKind::Ref:
             if (t->base->kind != TypeKind::Func) out.push_back(base);
-            else if constexpr (target_ptr_size == 4) out.push_back(base | fn_offset);
+            else out.push_back(base | fn_offset);
             return true;
         case TypeKind::String:
             for (u32 k = 0; k < t->size / 8; ++k) out.push_back((base + 8 * k) | null_only_offset);
@@ -3157,4 +4104,16 @@ void Parser::parse_lazy_for_eval(Func* f) {
 }
 
 }
+Parser::~Parser() {
+    delete fold_ev_;
+    fold_ev_ = nullptr;
+    if (ce_spare_) {
+        auto* spare = static_cast<ConstEval::Spare*>(ce_spare_);
+        spare->stack.release();
+        spare->kept.release();
+        delete spare;
+        ce_spare_ = nullptr;
+    }
+}
+
 }

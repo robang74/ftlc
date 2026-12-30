@@ -128,6 +128,69 @@ typedef unsigned char __uint8_t;      typedef unsigned short __uint16_t;
 typedef unsigned int  __uint32_t;     typedef unsigned long  __uint64_t;
 typedef char* va_list;
 typedef char* __builtin_va_list;
+struct __ftl_va_view {
+  int tag;
+  char* flat;
+  unsigned gp, fp;
+  char* ov;
+  char* regs;
+};
+static struct __ftl_va_view __ftl_va_open_mode(char* ap, int tag) {
+  struct __ftl_va_view v;
+  v.tag = tag;
+  v.flat = ap;
+  if (v.tag) {
+    v.gp = *(unsigned*)ap;
+    v.fp = *(unsigned*)(ap + 4);
+    v.ov = *(char**)(ap + 8);
+    v.regs = *(char**)(ap + 16);
+  }
+  return v;
+}
+static struct __ftl_va_view __ftl_va_open(char* ap) {
+  return __ftl_va_open_mode(ap, __builtin_ftl_c_abi());
+}
+static char* __ftl_va_gp(struct __ftl_va_view* v) {
+  if (!v->tag) {
+    char* p = v->flat;
+    v->flat += 8;
+    return p;
+  }
+  if (v->gp <= 40) {
+    char* p = v->regs + v->gp;
+    v->gp += 8;
+    return p;
+  }
+  char* p = v->ov;
+  v->ov += 8;
+  return p;
+}
+static char* __ftl_va_fp(struct __ftl_va_view* v) {
+  if (!v->tag) {
+    char* p = v->flat;
+    v->flat += 8;
+    return p;
+  }
+  if (v->fp <= 160) {
+    char* p = v->regs + v->fp;
+    v->fp += 16;
+    return p;
+  }
+  char* p = v->ov;
+  v->ov += 8;
+  return p;
+}
+static char* __ftl_va_ld(struct __ftl_va_view* v) {
+  if (!v->tag) {
+    char* p = v->flat;
+    v->flat += 16;
+    return p;
+  }
+  unsigned long a = ((unsigned long)v->ov + 15) & ~15UL;
+  char* p = (char*)a;
+  v->ov = p + 16;
+  return p;
+}
 struct __ftl_i128 { _Alignas(16) unsigned long lo; long hi; };
 struct __ftl_u128 { _Alignas(16) unsigned long lo; unsigned long hi; };
 struct __ftl_ld { _Alignas(16) unsigned long m; unsigned long se; };

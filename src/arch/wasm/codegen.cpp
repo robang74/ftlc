@@ -739,8 +739,10 @@ class FuncGen {
     void switch_table(const Ftl::Wasm::Structured& s, const Ftl::Wasm::Event& e) {
         const Inst* t = f_.blocks[e.a]->terminator();
         auto [first, last] = switch_cases(f_, t);
-        u64 lo = first->lo, span = last[-1].hi - lo + 1;
-        bool wide = type_of(t->ops[0]) == ValType::I64 && !(last[-1].hi >> 32 == 0 && fits_u32(t->ops[0]));
+        u64 lo = first->lo, hi = first->hi;
+        for (const SwitchCase* c = first + 1; c != last; ++c) lo = min(lo, c->lo), hi = max(hi, c->hi);
+        u64 span = hi - lo + 1;
+        bool wide = type_of(t->ops[0]) == ValType::I64 && !(hi >> 32 == 0 && fits_u32(t->ops[0]));
         ValType vt = wide ? ValType::I64 : ValType::I32;
         get(t->ops[0], vt);
         if (lo) {
@@ -759,11 +761,15 @@ class FuncGen {
         }
         op(Opc::BrTable);
         uleb(span);
+        // Cases can overlap (function-pointer dispatchers may emit duplicate keys). Fill in order,
+        // letting later cases win like jump_targets() on the other backends.
+        Vec<u32> targets(usize(span), s.table[e.b]);
         for (const SwitchCase* c = first; c != last; ++c)
-            for (u64 v = c == first ? c->lo : c[-1].hi + 1;; ++v) {
-                uleb(s.table[e.b + (v < c->lo ? 0 : c->succ)]);
+            for (u64 v = c->lo;; ++v) {
+                targets[usize(v - lo)] = s.table[e.b + c->succ];
                 if (v == c->hi) break;
             }
+        for (u32 target : targets) uleb(target);
         uleb(s.table[e.b]);
     }
     void ret(const Inst* i) {
@@ -1542,6 +1548,7 @@ Executable::~Executable() { delete s_; }
 void Executable::begin(IR::Module& m) {
     m_ = &m;
     s_->tcb = add_tcb_global(m);
+    if (Ftl::freestanding) return;
     FuncCode& e = s_->entry;
     Vec<u8>& c = e.body;
     c.push_back(0);
@@ -1631,7 +1638,18 @@ void Executable::write(const char* path) {
     IR::Module& m = *m_;
     Image img;
     img.tcb = s_->tcb;
-    img.funcs.push_back({nullptr, &s_->entry});
+    if (Ftl::freestanding) {
+        StringView want = opts_.entry ? StringView(opts_.entry) : StringView("_start");
+        for (Function* f : m.funcs)
+            if (f->name == want) {
+                img.entry = f;
+                img.entry_name = want;
+                break;
+            }
+        if (!img.entry) fatal("undefined entry symbol '{}'", want);
+    } else {
+        img.funcs.push_back({nullptr, &s_->entry});
+    }
     Vec<Unique<FuncCode>> owned;
     for (Function* f : m.funcs) {
         auto* fc = static_cast<FuncCode*>(f->code);

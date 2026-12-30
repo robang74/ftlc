@@ -23,6 +23,9 @@ void diag_count_proven_safe();
 [[nodiscard]] bool diag_line_in_header(u32 line);
 [[nodiscard]] bool diag_line_in_system_header(u32 line);
 void diag_set_system_dirs(Vec<String> dirs);
+// Tells the lines that only object files of this link hold: their warnings were given, or turned off, when they were
+// compiled.
+void diag_set_compiled_lines(bool (*of)(void*, u32), void* arg);
 void diag_set_quiet_files(Vec<String> files);
 void diag_set_late(bool on);
 [[nodiscard]] u32 diag_source_find_word(u32 line, StringView word);
@@ -186,6 +189,7 @@ void diag_fix_finish();
 void diag_span_to(SrcLoc from, SrcLoc last);
 [[nodiscard]] u32 diag_span_len(SrcLoc from, SrcLoc last);
 [[nodiscard]] String diag_source_text(SrcLoc from, SrcLoc last);
+String diag_source_range(SrcLoc from, SrcLoc last);
 
 enum class DiagKind : u8 {
     Generic,
@@ -274,8 +278,13 @@ using DiagExplainer = void (*)(Diagnostic& d);
 void diag_add_explainer(DiagExplainer fn);
 enum class DiagFormat : u8 { Text, Json };
 void diag_set_format(DiagFormat f);
+void diag_reset_foreign_lines();
 void diag_driver_message(bool error, StringView text);
 bool diag_json();
+using TextSink = void (*)(StringView text, void* user);
+void diag_set_text_sinks(TextSink err, TextSink out, void* context);
+void diag_write_stderr(StringView text);
+void diag_write_stdout(StringView text);
 
 [[noreturn]] void bail();
 void diag_report(Diagnostic g);

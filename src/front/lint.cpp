@@ -77,7 +77,22 @@ void Parser::enum_direct_list(Type* ty, Expr* init) {
 }
 
 Expr* Parser::scalar_list_cast(Type* ty, Expr* list, SrcLoc loc) {
-    if (list->args().size() > 1 && ty->is_scalar()) fatal(loc, "scalar initializer must have one element");
+    if (list->args().size() > 1 && (ty->is_scalar() || (ty->kind == TypeKind::Ref && ty->base->is_scalar())))
+        fatal(loc, "scalar initializer must have one element");
+    // T&{list}: a reference to one object of T or of a class derived from it, else to a new T that the list initializes.
+    if (ty->kind == TypeKind::Ref && cxx() && !ty->base->is_scalar() && !is_dependent(ty)) {
+        const Expr* one = list->args().size() == 1 && list->args()[0]->kind != ExprKind::InitList ? list->args()[0] : nullptr;
+        Type* t = one ? Types::unqual(unref(one->ty)) : nullptr;
+        if (!t || (!same_type(t, Types::unqual(ty->base)) && !(t->is_class() && is_base_of(ty->base, t, nullptr))))
+        {
+            if (ty->base->kind == TypeKind::Array) {
+                if (!ty->rref && !((ty->pcv | ty->base->elem()->cv) & Type::cv_const))
+                    fatal(loc, "cannot bind non-const lvalue reference of type '{}' to the temporary of a braced list", Types::display(ty));
+                return array_prvalue(ty->base, list, loc);
+            }
+            return deref(bind_reference(ty, list), loc);
+        }
+    }
     if (list->args().empty()) return explicit_cast(int_lit(0, int_type, loc), ty);
     Expr* x = list->args()[0];
     if (ty->kind == TypeKind::Ref && ty->base->is_scalar())
@@ -90,10 +105,9 @@ Expr* Parser::scalar_list_cast(Type* ty, Expr* list, SrcLoc loc) {
     if (!ty->is_enum && (!ty->is_arith() || (x->ty->is_ptr() && !x->ty->nullp) || x->ty->kind == TypeKind::Array)
         && cxx() && !in_runtime() && !x->ty->is_class() && !is_dependent(ty) && !converts(x, ty))
         fatal(x->loc, "invalid conversion from '{}' to '{}'", Types::display(x->ty), Types::display(ty));
-    Type* xt = Types::unqual(unref(x->ty));
     if (ty->kind == TypeKind::Ref && cxx() && !in_runtime() && !is_dependent(ty) && x->kind != ExprKind::InitList
-        && !same_type(xt, Types::unqual(ty->base)) && !(xt->is_class() && is_base_of(ty->base, xt, nullptr)))
-        return deref(bind_reference(ty, ty->base->is_class() ? list : x), loc);
+        && !same_type(Types::unqual(unref(x->ty)), Types::unqual(ty->base)))
+        return deref(bind_reference(ty, x), loc);
     return explicit_cast(list->args()[0], ty);
 }
 
@@ -471,6 +485,8 @@ Func* Parser::cleanup_marker() {
 Type* Parser::declarator(DeclSpec& ds, u32* name, Vec<Var*>* params, bool direct_init) {
     if (ds.memptr_cleared) ds.is_const = ds.memptr_const, ds.const_kw = ds.memptr_const_kw, ds.memptr_cleared = false;
     memptr_cv_taken_ = false;
+    if (cxx() && pos_ && toks_[pos_ - 1].kind == Tok::Comma && !is(Tok::Star) && !is(Tok::Amp) && !is(Tok::AmpAmp))
+        complete_grown(ds.ty);   // (C<T> *p, c; the first declarator did not need it)
     spec_const_ = ds.is_const;
     spec_const_kw_ = ds.const_kw;
     spec_cv_ = ds.cv;

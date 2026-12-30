@@ -41,7 +41,7 @@ enum class Tok : u8 {
     X(__attribute__, 0) X(__auto_type, S) X(__base, 0) X(__bf16, SE) X(bind, 0) X(_BitInt, S) X(catch, 0)        \
     X(_Complex, S) X(__complex__, S) X(complex, S) X(concept, 0) X(const_cast, 0) X(consteval, S)     \
     X(contract_assert, T) X(handle_contract_violation, 0) X(post, 0) X(pre, 0) \
-    X(constinit, S) X(copyable_function, SE) X(decltype, SE) X(delete, E) X(dynamic_cast, 0) X(explicit, S)        \
+    X(constinit, S) X(copyable_function, SE) X(decltype, SE) X(_Defer, T) X(delete, E) X(dynamic_cast, 0) X(explicit, S) \
     X(final, 0) X(_Float128, SE) X(__float128, SE) X(_Float16, SE) X(_Float32, SE) X(_Float32x, SE) X(_Float64, SE)  \
     X(_Float64x, SE) X(friend, S) X(__ftl_ld, 0) X(__ftl_f128, 0) X(__ftl_f16, 0) X(__ftl_bf16, 0)                     \
     X(__ftl_cleanup, S) X(__ftl_cplx, 0) X(__ftl_cplxf, 0) X(__ftl_cplxf128, 0) X(__ftl_cplxf16, 0)     \
@@ -223,10 +223,18 @@ struct LexResult {
         u32 format = 0;
         u32 msg = 0;
         u32 init_fn[2] = {};
+        u32 host[3] = {};
         u64 nonnull = 0;
         u64 isa = 0;
     };
     Vec<AttrRec> attrs;
+    struct AnnotationRec {
+        u32 at = 0;
+        SrcLoc loc;
+        Vec<Token> toks;
+        bool used = false;
+    };
+    Vec<AnnotationRec> annotations;
     Vec<String> attr_texts;
     Vec<Pair<u32, String>> pragma_targets;
     struct HostAttr {
@@ -304,6 +312,7 @@ struct LexResult {
         SrcLoc at, target_at;
         Vec<Token> args;
         Vec<u32> outer;
+        SrcLoc src_begin{}, src_end{};
     };
     Vec<PluginAttr> plugin_attrs;
     bool plugin_attr_lists = false;
@@ -342,6 +351,8 @@ struct HeaderInt {
 };
 const HeaderInt* find_header_int(StringView name);
 bool builtin_header(StringView name, bool cxx, bool angled = false);
+bool header_gates_macros(StringView name);
+inline bool header_macros_per_unit = false;
 bool gnu_type_trait_name(StringView name);
 int tgmath_generic(StringView name);
 u32 first_non_keyword_sym();
@@ -355,16 +366,20 @@ struct LexOptions {
     bool optimize = false;
     bool optimize_size = false;
     bool cxx26 = false;
+    bool exceptions = true;
+    bool rtti = true;
+    bool reflection = false;
     bool hardened = false;
     bool spellings = false;
     bool plugin_trace = false;
+    bool no_char8 = false;   // u8 literals are char: before C++20, or -fno-char8_t
+    u8 contracts = 0;
+    u32 defer_line = 0;
     const Vec<u8>* unit_langs = nullptr;
     Vec<Pair<const char*, const char*>> c_ranges;
     const Vec<LineMapEntry>* line_map = nullptr;
     struct ProgramFiles* files = nullptr;
     StringView defer_macros;
-    u32 defer_line = 0;
-    u8 contracts = 0;
 };
 extern LexOptions lex_options;
 #if defined(__linux__) || defined(__APPLE__)
@@ -413,6 +428,7 @@ struct ProgramFiles {
     Vec<Pair<u32, u32>> line_reads;
     Vec<Vec<u32>> unit_read_sets;
     Vec<Vec<u32>> unit_exact_reads;
+    Vec<u8> unit_quoted;
     Vec<Vec<u32>> unit_read_after;
     i32 target(u32 line) const {
         auto it = std::lower_bound(includes.begin(), includes.end(), line,
@@ -424,9 +440,11 @@ extern bool x87_long_double;
 extern bool c_before_c23;
 extern i64 c_stdc_version;
 extern bool gnu89_inline;
+inline bool native_libc = false;
 extern bool fcommon;
 extern const Vec<u8>* unit_contracts;
 extern const Vec<u8>* unit_common;
+extern const Vec<u8>* unit_no_char8;
 extern Vec<Pair<String, String>> macro_prefix_map;
 extern Vec<Pair<u32, String>> unit_base_files;
 void lex(StringView src, LexResult& out, bool lazy_bodies = false,

@@ -323,12 +323,38 @@ const Plugin::Plugin* kind_of(StringView tag) { return tag.empty() ? &template_s
 
 const char* scan_body(const char* q, const char* e, u32 n, Holes style, Vec<Seg>* segs);
 
-StringView tag_before(const char* lo, const char* q) {
-    const char* b = q;
+struct TagInfo {
+    StringView tag;
+    StringView args;
+};
+
+TagInfo tag_info(const char* lo, const char* q) {
+    const char* args_begin = nullptr;
+    const char* args_end = nullptr;
+    const char* tag_end = q;
+    if (q > lo && q[-1] == '>') {
+        int depth = 0;
+        const char* s = q - 1;
+        for (; s >= lo; --s) {
+            if (*s == '>') ++depth;
+            else if (*s == '<' && --depth == 0) break;
+        }
+        if (s >= lo && *s == '<') {
+            args_begin = s + 1;
+            args_end = q - 1;
+            tag_end = s;
+        }
+    }
+    const char* b = tag_end;
     while (b > lo && is_id_char(b[-1])) --b;
-    while (b < q && is_digit(*b)) ++b;
-    return StringView(b, usize(q - b));
+    while (b < tag_end && is_digit(*b)) ++b;
+    TagInfo ti;
+    if (b < tag_end) ti.tag = StringView(b, usize(tag_end - b));
+    if (args_begin && args_end >= args_begin) ti.args = StringView(args_begin, usize(args_end - args_begin));
+    return ti;
 }
+
+StringView tag_before(const char* lo, const char* q) { return tag_info(lo, q).tag; }
 
 const char* skip_literal(const char* lo, const char* q, const char* e) {
     const Plugin::Plugin* pl = kind_of(tag_before(lo, q));
@@ -1338,6 +1364,13 @@ struct RawLexer {
         if (!lex_options.files) return false;
         u32 line = t.line + (chunk ? chunk->line0 : 0);
         i32 f = lex_options.files->target(line);
+        if (f == ProgramFiles::Builtin && !lex_options.files->units.empty()) {
+            const char* s = p;
+            while (s < end && (*s == ' ' || *s == '\t')) ++s;
+            const char* e = ++s;
+            while (e < end && *e != '>' && *e != '"' && *e != '\n') ++e;
+            if (StringView name(s, usize(e - s)); header_gates_macros(name)) include_tokens(t, f, 0, name);
+        }
         if (f == ProgramFiles::Builtin || (f == ProgramFiles::Unseen && line < lex_options.files->first_line[0]))
             return false;
         while (p < end && (*p == ' ' || *p == '\t')) ++p;
@@ -1354,7 +1387,7 @@ struct RawLexer {
         toks.push_back(t);
         t.kind = Tok::EmbedLit, t.line_start = false, t.col += 1, t.ival = f, t.suffix = flags;
         toks.push_back(t);
-        if (f != ProgramFiles::Unseen) return;
+        if (f != ProgramFiles::Unseen && f != ProgramFiles::Builtin) return;
         t.kind = Tok::StrLit, t.suffix = 0, t.str = u32(out.strings.size());
         out.strings.push_back('\x01' + String(name));
         toks.push_back(t);
@@ -1366,7 +1399,10 @@ struct RawLexer {
         const char* s = p + 1;
         const char* e = s;
         while (e < end && *e != close && *e != '\n') ++e;
-        if (builtin_header(StringView(s, usize(e - s)), lex_options.cxx, close == '>')) return false;
+        if (StringView name(s, usize(e - s)); builtin_header(name, lex_options.cxx, close == '>')) {
+            if (header_macros_per_unit && header_gates_macros(name)) include_tokens(t, ProgramFiles::Builtin, 0, name);
+            return false;
+        }
         p = e;
         drop_line();
         include_tokens(t, ProgramFiles::Unseen, 0, StringView(s, usize(e - s)));
@@ -1655,16 +1691,20 @@ struct RawLexer {
 
     void backtick(Token& t) {
         const char* open = p;
-        StringView tag = Lit::tag_before(line_begin, p);
+        Lit::TagInfo ti = Lit::tag_info(line_begin, p);
+        StringView tag = ti.tag;
+        StringView tag_args = ti.args;
         if (!tag.empty()) {
             u32 tcol = u32(tag.data() - line_begin + 1);
-            if (toks.empty() || toks.back().line != line || toks.back().col != tcol
-                || toks.back().kind != Tok::Ident) {
+            usize start = toks.size();
+            while (start > 0 && toks[start - 1].line == line && toks[start - 1].col >= tcol) --start;
+            if (start >= toks.size() || toks[start].kind != Tok::Ident || toks[start].col != tcol) {
                 tag = {};
+                tag_args = {};
             } else {
-                t.line_start = toks.back().line_start;
+                t.line_start = toks[start].line_start;
                 t.col = tcol;
-                toks.pop_back();
+                while (toks.size() > start) toks.pop_back();
             }
         }
         SrcLoc loc = t.loc();
@@ -1712,6 +1752,7 @@ struct RawLexer {
         };
         Plugin::LiteralIn in;
         in.tag = tag;
+        in.args = tag_args;
         in.text = text;
         in.raw = StringView(body, usize(close - body));
         in.fence = n;

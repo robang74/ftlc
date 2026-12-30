@@ -11,6 +11,17 @@ typedef struct stack_t {
 #if defined(__aarch64__)
 typedef unsigned long long greg_t;
 typedef greg_t gregset_t[34];
+#if defined(__APPLE__)
+// Darwin delivers the register state by pointer, after the 16-byte exception state.
+struct __darwin_arm_thread_state64 {
+  unsigned long long __x[29], __fp, __lr, __sp, __pc;
+  unsigned int __cpsr, __pad;
+};
+typedef struct __darwin_mcontext64 {
+  unsigned long long __es[2];
+  struct __darwin_arm_thread_state64 __ss;
+} *mcontext_t;
+#else
 typedef struct mcontext_t {
   unsigned long long fault_address;
   unsigned long long regs[31];
@@ -19,6 +30,7 @@ typedef struct mcontext_t {
   unsigned long long pstate;
   _Alignas(16) unsigned char __reserved[4096];
 } mcontext_t;
+#endif
 struct ucontext_t {
   unsigned long uc_flags;
   ucontext_t* uc_link;
@@ -504,7 +516,7 @@ namespace abi {
 inline char* __cxa_demangle(const char* m, char* buf, size_t* n, int* status) { return std::__ftl_demangle(m, buf, n, status); }
 inline std::type_info* __cxa_current_exception_type() { return const_cast<std::type_info*>(std::__ftl_exc_type_info()); }
 }
-//@section elf.h link.h
+//@section-cr elf.h link.h
 typedef unsigned short Elf64_Half;
 typedef unsigned int Elf64_Word;
 typedef int Elf64_Sword;
@@ -529,12 +541,67 @@ constexpr int SHT_NULL = 0, SHT_PROGBITS = 1, SHT_SYMTAB = 2, SHT_STRTAB = 3, SH
 constexpr int SHF_WRITE = 1, SHF_ALLOC = 2, SHF_EXECINSTR = 4, SHN_UNDEF = 0, SHN_ABS = 0xfff1, SHN_COMMON = 0xfff2;
 constexpr int STB_LOCAL = 0, STB_GLOBAL = 1, STB_WEAK = 2, STT_NOTYPE = 0, STT_OBJECT = 1, STT_FUNC = 2,
               STT_SECTION = 3, STT_FILE = 4, STT_TLS = 6, STV_DEFAULT = 0, STV_HIDDEN = 2;
-constexpr unsigned char ELF64_ST_BIND(unsigned char i) { return i >> 4; }
-constexpr unsigned char ELF64_ST_TYPE(unsigned char i) { return i & 0xf; }
-constexpr unsigned char ELF64_ST_INFO(unsigned char b, unsigned char t) { return (b << 4) + (t & 0xf); }
-constexpr unsigned ELF64_R_SYM(unsigned long i) { return i >> 32; }
-constexpr unsigned ELF64_R_TYPE(unsigned long i) { return i & 0xffffffff; }
-struct Elf64_Ehdr {
+typedef unsigned short Elf32_Half;
+typedef unsigned Elf32_Word;
+typedef int Elf32_Sword;
+typedef unsigned long Elf32_Xword;
+typedef long Elf32_Sxword;
+typedef unsigned Elf32_Addr;
+typedef unsigned Elf32_Off;
+typedef unsigned short Elf32_Section;
+typedef Elf32_Half Elf32_Versym;
+typedef struct Elf32_Ehdr {
+  unsigned char e_ident[16];
+  Elf32_Half e_type, e_machine;
+  Elf32_Word e_version;
+  Elf32_Addr e_entry;
+  Elf32_Off e_phoff, e_shoff;
+  Elf32_Word e_flags;
+  Elf32_Half e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx;
+} Elf32_Ehdr;
+typedef struct Elf32_Phdr {
+  Elf32_Word p_type;
+  Elf32_Off p_offset;
+  Elf32_Addr p_vaddr, p_paddr;
+  Elf32_Word p_filesz, p_memsz, p_flags, p_align;
+} Elf32_Phdr;
+typedef struct Elf32_Shdr {
+  Elf32_Word sh_name, sh_type, sh_flags;
+  Elf32_Addr sh_addr;
+  Elf32_Off sh_offset;
+  Elf32_Word sh_size, sh_link, sh_info, sh_addralign, sh_entsize;
+} Elf32_Shdr;
+typedef struct Elf32_Sym {
+  Elf32_Word st_name;
+  Elf32_Addr st_value;
+  Elf32_Word st_size;
+  unsigned char st_info, st_other;
+  Elf32_Section st_shndx;
+} Elf32_Sym;
+typedef struct Elf32_Rel {
+  Elf32_Addr r_offset;
+  Elf32_Word r_info;
+} Elf32_Rel;
+typedef struct Elf32_Rela {
+  Elf32_Addr r_offset;
+  Elf32_Word r_info;
+  Elf32_Sword r_addend;
+} Elf32_Rela;
+typedef struct Elf32_Nhdr {
+  Elf32_Word n_namesz, n_descsz, n_type;
+} Elf32_Nhdr;
+typedef struct Elf32_Dyn {
+  Elf32_Sword d_tag;
+  union {
+    Elf32_Word d_val;
+    Elf32_Addr d_ptr;
+  } d_un;
+} Elf32_Dyn;
+typedef struct Elf64_Rel {
+  Elf64_Addr r_offset;
+  Elf64_Xword r_info;
+} Elf64_Rel;
+typedef struct Elf64_Ehdr {
   unsigned char e_ident[16];
   Elf64_Half e_type, e_machine;
   Elf64_Word e_version;
@@ -542,14 +609,14 @@ struct Elf64_Ehdr {
   Elf64_Off e_phoff, e_shoff;
   Elf64_Word e_flags;
   Elf64_Half e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx;
-};
-struct Elf64_Phdr {
+} Elf64_Ehdr;
+typedef struct Elf64_Phdr {
   Elf64_Word p_type, p_flags;
   Elf64_Off p_offset;
   Elf64_Addr p_vaddr, p_paddr;
   Elf64_Xword p_filesz, p_memsz, p_align;
-};
-struct Elf64_Shdr {
+} Elf64_Phdr;
+typedef struct Elf64_Shdr {
   Elf64_Word sh_name, sh_type;
   Elf64_Xword sh_flags;
   Elf64_Addr sh_addr;
@@ -557,46 +624,42 @@ struct Elf64_Shdr {
   Elf64_Xword sh_size;
   Elf64_Word sh_link, sh_info;
   Elf64_Xword sh_addralign, sh_entsize;
-};
-struct Elf64_Sym {
+} Elf64_Shdr;
+typedef struct Elf64_Sym {
   Elf64_Word st_name;
   unsigned char st_info, st_other;
   Elf64_Section st_shndx;
   Elf64_Addr st_value;
   Elf64_Xword st_size;
-};
-struct Elf64_Rela {
+} Elf64_Sym;
+typedef struct Elf64_Rela {
   Elf64_Addr r_offset;
   Elf64_Xword r_info;
   Elf64_Sxword r_addend;
-};
-struct Elf64_Nhdr {
+} Elf64_Rela;
+typedef struct Elf64_Nhdr {
   Elf64_Word n_namesz, n_descsz, n_type;
-};
-struct Elf64_Dyn {
+} Elf64_Nhdr;
+typedef struct Elf64_Dyn {
   Elf64_Sxword d_tag;
   union {
     Elf64_Xword d_val;
     Elf64_Addr d_ptr;
   } d_un;
-};
-struct Elf64_Verdef {
+} Elf64_Dyn;
+typedef struct Elf64_Verdef {
   Elf64_Half vd_version, vd_flags, vd_ndx, vd_cnt;
   Elf64_Word vd_hash, vd_aux, vd_next;
-};
-struct Elf64_Verdaux {
+} Elf64_Verdef;
+typedef struct Elf64_Verdaux {
   Elf64_Word vda_name, vda_next;
-};
-struct Elf64_auxv_t {
+} Elf64_Verdaux;
+typedef struct Elf64_auxv_t {
   unsigned long a_type;
   union {
     unsigned long a_val;
   } a_un;
-};
-struct Elf64_Rel {
-  Elf64_Addr r_offset;
-  Elf64_Xword r_info;
-};
+} Elf64_auxv_t;
 constexpr long DT_NULL = 0, DT_NEEDED = 1, DT_PLTRELSZ = 2, DT_PLTGOT = 3, DT_HASH = 4, DT_STRTAB = 5, DT_SYMTAB = 6,
                DT_RELA = 7, DT_RELASZ = 8, DT_RELAENT = 9, DT_STRSZ = 10, DT_SYMENT = 11, DT_INIT = 12, DT_FINI = 13,
                DT_SONAME = 14, DT_RPATH = 15, DT_SYMBOLIC = 16, DT_REL = 17, DT_RELSZ = 18, DT_RELENT = 19,

@@ -296,4 +296,28 @@ bool eliminate_tail_recursion(Function& f) {
     return true;
 }
 
+
+bool rotate_simple_loops(Function& f) {
+    if (f.blocks.size() < 2) return false;
+    compute_rpo(f);
+    compute_dominators(f);
+    Vec<Block*> cands;
+    for (Block* h : f.blocks) {
+        if (h == f.blocks[0] || h->preds.size() != 2 || h->succs.size() != 2) continue;
+        if (dominates(h, h->preds[0]) || !dominates(h, h->preds[1])) continue;
+        Block* body = h->preds[1];
+        if (body == h || (h->succs[0] != body && h->succs[1] != body)) continue;
+        cands.push_back(h);
+    }
+    if (cands.empty()) return false;
+    bool changed = false;
+    for (Block* h : cands) {
+        if (h->preds.size() != 2) continue;
+        usize before = f.next_id;
+        rotate_loop(f, h);
+        if (f.next_id != before) changed = true;
+    }
+    return changed;
+}
+
 }

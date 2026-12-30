@@ -27,7 +27,7 @@ static void __ftl_force_eval(double x) {
 }
 int feraiseexcept(int e);
 static double __ftl_qnan_invalid(void) {
-  feraiseexcept(1);
+  feraiseexcept(__FTL_FE_INVALID);
   return __ftl_qnan();
 }
 static double __ftl_tiny(double x) {
@@ -855,7 +855,7 @@ static double __ftl_fromfp(double x, int mode, unsigned width, int is_unsigned, 
   if (width > 64) width = 64;
   double end = ldexp(1, (int)width - !is_unsigned), lo = is_unsigned ? 0 : -end;
   if (x != x || width == 0 || r < lo || r >= end) {
-    feraiseexcept(1);
+    feraiseexcept(__FTL_FE_INVALID);
     return width == 0 ? 0 : signbit(x) ? lo : end - 1;
   }
   if (exact && r != x) feraiseexcept(__FTL_FE_INEXACT);
@@ -888,7 +888,7 @@ double scalbln(double x, long n) { return __ftl_ldexp(x, n > 100000 ? 100000 : n
 #define __FTL_ILOGB_SPECIAL(x) if (x != x || x == 0) return __ftl_ilogb_invalid((int)-2147483648L);
 #endif
 static int __ftl_ilogb_invalid(int r) {
-  feraiseexcept(1);
+  feraiseexcept(__FTL_FE_INVALID);
   return r;
 }
 int ilogb(double x) {
@@ -939,7 +939,7 @@ int islessgreater(double x, double y) { return x == x && y == y && x != y; }
 int isunordered(double x, double y) { return x != x || y != y; }
 int iseqsig(double x, double y) {
   if (x != x || y != y) {
-    feraiseexcept(0x01);
+    feraiseexcept(__FTL_FE_INVALID);
     return 0;
   }
   return x == y;

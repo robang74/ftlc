@@ -54,12 +54,100 @@ static char* __ftl_pos_arg(const char* p, char* base, const char** f) {
   }
   return base + off;
 }
-void __ftl_vformat_out(const char* f, char* ap) {
+static int __ftl_materialize_tag(const char* f, char* ap, char** out) {
+  unsigned char cls[4097];
+  __builtin_memset(cls, 0, sizeof cls);
+  int max = 0;
+  const char* p = f;
+  while (*p) {
+    if (*p != '%') { p++; continue; }
+    p++;
+    if (*p == '%') { p++; continue; }
+    const char* q = p;
+    int at = 0;
+    while (*q >= '0' && *q <= '9') at = at * 10 + (*q++ - '0');
+    if (*q == '$') { p = q + 1; if (at < 1 || at > 4096) return -1; }
+    else return 0;
+    while (*p == '-' || *p == '+' || *p == ' ' || *p == '#' || *p == '\'' || *p == '0') p++;
+    if (*p == '*') {
+      p++;
+      q = p;
+      int wi = 0;
+      while (*q >= '0' && *q <= '9') wi = wi * 10 + (*q++ - '0');
+      if (*q == '$') { p = q + 1; if (wi < 1 || wi > 4096) return -1; cls[wi] = 1; if (wi > max) max = wi; }
+      else {
+        while (*q >= '0' && *q <= '9') q++;
+        if (q != p) { p = q; cls[at] = 1; }
+        else { if (at > max) max = at; }
+      }
+    } else {
+      while (*p >= '0' && *p <= '9') p++;
+    }
+    if (*p == '.') {
+      p++;
+      if (*p == '*') {
+        p++;
+        q = p;
+        int pi = 0;
+        while (*q >= '0' && *q <= '9') pi = pi * 10 + (*q++ - '0');
+        if (*q == '$') { p = q + 1; if (pi < 1 || pi > 4096) return -1; cls[pi] = 1; if (pi > max) max = pi; }
+        else if (q != p) p = q;
+      } else {
+        while (*p >= '0' && *p <= '9') p++;
+      }
+    }
+    int len = 0, bigL = 0;
+    if (*p == 'h') len = p[1] == 'h' ? (p++, 2) : 1, p++;
+    else if (*p == 'l') len = 3, p += p[1] == 'l' ? 2 : 1;
+    else if (*p == 'z' || *p == 'Z' || *p == 'j' || *p == 't' || *p == 'L' || *p == 'q') len = 3, bigL = *p++ == 'L';
+    else if (*p == 'w') {
+      const char* w = p + 1;
+      int fast = *w == 'f';
+      w += fast;
+      int bits = 0;
+      while (*w >= '0' && *w <= '9') bits = bits * 10 + (*w++ - '0');
+      len = bits == 8 ? 2 : bits == 64 || (fast && bits > 8) ? 3 : bits == 16 ? 1 : 0;
+      p = w;
+    }
+    char c = *p++;
+    if (!c) return -1;
+    if (c == 'C' || c == 'S') c += 32, len = 3;
+    int cl = 1;
+    if (c == 'f' || c == 'F' || c == 'e' || c == 'E' || c == 'g' || c == 'G' || c == 'a' || c == 'A')
+      cl = (bigL && __builtin_ftl_x87_ld_used()) ? 3 : 2;
+    if (c == 'm') continue;
+    cls[at] = (unsigned char)cl;
+    if (at > max) max = at;
+  }
+  if (!max) return 0;
+  char* slots = (char*)malloc((unsigned long)max * 16);
+  if (!slots) return -1;
+  struct __ftl_va_view v = __ftl_va_open_mode(ap, 1);
+  long off = 0;
+  for (int i = 1; i <= max; i++) {
+    int cl = cls[i] ? cls[i] : 1;
+    char* src = cl == 1 ? __ftl_va_gp(&v) : cl == 2 ? __ftl_va_fp(&v) : __ftl_va_ld(&v);
+    __builtin_memcpy(slots + off, src, cl == 3 ? 16 : 8);
+    off += cl == 3 ? 16 : 8;
+  }
+  *out = slots;
+  return 1;
+}
+static void __ftl_vformat_out_mode(const char* f, char* ap, int tag) {
   __ftl_fmt_fail = 0;
   const char* f0 = f;
-  char *base = ap, *seq = 0;
+  char* materialized = 0;
+  struct __ftl_va_view va;
+  if (tag && strchr(f, '$')) {
+    int m = __ftl_materialize_tag(f, ap, &materialized);
+    if (m < 0) { __ftl_fmt_fail = 22; return; }
+    va = __ftl_va_open_mode(m > 0 ? materialized : ap, m > 0 ? 0 : tag);
+  } else {
+    va = __ftl_va_open_mode(ap, tag);
+  }
+  char* base = va.flat, *seq = 0;
   while (*f) {
-    if (seq) ap = seq, seq = 0;
+    if (seq) va.flat = seq, seq = 0;
     if (*f != '%') {
       const char* q = strchrnul(f, '%');
       __ftl_put_str(f, q - f);
@@ -72,8 +160,9 @@ void __ftl_vformat_out(const char* f, char* ap) {
       const char* q = f;
       while (*q >= '0' && *q <= '9') q++;
       if (*q == '$') {
-        seq = ap, ap = __ftl_pos_arg(f0, base, &f), f++;
-        if (!ap) break;
+        if (va.tag) { __ftl_fmt_fail = 22; break; }
+        seq = va.flat, va.flat = __ftl_pos_arg(f0, base, &f), f++;
+        if (!va.flat) break;
       }
     }
     if (__builtin_ftl_written(__ftl_fmtw) && __ftl_fmtw) goto spec;
@@ -83,16 +172,14 @@ void __ftl_vformat_out(const char* f, char* ap) {
       if (*q == 'z' || *q == 'l') l = 1, q += q[0] == 'l' && q[1] == 'l' ? 2 : 1;
       char c = *q;
       if (c == 'd' || c == 'i' || c == 'u') {
-        long v = *(long*)ap;
-        ap += 8;
+        long v = *(long*)__ftl_va_gp(&va);
         if (!l) v = c == 'u' ? (long)(unsigned)v : (long)(int)v;
         __ftl_put_fmt_int(v, 0, c == 'u' ? 16 : 0, -1);
         f = q + 1;
         continue;
       }
       if (c == 's' && !l) {
-        const char* v = *(const char**)ap;
-        ap += 8;
+        const char* v = *(const char**)__ftl_va_gp(&va);
         if (!v) v = "(null)";
         __ftl_put_str(v, strlen(v));
         f = q + 1;
@@ -119,12 +206,13 @@ void __ftl_vformat_out(const char* f, char* ap) {
     if (*f == '*') {
       f++;
       if (seq) {
+        if (va.tag) { __ftl_fmt_fail = 22; break; }
         const char* w = __ftl_pos_arg(f0, base, &f);
         if (*f == '$') f++;
         if (!w) break;
         width = *(int*)w;
       } else {
-        width = *(int*)ap; ap += 8;
+        width = *(int*)__ftl_va_gp(&va);
       }
       if (width < 0) {
         if (width == -2147483647 - 1) { __ftl_fmt_fail = 75; break; }
@@ -141,13 +229,14 @@ void __ftl_vformat_out(const char* f, char* ap) {
       f++;
       prec = 0;
       if (*f == '*' && seq) {
+        if (va.tag) { __ftl_fmt_fail = 22; break; }
         f++;
         const char* w = __ftl_pos_arg(f0, base, &f);
         if (*f == '$') f++;
         if (!w) break;
         prec = *(int*)w;
         if (prec < 0) prec = -1;
-      } else if (*f == '*') { prec = *(int*)ap; ap += 8; f++; if (prec < 0) prec = -1; }
+      } else if (*f == '*') { prec = *(int*)__ftl_va_gp(&va); f++; if (prec < 0) prec = -1; }
       else {
         const char* p0 = f;
         while (*f >= '0' && *f <= '9') prec = prec * 10 + (*f++ - '0');
@@ -172,55 +261,59 @@ void __ftl_vformat_out(const char* f, char* ap) {
     if (!c) break;
     if (c == 'C' || c == 'S') c += 32, len = 3;
     if (__builtin_ftl_written(__ftl_fmtw) && __ftl_fmtw && (c == 's' || c == 'c')) {
-      __FTL_FMTW(ap, c, len == 3, width, flags, prec);
-      ap += 8;
+      __FTL_FMTW(__ftl_va_gp(&va), c, len == 3, width, flags, prec);
       if (__ftl_fmt_fail) break;
       continue;
     }
     if (c == 'd' || c == 'i') {
-      long v = *(long*)ap; ap += 8;
+      long v = *(long*)__ftl_va_gp(&va);
       if (len == 0) v = (int)v; else if (len == 1) v = (short)v; else if (len == 2) v = (signed char)v;
       __ftl_put_fmt_int(v, width, flags, prec);
     } else if (c == 'u' || c == 'x' || c == 'X' || c == 'o' || c == 'b' || c == 'B') {
-      unsigned long v = *(unsigned long*)ap; ap += 8;
+      unsigned long v = *(unsigned long*)__ftl_va_gp(&va);
       if (len == 0) v = (unsigned int)v; else if (len == 1) v = (unsigned short)v; else if (len == 2) v = (unsigned char)v;
       int fl = (flags & ~12) | 16 | (c == 'x' ? 32 : c == 'X' ? 32 | 64 : c == 'o' ? 128 : c == 'b' ? 2048 : c == 'B' ? 2048 | 64 : 0);
       __ftl_put_fmt_int((long)v, width, fl, prec);
-    } else if (len == 3 && (c == 's' || (c == 'c' && *(unsigned*)ap >= 0x80))) {
-      int one[2] = {*(int*)ap, 0};
-      __ftl_put_fmt_wstr(c == 'c' ? one : *(const int**)ap, width, flags, c == 'c' ? -1 : prec);
-      ap += 8;
-      if (__ftl_fmt_fail) break;
     } else if (c == 'c') {
-      int v = *(int*)ap; ap += 8;
-      __ftl_put_fmt_char(v, width, flags);
+      char* slot = __ftl_va_gp(&va);
+      unsigned u = *(unsigned*)slot;
+      if (len == 3 && u >= 0x80) {
+        int one[2] = {(int)u, 0};
+        __ftl_put_fmt_wstr(one, width, flags, -1);
+        if (__ftl_fmt_fail) break;
+      } else {
+        __ftl_put_fmt_char((int)u, width, flags);
+      }
+    } else if (len == 3 && c == 's') {
+      const int* ws = *(const int**)__ftl_va_gp(&va);
+      __ftl_put_fmt_wstr(ws, width, flags, prec);
+      if (__ftl_fmt_fail) break;
     } else if (c == 's') {
-      const char* v = *(const char**)ap; ap += 8;
+      const char* v = *(const char**)__ftl_va_gp(&va);
       __ftl_put_fmt_str(v, width, flags, prec);
     } else if (c == 'm') {
       __ftl_put_fmt_str(strerror(errno), width, flags, prec);
     } else if (c == 'p') {
-      long v = *(long*)ap; ap += 8;
+      long v = *(long*)__ftl_va_gp(&va);
       if (!v) __ftl_put_fmt_str("(nil)", width, flags, -1);
       else __ftl_put_fmt_int(v, width, flags | 16 | 32 | 256, prec);
     } else if (__builtin_ftl_x87_ld_used() && bigL
                && (c == 'f' || c == 'F' || c == 'e' || c == 'E' || c == 'g' || c == 'G' || c == 'a' || c == 'A')) {
-      __ftl_x87_put_fmt(ap, width, flags, prec, c);
-      ap += 16;
+      __ftl_x87_put_fmt(__ftl_va_ld(&va), width, flags, prec, c);
     } else if (c == 'f' || c == 'F' || c == 'e' || c == 'E' || c == 'g' || c == 'G') {
-      double v = *(double*)ap; ap += 8;
+      double v = *(double*)__ftl_va_fp(&va);
       int fl = flags | ((c >= 'A' && c <= 'Z') ? 64 : 0);
       __ftl_put_fmt_f64(v, width, fl, prec, c | 32);
     } else if (c == 'a' || c == 'A') {
-      double v = *(double*)ap; ap += 8;
+      double v = *(double*)__ftl_va_fp(&va);
       __ftl_put_fmt_hexf(v, width, flags, prec, c == 'A');
     } else if (c == 'n') {
-      void* np = *(void**)ap;
-      ap += 8;
+      char* nslot = __ftl_va_gp(&va);
+      void* np = *(void**)nslot;
       if (np && (__ftl_cap || __ftl_fmt_direct)) {
         long k = !__ftl_cap ? __ftl_oflushed + __ftl_olen - __ftl_fmt_base
                : __ftl_cap == __ftl_sink_cap ? __ftl_sink_n : (long)__ftl_slen(__ftl_cap);
-        if (__builtin_ftl_written(__ftl_fmtw) && __ftl_fmtw) k = __FTL_FMTW(ap, c, 0, 0, 0, 0);
+        if (__builtin_ftl_written(__ftl_fmtw) && __ftl_fmtw) k = __FTL_FMTW(va.tag ? nslot : va.flat, c, 0, 0, 0, 0);
         if (len == 2) *(signed char*)np = (signed char)k;
         else if (len == 1) *(short*)np = (short)k;
         else if (len == 3) *(long*)np = k;
@@ -230,39 +323,49 @@ void __ftl_vformat_out(const char* f, char* ap) {
       __ftl_put_unknown_spec(flags, width, prec, c);
     }
   }
+  free(materialized);
+}
+void __ftl_vformat_out(const char* f, char* ap) {
+  __ftl_vformat_out_mode(f, ap, __builtin_ftl_c_abi());
 }
 void __ftl_str_free(struct __ftl_string* s);
-struct __ftl_string __ftl_vformat_str(const char* f, char* ap) {
+static struct __ftl_string __ftl_vformat_str_mode(const char* f, char* ap, int tag) {
   struct __ftl_string t;
   __ftl_sinit(&t);
   struct __ftl_string* saved = __ftl_cap;
   __ftl_cap = &t;
-  __ftl_vformat_out(f, ap);
+  __ftl_vformat_out_mode(f, ap, tag);
   __ftl_cap = saved;
   return t;
 }
-int vprintf(const char* f, va_list ap) {
+struct __ftl_string __ftl_vformat_str(const char* f, char* ap) {
+  return __ftl_vformat_str_mode(f, ap, __builtin_ftl_c_abi());
+}
+static int __ftl_vprintf_mode(const char* f, char* ap, int tag) {
   if (!__ftl_cap && !__ftl_threaded && !__ftl_fmt_direct) {
     __FTL_OSB(0);
     long base = __ftl_oflushed + __ftl_olen;
     __ftl_fmt_base = base;
     __ftl_fmt_direct = 1;
-    __ftl_vformat_out(f, ap);
+    __ftl_vformat_out_mode(f, ap, tag);
     __ftl_fmt_direct = 0;
     if (__ftl_fmt_fail == 84) __ftl_olen = base > __ftl_oflushed ? base - __ftl_oflushed : 0;
     long n = __ftl_oflushed + __ftl_olen - base;
     return n < 0 ? -1 : __ftl_fmt_count(n);
   }
-  struct __ftl_string t = __ftl_vformat_str(f, ap);
+  struct __ftl_string t = __ftl_vformat_str_mode(f, ap, tag);
   long n = __ftl_slen(&t);
   __ftl_put_str(__ftl_sdata(&t), n);
   __ftl_str_free(&t);
   return __ftl_fmt_count(n);
 }
+int vprintf(const char* f, va_list ap) { return __ftl_vprintf_mode(f, ap, __builtin_ftl_c_abi()); }
 int __ftl_printf(const char* f, ...) {
   va_list ap;
   va_start(ap, f);
-  return vprintf(f, ap);
+  int r = __ftl_vprintf_mode(f, ap, 0);
+  va_end(ap);
+  return r;
 }
 struct __ftl_sink_save {
   struct __ftl_string t;

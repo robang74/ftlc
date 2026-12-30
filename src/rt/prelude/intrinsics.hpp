@@ -1,6 +1,29 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+//@section-c arm_neon.h
+#if defined(__aarch64__)
+// Unaligned NEON loads and stores may cross a vector alignment boundary.
+#define __FTL_NEON_IO(S, T, V) \
+  typedef __ftl_gvec_size(16) T V; \
+  static inline V vld1q_##S(const T* p) { V v; __builtin_memcpy(&v, p, 16); return v; } \
+  static inline void vst1q_##S(T* p, V v) { __builtin_memcpy(p, &v, 16); }
+__FTL_NEON_IO(s8, signed char, int8x16_t)
+__FTL_NEON_IO(u8, unsigned char, uint8x16_t)
+__FTL_NEON_IO(s16, short, int16x8_t)
+__FTL_NEON_IO(u16, unsigned short, uint16x8_t)
+__FTL_NEON_IO(s32, int, int32x4_t)
+__FTL_NEON_IO(u32, unsigned, uint32x4_t)
+__FTL_NEON_IO(s64, int64_t, int64x2_t)
+__FTL_NEON_IO(u64, uint64_t, uint64x2_t)
+#undef __FTL_NEON_IO
+static inline int64x2_t vreinterpretq_s64_s32(int32x4_t x) {
+  int64x2_t r;
+  __builtin_memcpy(&r, &x, 16);
+  return r;
+}
+#endif
+
 //@section-c immintrin.h x86intrin.h emmintrin.h xmmintrin.h pmmintrin.h tmmintrin.h smmintrin.h nmmintrin.h wmmintrin.h avxintrin.h avx2intrin.h bmiintrin.h bmi2intrin.h lzcntintrin.h popcntintrin.h ia32intrin.h x86gprintrin.h mmintrin.h
 #if defined(__x86_64__)
 void __builtin_ftl_vop(long enc, void* d, const void* a, const void* b);
@@ -1446,6 +1469,11 @@ __FTLG_M64S(_mm_srai_pi16, short, 4, x[i] >> ((unsigned)c > 15 ? 15 : c)) __FTLG
 __FTLG_M64S(_mm_srli_pi32, unsigned, 2, (unsigned)c > 31 ? 0 : x[i] >> c) __FTLG_M64S(_mm_srai_pi32, int, 2, x[i] >> ((unsigned)c > 31 ? 31 : c))
 __FTLG_M64S(_mm_slli_si64, unsigned long long, 1, (unsigned)c > 63 ? 0 : x[i] << c)
 __FTLG_M64S(_mm_srli_si64, unsigned long long, 1, (unsigned)c > 63 ? 0 : x[i] >> c)
+#define __FTLG_M64C(name, T, n, expr) inline __m64 name(__m64 a, __m64 b) { T x[n], r[n]; __m64 m; unsigned long long c = (unsigned long long)b.__ftl_m; __builtin_memcpy(x, &a, 8); for (int i = 0; i < n; i++) r[i] = (T)(expr); __builtin_memcpy(&m, r, 8); return m; }
+__FTLG_M64C(_mm_sll_pi16, unsigned short, 4, c > 15 ? 0 : x[i] << c) __FTLG_M64C(_mm_srl_pi16, unsigned short, 4, c > 15 ? 0 : x[i] >> c) 
+__FTLG_M64C(_mm_sll_pi32, unsigned, 2, c > 31 ? 0 : x[i] << c) __FTLG_M64C(_mm_srl_pi32, unsigned, 2, c > 31 ? 0 : x[i] >> c) 
+__FTLG_M64C(_mm_sll_si64, unsigned long long, 1, c > 63 ? 0 : x[i] << c) __FTLG_M64C(_mm_srl_si64, unsigned long long, 1, c > 63 ? 0 : x[i] >> c) 
+__FTLG_M64C(_mm_sra_pi16, short, 4, x[i] >> (c > 15 ? 15 : c)) __FTLG_M64C(_mm_sra_pi32, int, 2, x[i] >> (c > 31 ? 31 : c))
 inline __m64 _mm_madd_pi16(__m64 a, __m64 b) { short x[4], y[4]; int r[2]; __m64 m; __builtin_memcpy(x, &a, 8); __builtin_memcpy(y, &b, 8); for (int i = 0; i < 2; i++) r[i] = x[2 * i] * y[2 * i] + x[2 * i + 1] * y[2 * i + 1]; __builtin_memcpy(&m, r, 8); return m; }
 inline __m64 _mm_and_si64(__m64 a, __m64 b) { a.__ftl_m &= b.__ftl_m; return a; }
 inline __m64 _mm_add_si64(__m64 a, __m64 b) { a.__ftl_m = (long long)((unsigned long long)a.__ftl_m + (unsigned long long)b.__ftl_m); return a; }

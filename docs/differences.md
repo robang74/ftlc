@@ -7,15 +7,18 @@ does not support gives one error (the few noted below throw at run time instead)
 
 ## Building
 
-- The output is one executable: static on Linux; on macOS and Windows it links only the system's own libraries.
-  No shared libraries; `dlopen` returns null.
-- FTLC links only what it compiles: no prebuilt `.o`, `.a` or `.so`. Put a library's sources on the command line.
+- In the default hosted `ftlc` workflow the output is one executable: static on Linux; on macOS and Windows it
+  links only the system's own libraries. No shared libraries; `dlopen` returns null, except with `-fdlopen` or
+  `--native-object` on x86-64 Linux (see its target page). The fork's `lzcc` and native-object modes add shared
+  libraries, prebuilt objects, and host interoperability; see the [fork guide](fork.md).
+- The default `ftlc` workflow links only what it compiles: no prebuilt `.o`, `.a` or `.so`. Put a library's
+  sources on the command line. `lzcc` links native objects and system libraries in the usual way.
 - All source files of one command are compiled together; each header is read once.
 - A system header FTLC does not provide (`<sys/...>`, `<linux/...>` ...) is read as empty when included, and
   `__has_include` gives 0 for it; on Linux, `__has_include` gives 1 for the kernel and glibc headers the library
   provides (such as `<linux/input.h>`, `<linux/netlink.h>`, `<sys/xattr.h>`).
 - `-f` options are a fixed list: an unknown one is an error. `-ffast-math` has no effect.
-- `-fno-exceptions` and `-fno-rtti` have no effect.
+- `-fno-exceptions` and `-fno-rtti` only leave their feature macros (`__cpp_exceptions`, `__cpp_rtti` ...) undefined.
 - Any `-mavx512*` flag enables AVX-512 F, BW, DQ and VL together.
 - Executables load at a fixed address on Linux unless linked with `-pie` (also `-static-pie`, `-Wl,-pie`), which
   makes a static PIE, loaded at a random address. `-fPIE` and `-fPIC` alone only define the macros. On Windows the
@@ -26,26 +29,35 @@ does not support gives one error (the few noted below throw at run time instead)
   for `*` and `->` of an empty `std::optional`, and stack canaries on x86-64 (not `-pie`); other targets warn and go
   without canaries.
 - Without `-g` an executable has no symbol table and no unwind tables: `nm` and debuggers see no function names.
-- No OpenMP, no `--coverage`, no sanitizers except `-fsanitize=undefined`.
+- `backtrace` (`<execinfo.h>`) finds no frames and returns 0; `backtrace_symbols` gives addresses, not names.
+- No OpenMP, no `--coverage`, no sanitizers except `-fsanitize=undefined`. The fork has a serial OpenMP pragma stub; see the [fork guide](fork.md).
 
 ## Language
 
 - C is C23 with GNU extensions (`gnu23`) by default. C++ is C++23 (`__cplusplus` is `202302`); `-std=c++26`
   (`202400`) adds contracts and pack indexing (experimental).
-- Every `-std=c++` value below `c++26` compiles C++23: no `std::auto_ptr`, `register` or `throw(...)`.
+- Standards below C23 and C++23 are not supported and warn; every `-std=c++` value below `c++26` compiles
+  C++23: no `std::auto_ptr`, `register` or `throw(...)`. Only `u8""` differs: it is an array of `char` before C++20
+  and with `-fno-char8_t`.
 - C89 forms (implicit `int`, undeclared functions) are errors with every `-std`; GCC 14 accepts them with
   `-std=gnu89`.
 - Modules: only `import std;` and `import std.compat;`.
 - No Objective-C or Objective-C++ yet, and no `-framework`.
+- `defer` (ISO/IEC TS 25755) works in C, with every `-std`: `_Defer`, or `defer` from `<stddefer.h>`; no option is
+  needed. In a deferred statement `__builtin_frame_address` is that statement's own frame.
+- A narrowing conversion of a value that is not a constant (`int n{u}` with `unsigned u`) is a warning, as in GCC; with
+  `-fstrict-std` it is an error, as in Clang.
 - No decimal floats, nested functions, `.intel_syntax` or `ms_abi`.
 - No `ifunc`, `target` multiversioning, `weakref` or `#pragma weak`.
 - No Clang `ext_vector_type`; GCC's `vector_size` works.
 - `_BitInt` is at most 128 bits.
 - No single object of 4 GiB or more (`malloc` has no limit).
 - In C++, `offsetof(S, a[n])` needs a constant `n`.
-- A function pointer holds a small number, not a code address. Assembly that calls through one, or puts one on a
+- A function pointer holds a small number, not a code address (except with
+  [`--native-object`](targets/x64-linux.md)). Assembly that calls through one, or puts one on a
   new stack as a return address (hand-written fiber switches), crashes. Call the function by name from a
-  file-scope `asm` block (`call f`, `jmp f`); an `asm` statement inside a function cannot name it yet.
+  file-scope `asm` block (`call f`, `jmp f`); an `asm` statement inside a function cannot name it yet. Native
+  object/C ABI modes bridge function pointers and host callbacks; see the [fork guide](fork.md).
 - Machine code made at run time (a JIT) is callable through a cast pointer with up to 5 integer and 8
   floating-point arguments and a word-sized or `void` result, not variadic.
 - `musttail`: the call is a jump when all its arguments are passed in registers and nothing in the caller's frame can
@@ -61,8 +73,8 @@ does not support gives one error (the few noted below throw at run time instead)
 - At `-O1` and above the default rounding mode is assumed, and constant operations are folded without raising
   their floating-point flags (`#pragma STDC FENV_ACCESS ON` is ignored).
 - `_Float16` and `__bf16` are experimental: computed in `float`, rounded when stored.
-- On arm64, macOS and WebAssembly `long double` has `double`'s precision. On Windows it is the 80-bit type of
-  x86-64 Linux, in 16 bytes.
+- On arm64, macOS and WebAssembly `long double` has `double`'s precision. On Windows it is the 80-bit type
+  of x86-64 Linux, in 16 bytes.
 - `long double _Complex` is `double _Complex`.
 - A bit-field wider than `int` keeps its declared type in arithmetic, as in Clang.
 

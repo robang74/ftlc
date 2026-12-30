@@ -1,3 +1,23 @@
+lzcc licensing
+
+lzcc is a fork of FTLC. Code inherited from upstream FTLC is licensed under
+the MIT License below, Copyright (c) 2026 Rysana, Inc.
+
+Additions and modifications made in the lzcc fork are licensed under the GNU
+Lesser General Public License, version 3 or later (SPDX:
+LGPL-3.0-or-later), unless a file's header says otherwise. This includes
+files carrying the LGPL-3.0-or-later SPDX identifier and additions to files
+whose headers name the fork's authors. The LGPL text and the GPL v3 text it
+incorporates are in LICENSES/LGPL-3.0-or-later.txt and
+LICENSES/GPL-3.0-or-later.txt.
+
+Files that contain both inherited FTLC code and lzcc fork additions remain
+available under the MIT License for the inherited code, with the fork
+additions licensed under LGPL-3.0-or-later.
+
+--------------------------------------------------------------------------------
+Upstream FTLC: MIT License
+
 MIT License
 
 Copyright (c) 2026 Rysana, Inc.

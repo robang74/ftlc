@@ -1,30 +1,73 @@
 # Command line
 
 ```sh
-ftlc [options] <file.c|file.cpp|file.o>...
-ftlc run [options] <file> [args]...      # several files: ftlc run <files>... -- [args]...
-ftlc upgrade [<version>] [--check] [--force]
+ftlc [options] <file.c|file.cpp|file.o>...   # standalone static compiler
+lzcc [options] <file.c|file.cpp|file.o>...   # GCC/Clang-compatible toolchain driver
+ftlc run [options] <file> [args]...          # several files: ftlc run <files>... -- [args]...
+ftlc upgrade [<version>] [--check] [--force]  # disabled in the fork
 ftlc help [<topic>]
 ```
 
-Options follow GCC's spelling, so most build systems work with `CC=ftlc CXX=ftlc`. `ftlc help all` lists the main
-ones.
+The compiler selects its personality from `argv[0]`. `ftlc` keeps the standalone static default; a
+symlink or copy named `lzcc` selects the GCC/Clang-compatible driver. `--driver=ftlc|cc` overrides the
+default explicitly, and the low-level `--native-object`/`--runtime-object`/`--module-object` modes
+remain available from both names. See the [fork guide](fork.md) for the `lzcc` workflow, native
+objects, runtime forwarding, and freestanding builds.
+
+`lzcc` accepts standard GCC/Clang driver options (`-c` for native ELF objects, `-shared` for shared
+libraries, `-fPIC`, `-fno-exceptions`, `-fno-rtti`, `-I/-D/-U`, `-L/-l/-Wl`, `-pthread`, dependency and preprocessing flags) and invokes
+the system linker (`cc`, or `LZCC_LINKER`) for final links. It supplies the FTLC runtime automatically;
+objects produced with `lzcc -c` should be linked with `lzcc` (or explicitly with an FTLC runtime
+object). `lzcc -shared` links against a cached `libftlc.so` (`LZCC_RUNTIME_DIR` overrides its location).
+
+## Runtime symbol forwarding
+
+`lzcc` forwards a default set of runtime symbols to the host libc; control it with
+`--forward-profile`, `--forward-symbol`, and `--no-forward`. See the
+[fork guide](fork.md#runtime-symbol-forwarding) for the profile format, the default profile, and examples.
 
 ## Output
 
 ```sh
 ftlc -o app main.c util.c   # a static executable (default name: a.out)
 ftlc -pie -o app main.c     # Linux: a static PIE, loaded at a random address
-ftlc -c util.c              # an object, for a later ftlc link only
+ftlc -c util.c              # an FTLC source-payload object, for a later ftlc link only
+lzcc -c util.c              # a native ELF object for an lzcc/external link
 ftlc -S main.c              # writes main.s, an assembly listing for reading (needs objdump)
 ftlc -E main.c              # preprocess only
 ftlc -MD -MF dep.d main.c   # make dependencies (also -MMD -MT -MP)
 ```
 
-`-lm`, `-lpthread`, `-lstdc++` need nothing; any other library: add its sources.
+`-lm`, `-lpthread`, `-lstdc++` need nothing with `ftlc`; any other library: add its sources. With
+`lzcc`, standard `-l`/`-L` libraries are passed to the external linker.
 
-An object file (`-c`) and an archive of them hold the source text, absolute paths and the `-D` definitions:
-treat them as source; only `ftlc` can link them. To share a program without its source, ship the linked executable.
+An object file made by `ftlc -c` and an archive of them hold the source text, absolute paths and the
+`-D` definitions: treat them as source; only `ftlc` can link them. `lzcc -c` instead produces native ELF
+objects for the system linker. To share a program without its source, ship the linked executable.
+
+### Experimental ARM64 function output
+
+To get one function's machine code before executable linking, give its name and an explicit output path.
+For example, put this in `margin.cpp` without a `main` function:
+
+```cpp
+extern "C" double margin(double price, double cost) {
+    return price > 0 ? (price - cost) * 100 / price : 0;
+}
+```
+
+```sh
+ftlc -O3 --emit-function=margin margin.cpp -o margin.bin
+```
+
+The file contains just the emitted instructions, with no header, symbol table or runtime initialization.
+Use a unique, externally visible name. The compiler rejects missing or ambiguous emitted names and
+functions that still need call or data relocations after optimization. This check does not validate ABI
+compatibility, pointer use or runtime assumptions. The caller must supply the correct signature and
+alignment. This mode skips the build cache.
+
+On Apple Silicon, the `emit-function.sh` case in the [lzcc-tests](https://github.com/KaruroChori/lzcc-tests) repository links the bytes into a native test
+caller and check both the results and rejected inputs.
 
 ## Speed
 
@@ -65,6 +108,7 @@ ftlc -std=c17 main.c                    # C standard (default gnu23)
 ftlc -std=c++26 main.cpp                # C++ is C++23; c++26 adds contracts
 ftlc -I inc -D NAME=1 main.c            # headers from inc; define NAME as 1
 ftlc -march=x86-64 main.c               # any x86-64 CPU (default: haswell)
+ftlc -ffast-math main.c                 # relax FP math (FMA, reassociation, finite math)
 ftlc -fsanitize=undefined main.c        # check for undefined behavior at run time
 ```
 
@@ -87,5 +131,6 @@ ftlc upgrade                    # install the newest release (x86-64 or arm64 Li
 ftlc upgrade --check            # only say whether there is one
 ```
 
-`ftlc upgrade <version>` installs that release, newer or older. `--force` reinstalls this version, or installs
-the latest release when it is older than this one.
+`ftlc upgrade <version>` installs that upstream release, newer or older. `--force` reinstalls this version,
+or installs the latest release when it is older than this one. The fork disables self-update; see the
+[fork guide](fork.md#fork-update-policy).

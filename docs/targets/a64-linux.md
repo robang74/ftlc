@@ -2,7 +2,6 @@
 
 Experimental: a cross compiler, and a compiler that runs on arm64 Linux itself.
 
-- Install the arm64 `ftlc`: `curl -fsSL https://ftlc.sh | bash`; `ftlc upgrade` works too.
 - Output: a static ELF executable; with `-pie` a static PIE, loaded at a random address.
 - `ftlc` and the programs it builds run on every ARMv8.0 CPU, Cortex-A53, A57 and A72 (Raspberry Pi 3 and 4)
   included: each atomic operation uses LSE where the CPU has it, else an LL/SC loop. `-march=armv8.1-a` (or newer, or

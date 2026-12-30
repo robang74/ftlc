@@ -1,15 +1,21 @@
-# Builds and publishes the pushed commit. The previous release's compiler builds FTLC from src/ (g++ when there is
-# none or it fails); FTLC must then build itself to the same bytes and match every SHA-256 in checksums.txt.
+# Builds and publishes precompiled lzcc binaries for every supported target when a v<version> tag matching
+# src/version.h is pushed, or when dispatched manually with a tag to backfill/repair an existing release. The
+# previous release's compiler builds lzcc from src/ (g++ when there is none or it fails); lzcc must then build
+# itself to the same bytes. Release checksums are generated from the built assets.
 name: release
 on:
   push:
-    branches: [master]
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload (for example v0.5.3)"
+        required: true
+        type: string
 permissions: {}
 concurrency: {group: release, queue: max}
 jobs:
-  # The version, and whether it is already published (then there is nothing to do). A draft does not count: a
-  # create that failed midway leaves one, and the release job replaces it.
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -17,34 +23,27 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      released: ${{ steps.released.outputs.released }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
       - name: Version
         id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
           test -n "$version"
+          test "$TAG" = "$version" -o "$TAG" = "v$version" || {
+            echo "::error::tag '$TAG' does not match src/version.h ('$version')"
+            exit 1
+          }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Released already?
-        id: released
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2> /dev/null || true)
-          if [ "$draft" = false ]; then
-            echo "::notice::FTLC $VERSION is already released: nothing to do (bump src/version.h)"
-            echo "released=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "released=false" >> "$GITHUB_OUTPUT"
-          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
   release:
     needs: check
-    if: needs.check.outputs.released != 'true'
     # A larger runner shows the compiler's own parallelism: set the repository variable RELEASE_RUNNER to its label.
     runs-on: ${{ vars.RELEASE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
@@ -56,11 +55,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
       - name: Version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
           test -n "$version"
+          test "$TAG" = "$version" -o "$TAG" = "v$version" || {
+            echo "::error::tag '$TAG' does not match src/version.h ('$version')"
+            exit 1
+          }
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
       - name: Seed (the previous release's compiler)
         id: seed
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -107,65 +114,47 @@ jobs:
           echo "SELF_SECONDS=$(date +%s.%N | awk -v s="$start" '{ printf "%.1f", $1 - s }')" >> "$GITHUB_ENV"
           build/stage2 $FLAGS $MEMO -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
           cmp build/stage2 build/stage3
-      - name: Binaries
+      # Produces every supported target (normal and plugin-enabled), latest.txt and checksums.txt.
+      - name: Build release assets
+        run: bash tools/build-release.sh --stage2 build/stage2 --mkembed build/mkembed --out dist
+      - name: Verify release assets
         run: |
-          mkdir -p dist
-          while read -r sum name; do
-            name=${name#\*} target=${name#ftlc-} target=${target%.exe} target=${target%.wasm}
-            if [ "$target" = x64-linux ]; then cp build/stage2 "dist/$name"; continue; fi
-            arch=${target%%-*} os=${target#*-} gen=build/gen/$target
-            defines="-DFTL_ARCH_${arch^^} -DFTL_OS_${os^^}"
-            build/mkembed src "$gen" "$target"
-            build/stage2 $FLAGS $defines -Isrc -I"$gen" src/tools/mkimage.cpp -o "build/mkimage-$target"
-            "build/mkimage-$target" "$gen/libimage.bin" "$gen/libimage_embed.cpp"
-            build/stage2 $FLAGS $defines -Isrc -I"$gen" src/unity.cpp -static -o "build/cross-$target"
-            mkdir -p "build/$target"
-            case "$target" in  # (flags a hosted build needs: docs/build.md)
-              a64-linux) hosted=-fsigned-char ;;  # (FTLC assumes a signed plain char)
-              wasm64-wasi | wasm32-wasi) hosted=-Wno-unused-function ;;
-              *) hosted= ;;
-            esac
-            "build/cross-$target" $FLAGS $hosted $defines -Isrc -I"$gen" src/unity.cpp -o "build/$target/ftlc"
-            cp "build/$target/ftlc" "dist/$name"
-          done < checksums.txt
-      # dist/ holds exactly the files checksums.txt names, each non-empty and with its SHA-256.
-      - name: Checksums
-        run: |
-          while read -r sum name; do test -s "dist/${name#\*}"; done < checksums.txt
-          test "$(ls dist | LC_ALL=C sort)" = "$(sed 's/^[0-9a-f]* \*\{0,1\} *//' checksums.txt | LC_ALL=C sort)"
-          cd dist && diff <(sha256sum * | sort -k 2) <(sed 's/ \*/  /' ../checksums.txt | sort -k 2)
+          test "$(cat dist/latest.txt)" = "$VERSION"
+          (cd dist && sha256sum -c checksums.txt >/dev/null)
       - name: Summary
         run: |
           echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-      # For the site: one line, the version as the binary prints it (and as src/version.h has it).
-      - name: latest.txt
-        run: |
-          printed=$(build/stage2 --version | sed -n '1s/^ftlc \([^ ]*\) (.*)$/\1/p')
-          test "$printed" = "$VERSION"
-          echo "$printed" > latest.txt
       # A leftover draft of this version is deleted first; a published release is never touched. A version with a
       # "-" is marked pre-release once a stable release exists, so it never becomes the latest over a stable one.
       - name: Publish
-        if: github.ref_name == github.event.repository.default_branch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2> /dev/null || true)
-          if [ "$draft" = false ]; then
-            echo "::notice::FTLC $VERSION is already released: not published again"
-            exit 0
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* LICENSE docs/apache-2.0.txt --clobber
+            draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+            if [ "$draft" = true ]; then gh release edit "$TAG" --draft=false; fi
+            echo "::notice::uploaded release assets to existing $TAG"
+          else
+            pre=
+            if [[ $VERSION == *-* ]]; then
+              stable=$(gh release list --limit 1000 --json isPrerelease,isDraft \
+                --jq '[.[] | select(.isPrerelease == false and .isDraft == false)] | length')
+              if [ "$stable" -gt 0 ]; then pre=--prerelease; fi
+            fi
+            notes=$(printf '%s\n' \
+              "lzcc $VERSION" \
+              "" \
+              "Precompiled binaries for x64-linux, a64-linux, a64-macos, x64-windows, wasm32-wasi and wasm64-wasi." \
+              "" \
+              "- lzcc-<target> / lzcc-<target>-plugins: GCC/Clang-compatible lzcc driver and plugin-enabled variant." \
+              "- ftlc-wasm32-wasi*.wasm / ftlc-wasm64-wasi*.wasm: WASI-hosted compilers." \
+              "- Copy or rename a desktop lzcc-<target> binary to ftlc to select the standalone ftlc personality." \
+              "- checksums.txt contains the SHA-256 of every uploaded binary.")
+            gh release create "$TAG" dist/* LICENSE docs/apache-2.0.txt \
+              --title "lzcc $VERSION" $pre --notes "$notes"
           fi
-          if [ "$draft" = true ]; then gh release delete "$VERSION" --yes; fi
-          pre=
-          if [[ $VERSION == *-* ]]; then
-            stable=$(gh release list --limit 1000 --json isPrerelease,isDraft \
-              --jq '[.[] | select(.isPrerelease == false and .isDraft == false)] | length')
-            if [ "$stable" -gt 0 ]; then pre=--prerelease; fi
-          fi
-          gh release create "$VERSION" dist/* checksums.txt latest.txt LICENSE docs/apache-2.0.txt --target "$GITHUB_SHA" \
-            --title "FTLC $VERSION" $pre \
-            --notes "Install: \`curl -fsSL https://ftlc.sh | bash\`. News: https://rysana.com/ftlc/news. Licenses: LICENSE, apache-2.0.txt (third-party parts of the runtime)."
       - name: Seed for the next release
         if: steps.seed.outputs.cache-hit != 'true'
         run: mkdir -p seed && cp build/stage2 seed/ftlc

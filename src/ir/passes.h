@@ -7,6 +7,8 @@
 
 namespace Ftl::IR {
 
+void reset_ir_state();
+
 struct FunctionSink {
     virtual ~FunctionSink() = default;
     virtual void begin(Module& m) = 0;
@@ -56,6 +58,9 @@ bool eliminate_dead_stores(const Module& m, Function& f);
 bool drop_stores_of_loaded_values(Function& f);
 bool fold_fresh_local_loads(Function& f);
 bool eliminate_tail_recursion(Function& f);
+bool rotate_simple_loops(Function& f);
+bool unroll_v2f64_loops(Function& f);
+bool pair_splat_loads(Function& f);
 bool form_switches(Function& f);
 bool peel_hot_cases(Function& f);
 bool tighten_switches(const Module& m, Function& f);
@@ -101,7 +106,12 @@ bool widen_counted_extensions(Function& f);
     return (vt == Ty::V2F64 || (vt == Ty::V128 && lane == Ty::F32))
         && (op == Op::Load || op == Op::Store || op == Op::Splat || op == Op::FAdd || op == Op::FSub || op == Op::FMul
             || op == Op::FDiv || op == Op::FSqrt
-            || (target_has_neon && (op == Op::FNeg || op == Op::FAbs || op == Op::FMin || op == Op::FMax || op == Op::FFma)));
+            || (target_has_neon && (op == Op::FNeg || op == Op::FAbs || op == Op::FMin || op == Op::FMax || op == Op::FFma))
+            || (arch_info.arch == Arch::A64
+                && (op == Op::FFma
+                    || (vt == Ty::V2F64
+                        && (op == Op::VPack || op == Op::VLane || op == Op::FAbs || op == Op::FNeg || op == Op::FMin
+                            || op == Op::FMax || op == Op::Select)))));
 }
 bool vectorize_loops(Function& f, bool avx2, bool zmm = false, bool fma = false, bool size = false, const Module* m = nullptr);
 bool vectorize_permutations(Function& f);
@@ -216,6 +226,8 @@ void propagate_constant_arguments(Module& m);
 bool reciprocal_invariant_divisions(Function& f);
 void canonicalize_constants(Function& f);
 bool lower_builtin_calls(const Module& m, Function& f);
+bool contract_fp_fma(const Module& m, Function& f);
+bool expand_fast_vector_divisions(Function& f);
 bool lower_bit_builtins(const Module& m, Function& f);
 bool lower_mem_builtins(Function& f);
 bool lowers_with_literal(const Module& m, const Inst* call);
@@ -234,6 +246,7 @@ bool vector_lane_accesses(const Module& m, Function& f);
 bool vector_from_lane_loads(Function& f);
 bool fold_constant_branches(Function& f);
 void pass_in_registers(Module& m);
+void pass_in_registers_c(Module& m);
 void return_in_registers(Module& m, bool calls_listed = true);
 void remove_trivial_phis(Function& f);
 void rebase_on_increment(Function& f);

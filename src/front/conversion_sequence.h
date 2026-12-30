@@ -29,6 +29,7 @@ struct ConvSeq {
     bool arr_unknown = false;
     bool ptr_to_bool = false;
     bool enum_to_underlying = false;
+    bool second_qual = false;   // a user conversion whose result then gains const or volatile
     bool to_void_ptr = false;
     bool derived_to_base : 1 = false;
     bool mem_ptr : 1 = false;

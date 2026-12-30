@@ -55,15 +55,15 @@ template <class T> struct atomic : __ftl_atomic_dt<T> {
   bool compare_exchange_weak(T& e, T d, memory_order o, memory_order f) noexcept { return __ftl_acasv(&__v, e, d __FTL_ORDER((int)o, (int)f)); }
   template <class D> requires __ftl_aarith<T> T fetch_add(D d, memory_order o = memory_order_seq_cst) noexcept { return __ftl_afetch<0>(&__v, (typename atomic::difference_type)d __FTL_ORDER((int)o)); }
   template <class D> requires __ftl_aarith<T> T fetch_sub(D d, memory_order o = memory_order_seq_cst) noexcept { return __ftl_afetch<1>(&__v, (typename atomic::difference_type)d __FTL_ORDER((int)o)); }
-  T fetch_max(T d, memory_order = memory_order_seq_cst) noexcept requires __ftl_aarith<T> {
-    T o = load();
-    while (o < d && !compare_exchange_weak(o, d)) {}
-    return o;
+  T fetch_max(T d, memory_order o = memory_order_seq_cst) noexcept requires __ftl_aarith<T> {
+    T v = load(o);
+    while (v < d && !compare_exchange_weak(v, d, o)) {}
+    return v;
   }
-  T fetch_min(T d, memory_order = memory_order_seq_cst) noexcept requires __ftl_aarith<T> {
-    T o = load();
-    while (d < o && !compare_exchange_weak(o, d)) {}
-    return o;
+  T fetch_min(T d, memory_order o = memory_order_seq_cst) noexcept requires __ftl_aarith<T> {
+    T v = load(o);
+    while (d < v && !compare_exchange_weak(v, d, o)) {}
+    return v;
   }
   T fetch_and(T d, memory_order o = memory_order_seq_cst) noexcept requires __ftl_aint<T> { return __ftl_afetch<2>(&__v, d __FTL_ORDER((int)o)); }
   T fetch_or(T d, memory_order o = memory_order_seq_cst) noexcept requires __ftl_aint<T> { return __ftl_afetch<3>(&__v, d __FTL_ORDER((int)o)); }
@@ -1578,6 +1578,7 @@ template <class T> class promise : public __ftl_promise_base<T> {
  public:
   promise() = default;
   template <class A> promise(allocator_arg_t t, const A& a) : __ftl_promise_base<T>(t, a) {}
+  template <class A> promise(allocator_arg_t, const A&, promise&& o) noexcept : __ftl_promise_base<T>(move(o)) {}
   void set_value(const T& v) { this->__set(false, v); }
   void set_value(T&& v) { this->__set(false, std::move(v)); }
   void set_value_at_thread_exit(const T& v) { this->__set(true, v); }
@@ -1588,6 +1589,7 @@ template <> class promise<void> : public __ftl_promise_base<void> {
  public:
   promise() = default;
   template <class A> promise(allocator_arg_t t, const A& a) : __ftl_promise_base<void>(t, a) {}
+  template <class A> promise(allocator_arg_t, const A&, promise&& o) noexcept : __ftl_promise_base<void>(move(o)) {}
   void set_value() { __set(false); }
   void set_value_at_thread_exit() { __set(true); }
   friend void swap(promise& a, promise& b) noexcept { a.swap(b); }
@@ -1631,6 +1633,7 @@ template <class T> class promise<T&> {
   promise<T*> __p;
   promise() = default;
   template <class A> promise(allocator_arg_t t, const A& a) : __p(t, a) {}
+  template <class A> promise(allocator_arg_t, const A&, promise&& o) noexcept : __p(move(o.__p)) {}
   future<T&> get_future() { return future<T&>(__p.get_future()); }
   void set_value(T& v) { __p.set_value(&v); }
   template <class U> requires(is_same_v<U, T> && !is_const_v<T>) void set_value(U&&) = delete;

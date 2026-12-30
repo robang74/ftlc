@@ -214,6 +214,14 @@ inline const StdHeader std_headers[] = {
     {"span", "span dynamic_extent as_bytes as_writable_bytes"},
     {"ftl/sha256.h", "sha256 sha256_hex sha256_state"},
     {"functional", "*function bind hash less greater plus minus multiplies divides modulus negate equal_to not_equal_to greater_equal less_equal logical_and logical_or logical_not bit_and bit_or bit_xor bit_not ref cref reference_wrapper invoke invoke_r mem_fn not_fn placeholders bind_front bind_back identity default_searcher boyer_moore_searcher boyer_moore_horspool_searcher move_only_function"},
+    {"bit", "bit_cast byteswap has_single_bit bit_ceil bit_floor bit_width rotl rotr countl_zero countl_one countr_zero countr_one popcount endian"},
+    {"charconv", "from_chars to_chars from_chars_result to_chars_result chars_format errc"},
+    {"expected", "expected unexpected bad_expected_access unexpect unexpect_t"},
+    {"filesystem", "filesystem"},
+    {"format", "format format_to format_to_n format_to_n_result formatted_size vformat vformat_to make_format_args make_wformat_args formatter formattable format_error basic_format_arg basic_format_args format_args wformat_args basic_format_context format_context wformat_context basic_format_parse_context format_parse_context wformat_parse_context basic_format_string format_string wformat_string visit_format_arg range_format range_formatter format_kind runtime_format"},
+    {"ranges", "ranges views from_range from_range_t"},
+    {"span", "span dynamic_extent as_bytes as_writable_bytes"},
+    {"ftl/sha256.h", "sha256 sha256_hex sha256_state"},
 };
 //@end
 

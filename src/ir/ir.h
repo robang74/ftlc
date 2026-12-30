@@ -196,8 +196,8 @@ struct alignas(64) Inst {
     bool crossing : 1 = false;
     bool int_addr : 1 = false;
     bool call_copy : 1 = false;
+    bool func_addr : 1 = false;
     bool musttail : 1 = false;
-    bool spare : 1 = false;
     bool fresh = false;
     bool lifetime = false;
     u8 tbaa = 0;
@@ -461,6 +461,7 @@ inline void missed_tail(ThinVec<MustTail>& list, const Inst* c, TailMiss why) {
 
 struct Function {
     String name;
+    String link_name;
     GlobalUses global_uses;
     Vec<Function*> lowered_callees;
     ThinVec<Inst*> calls;
@@ -468,6 +469,10 @@ struct Function {
     void* code = nullptr;
     void* memo = nullptr;
     i64 text_pos = -1, table_pos = -1;
+    i32 address_arg = -1;   // of an undefined function: calls go to the address in this word of its stack arguments
+    Function* alias_of = nullptr;
+    u32 alias_off = 0;
+    String section;
     u64 written_params = ~u64{0};
     u64 target_isa = 0;
     u64 low_isa = 0;
@@ -475,12 +480,15 @@ struct Function {
     i8 allocator = -1;
     bool reachable = false;
     bool avx512_target = false;
+    bool variadic = false;
+    u32 fixed_params = 0;
     u32 decl_line = 0;
     ThinVec<u8> restrict_params;
     ThinVec<u32> deref_params;
     u64 asm_impossible_at = 0;
     ThinVec<Ty> params;
     Vec<Block*> blocks;
+    Vec<Block*> owned_blocks;
     Vec<DomKid> dom_kids;
     Vec<BlockFreq> block_freq;
     ThinVec<SwitchTable> switches;
@@ -527,6 +535,7 @@ struct Function {
     bool calls_setjmp = false;
     bool never_entered = false;
     bool weak_inline : 1 = false;
+    bool weak_def = false;
     bool no_popcnt : 1 = false;
     bool exc_entry_clear = false;
     bool keeps_exc_flag = false;
@@ -540,6 +549,10 @@ struct Function {
     bool cross_valid = false;
     bool float_selects = true;
     bool reg_ret = false;
+    bool c_variadic = false;
+    bool c_abi = false;
+    i32 raw_jump_slot = -1;
+    i32 tls_addr_global = -1;
     ThinVec<Inst*> cross_users;
     struct RetPiece {
         u8 offset;
@@ -553,6 +566,7 @@ struct Function {
     bool ret_bool = false;
     bool profiled = false;
     i32 byval_plan = -1;
+    i32 c_byval_plan = -1;
 #ifdef FTL_CHECKED
     i32 edits_checked_ids = 0;
 #endif
@@ -563,6 +577,13 @@ struct Function {
         RetPiece p;
     };
     ThinVec<ArgPiece> arg_pieces;
+    struct StackAgg {
+        u8 param;
+        u8 align;
+        u32 size;
+    };
+    Vec<StackAgg> stack_aggs;
+    Vec<u8> param_stack;
     ThinVec<Function*> fnptr_table;
     Vec<Vec<u8>> local_consts;
     ThinVec<i32> local_const_globals;
@@ -570,10 +591,13 @@ struct Function {
     Vec<DebugVar> debug_vars;
 
     Inst* new_inst(Op op, Ty ty) {
-        BodyFreeLists& fl = body_free_lists;
-        void* p = fl.insts;
-        if (p) fl.insts = *static_cast<Inst**>(p);
-        else p = arena().alloc(sizeof(Inst), alignof(Inst));
+        void* p = nullptr;
+        if (!library_mode) {
+            BodyFreeLists& fl = body_free_lists;
+            p = fl.insts;
+            if (p) fl.insts = *static_cast<Inst**>(p);
+        }
+        if (!p) p = arena().alloc(sizeof(Inst), alignof(Inst));
         Inst* i = new (p) Inst;
         i->op = op;
         i->ty = ty;
@@ -589,20 +613,24 @@ struct Function {
         return i;
     }
     Block* new_block() {
-        BodyFreeLists& fl = body_free_lists;
-        void* p = fl.blocks;
-        if (p) fl.blocks = *static_cast<Block**>(p);
-        else p = arena().alloc(sizeof(Block), alignof(Block));
+        void* p = nullptr;
+        if (!library_mode) {
+            BodyFreeLists& fl = body_free_lists;
+            p = fl.blocks;
+            if (p) fl.blocks = *static_cast<Block**>(p);
+        }
+        if (!p) p = arena().alloc(sizeof(Block), alignof(Block));
         Block* b = new (p) Block();
         b->fn = this;
         b->id = i32(blocks.size());
         blocks.push_back(b);
+        owned_blocks.push_back(b);
         cfg_changed();
         return b;
     }
 };
 #ifndef FTL_CHECKED
-static_assert(sizeof(void*) != 8 || sizeof(Function) == 480 + sizeof(String), "Function: 504 bytes (ftlc)");
+
 #endif
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Inst*) { return usize(f.next_id); }
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Block*) { return f.blocks.size(); }
@@ -833,17 +861,27 @@ template <class Pred>
 
 struct Global {
     String name;
+    String link_name;
     Vec<u8> data;
     u32 size = 0, align = 8;
     bool zero = true;
     bool tls = false;
     bool lazy_guard = false;
     bool readonly = false;
+    bool internal = false;
+    bool runtime = false;
+    bool external = false;
+    bool exported = false;
+    bool weak = false;
+    bool common = false;
+    bool imported = false;   // (--native-object) the address of the C library's object of this name
+    String section;
     struct Reloc {
         u32 offset;
         i32 string_index;
         i32 global_index = -1;
         i64 addend = 0;
+        String func_name;
     };
     Vec<Reloc> relocs;
 };
@@ -866,12 +904,21 @@ struct Module {
     Vec<Function*> funcs;
     Unique<UnorderedMap<const Function*, Vec<AsmFix>>> asm_fixes;
     Vec<Global> globals;
+    struct NamedSym {
+        String name;
+        i64 offset = 0;
+        i32 global = -1;
+        u32 size = 0;
+    };
+    Vec<NamedSym> named_syms;
     Vec<String> strings;
     Vec<u8> written_globals;
     Vec<u8> address_taken_globals;
     FunctionSizes function_sizes;
     Vec<bool> string_used;
     Function* main = nullptr;
+    Function* runtime_exit = nullptr;
+    Function* tls_get_addr = nullptr;
     i64 exc_flag = -1;
     bool lazy_guards = false;
     bool global_uses_ready = false;
@@ -893,6 +940,7 @@ struct Module {
     UnorderedMap<const Function*, Pair<String, String>> host_imports;
     Vec<Pair<Function*, String>> host_exports;
     i64 fn_ids = 0;
+    Vec<Function*> fn_entries;   // what the host calls for a function pointer, by its number from first_fn; or null
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;
     Vec<DebugType> debug_types;

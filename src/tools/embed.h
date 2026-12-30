@@ -192,7 +192,7 @@ inline fs::path library_source(const fs::path& rt, StringView name, StringView e
 
 inline String runtime_text(const fs::path& runtime, StringView arch, StringView os) {
     fs::path rt = runtime.parent_path();
-    String family(arch.starts_with("wasm") ? "wasm" : arch);
+    String family(arch.starts_with("wasm") ? "wasm" : arch.substr(0, arch.find('-')));
     auto part = [](const fs::path& path) {
         std::error_code error;
         return fs::is_regular_file(path, error) ? read(path) : String();
@@ -247,7 +247,7 @@ inline String strip_comments(StringView s) {
 }
 
 inline String runtime_embed(const fs::path& rt, StringView target) {
-    StringView arch = target.substr(0, target.find('-')), os = target.substr(target.find('-') + 1);
+    StringView arch = target.substr(0, target.rfind('-')), os = target.substr(target.rfind('-') + 1);
     String text = "namespace Ftl {\n";
     u64 hash = 1469598103934665603ull;
     constexpr u64 prime = 1099511628211ull;

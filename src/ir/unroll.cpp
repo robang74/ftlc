@@ -5,6 +5,8 @@
 #include "ir/cfg.h"
 #include "ir/passes.h"
 
+#include "front/parser.h"
+
 namespace Ftl::IR {
 
 static bool i32_range(const Inst* v) {
@@ -63,8 +65,11 @@ Inst* guard_walk_trip(Function& f, Block* g, Inst* d, i64 step, i64 count, Inst*
 namespace {
 
 constexpr int base_unroll_factor = 4;
-static bool unrollable(const Inst* i) {
-    if (i->op == Op::Call || is_vec_ty(i->ty) || is_vec_ty(i->mem)) return false;
+static bool unrollable(const Inst* i, bool v2f64 = false) {
+    if (i->op == Op::Call) return false;
+    if (is_vec_ty(i->ty) || is_vec_ty(i->mem))
+        if (!v2f64 || (is_vec_ty(i->ty) && i->ty != Ty::V2F64) || (is_vec_ty(i->mem) && i->mem != Ty::V2F64))
+            return false;
     return i->op != Op::Syscall || asm_kind(i) == AsmOp::AtomicLoad || asm_kind(i) == AsmOp::AtomicStore;
 }
 constexpr usize max_body_x8 = 5;
@@ -73,7 +78,7 @@ constexpr usize max_body = 24;
 
 class Unroller {
    public:
-    explicit Unroller(Function& f) : f_(f) {}
+    explicit Unroller(Function& f, bool v2f64 = false) : f_(f), v2f64_(v2f64) {}
 
     bool run() {
         bool changed = false;
@@ -86,6 +91,7 @@ class Unroller {
    private:
     Function& f_;
     IRBuilder ib_{f_};
+    bool v2f64_ = false;
     bool in_rpo_ = false;
     usize at_ = 0;
     UseLists uses_;
@@ -272,7 +278,7 @@ class Unroller {
 
     bool try_counted(Block* b) {
         CountedLoop c;
-        if (!counted_loop(b, c)) return false;
+        if (!counted_loop(b, c, counted_cmps, !v2f64_)) return false;
         Inst* t = b->terminator();
         Block* exit = c.exit;
         usize back = c.back_idx, pre_idx = c.pre_idx;
@@ -286,18 +292,22 @@ class Unroller {
         Ty iv_ty = next->ty;
         usize n = 0;
         Vec<Inst*> phis;
+        bool has_vfma = false;
         for (Inst* i : b->insts) {
             if (i->op == Op::Phi) {
                 phis.push_back(i);
                 continue;
             }
-            if (!unrollable(i)) return false;
-            n += !(i->op == Op::Select && recurrent_select(i));
+            if (!unrollable(i, v2f64_)) return false;
+            has_vfma |= i->op == Op::FFma && i->ty == Ty::V2F64;
+            n += !(i->op == Op::Select && recurrent_select(i)) && !(v2f64_ && i->op == Op::Splat && i->ty == Ty::V2F64);
         }
+        if (v2f64_ && !has_vfma) return false;
         usize rotated = 0;
         for (Inst* p : phis) rotated += p->ops.size() == 2 && p->ops[back]->op == Op::Phi && p->ops[back]->block == b;
         bool rotation = rotated >= 3 && n <= 2 * max_body + 3;
-        if (n > max_body + 3 && !rotation) return false;
+        usize limit = v2f64_ ? 36 : max_body + 3;
+        if (n > limit && !rotation) return false;
         auto outer_counter = [&](const Inst* s) {
             if (s->op == Op::Add && s->ops[1]->is_const()) s = s->ops[0];
             return s->op == Op::Phi && s->block != b && any_of(s->ops, [&](const Inst* o) {
@@ -353,7 +363,7 @@ class Unroller {
         Inst* s64 = iv_ty == Ty::I64 || uns || counts_down_by_one ? start : gb.make(Op::SExt, Ty::I64, {start});
         Inst* trip = counts_down_by_one ? gb.make(Op::Sub, iv_ty, {start, bound})
                           : gb.make(Op::Sub, uns ? iv_ty : Ty::I64, {b64, s64});
-        int factor = n <= max_body_x8 ? 2 * base_unroll_factor : n <= max_body_x4 || rotation ? base_unroll_factor : 2;
+        int factor = v2f64_ ? 4 : n <= max_body_x8 ? 2 * base_unroll_factor : n <= max_body_x4 || rotation ? base_unroll_factor : 2;
         Inst* enough;
         if (counts_down_by_one) {
             enough = gb.make(Op::Uge, Ty::I32, {trip, ib_.entry_const(iv_ty, factor)});
@@ -1119,10 +1129,20 @@ class FullUnroller {
                 return t->op == Op::Add && ((t->ops[1] == iv && t->ops[0]->op == Op::Shl) || (t->ops[0] == iv && t->ops[1]->op == Op::Shl))
                     && t->ops[t->ops[0] == iv]->ops[1]->is_const() && t->ops[t->ops[0] == iv]->ops[1]->imm == 2;
             };
+            auto local_store = [&](const Inst* a) {
+                auto has_alloca = [&](auto&& self, const Inst* p, int d) -> bool {
+                    if (p->op == Op::Alloca) return p->imm <= split_local_max;
+                    if (d >= 4) return false;
+                    if (p->op == Op::Add) return self(self, p->ops[0], d + 1) || self(self, p->ops[1], d + 1);
+                    return false;
+                };
+                return arch_info.arch == Arch::A64 && trip <= 8 && has_alloca(has_alloca, a, 0);
+            };
             for (Block* x : body)
                 for (Inst* i : x->insts)
-                    if ((i->op == Op::Store && !(trip <= 4 && i->mem == Ty::I8 && i->ops[0]->op == Op::Add
-                                                 && (field(i->ops[0]->ops[0]) || field(i->ops[0]->ops[1]))))
+                    if ((i->op == Op::Store && !local_store(i->ops[0])
+                         && !(trip <= 4 && i->mem == Ty::I8 && i->ops[0]->op == Op::Add
+                              && (field(i->ops[0]->ops[0]) || field(i->ops[0]->ops[1]))))
                         || i->op == Op::Call || i->op == Op::Syscall || i->op == Op::MemCopy || i->op == Op::VMem)
                         return 0;
         }
@@ -1359,9 +1379,9 @@ int unroll_local_loops(Function& f, i64 max_trip) {
 }
 
 int unroll_nested_constant_loops(Function& f) {
-    if (!has_back_edge(f)) return 0;
+    if (!has_back_edge(f) || f.blocks.size() > 512) return 0;
     int n = 0;
-    while (n < 8 && FullUnroller(f, false, 0, 16).run()) ++n;
+    while (n < 64 && FullUnroller(f, false, 0, 16).run()) ++n;
     return n;
 }
 
@@ -1509,14 +1529,25 @@ static Inst* exit_test(Function& f, const Vec<u8>& in, Inst* iv, Inst* next, Blo
 bool reduce_counter_products(Function& f) {
     Vec<u8> wanted;
     i64 k = 0;
-    for (Inst* m : insts_of(f))
-        if ((m->op == Op::Mul || m->op == Op::Shl) && counter_scale(m))
-            if (const Inst* x = scaled_phi(m, k); x && x->ops.size() == 2)
-                for (const Inst* o : x->ops)
-                    if (o->op == Op::Add && o->ops[0] == x && o->ops[1]->is_const()) {
-                        if (wanted.empty()) wanted.assign(usize(f.next_id), 0);
-                        wanted[x->id] = 1;
-                    }
+    auto mark_phi = [&](const Inst* x) {
+        if (!x || x->op != Op::Phi || x->ops.size() != 2) return;
+        for (const Inst* o : x->ops)
+            if (o->op == Op::Add && o->ops[0] == x && o->ops[1]->is_const()) {
+                if (wanted.empty()) wanted.assign(usize(f.next_id), 0);
+                wanted[x->id] = 1;
+            }
+    };
+    for (Inst* m : insts_of(f)) {
+        if ((m->op == Op::Mul || m->op == Op::Shl) && counter_scale(m)) {
+            mark_phi(scaled_phi(m, k));
+        } else if (m->op == Op::Mul && m->ty == Ty::I64) {
+            for (int side = 0; side < 2; ++side) {
+                const Inst* a = m->ops[side];
+                if (a->op == Op::Phi) mark_phi(a);
+                else if (a->op == Op::Add && a->ty == Ty::I64 && a->ops[1]->is_const()) mark_phi(a->ops[0]);
+            }
+        }
+    }
     if (wanted.empty()) return false;
     compute_rpo(f);
     compute_dominators(f);
@@ -1613,6 +1644,56 @@ bool reduce_counter_products(Function& f) {
                     }
                 }
                 if (repl.empty()) repl.resize(1, nullptr);
+            }
+            if (innermost && iv->ty == Ty::I64) {
+                for (int inv_round = 0; inv_round < 2; ++inv_round) {
+                    Inst* inv = nullptr;
+                    products.clear();
+                    for (Block* x : body) {
+                        if (!dominates(x, latch)) continue;
+                        for (Inst* m : x->insts) {
+                            if (m->op != Op::Mul || m->ty != Ty::I64 || (usize(m->id) < repl.size() && repl[m->id]))
+                                continue;
+                            for (int side = 0; side < 2; ++side) {
+                                Inst* a = m->ops[side];
+                                Inst* b = m->ops[1 - side];
+                                if (b->is_const() || (b->block && in[b->block->id])) continue;
+                                if (inv && b != inv) continue;
+                                i64 mk = 0;
+                                bool hit = (a == iv);
+                                if (!hit && a->op == Op::Add && a->ty == Ty::I64 && a->ops[0] == iv && a->ops[1]->is_const())
+                                    hit = true, mk = a->ops[1]->imm;
+                                if (hit) {
+                                    inv = b;
+                                    products.push_back({m, mk});
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!inv || products.empty()) break;
+                    IRBuilder P = B.before_terminator(pre);
+                    Inst* start = iv->ops[1 - back];
+                    Inst* init = start->is_const(0) ? B.entry_const(Ty::I64, 0) : P.make(Op::Mul, Ty::I64, {start, inv});
+                    Inst* stride = step == 1 ? inv : P.make(Op::Mul, Ty::I64, {inv, B.entry_const(Ty::I64, step)});
+                    Inst* p = f.new_inst(Op::Phi, Ty::I64);
+                    p->ops = {init, init};
+                    h->insert_at(0, p);
+                    ++hk;
+                    Inst* pn = B.at_index(next->block, next->block->index_of(next) + 1).make(Op::Add, Ty::I64, {p, stride});
+                    set_operand(p, back, pn);
+                    for (const CounterProduct& q : products) {
+                        if (q.k) {
+                            Inst* off = q.k == 1 ? inv : P.make(Op::Mul, Ty::I64, {inv, B.entry_const(Ty::I64, q.k)});
+                            q.mul->set_op(Op::Add);
+                            set_operands(q.mul, {p, off});
+                        } else {
+                            if (repl.size() <= usize(q.mul->id)) repl.resize(usize(f.next_id), nullptr);
+                            repl[q.mul->id] = p;
+                        }
+                    }
+                    if (repl.empty()) repl.resize(1, nullptr);
+                }
             }
         }
     }
@@ -1972,10 +2053,11 @@ bool fill_loops_as_memset(Function& f, Function* memset_fn, Function* memmove_fn
 }
 
 int unroll_loops(Function& f, void (*fold_copies)(Function&)) {
-    if (!has_back_edge(f)) return 0;
+    if (!has_back_edge(f) || f.blocks.size() > 2048) return 0;
     bool merged = merge_loop_entries(f);
     bool full = false;
     bool in_nest = false;
+    if (f.blocks.size() <= 512)
     for (int k = 0, rounds = 24; k < rounds; ++k) {
         if (k == 23)
             for (Inst* i : insts_of(f))
@@ -1991,6 +2073,144 @@ int unroll_loops(Function& f, void (*fold_copies)(Function&)) {
     bool changed = merged;
     changed |= Unroller(f).run();
     return full ? 2 : changed;
+}
+
+bool unroll_v2f64_loops(Function& f) {
+    if (!has_back_edge(f)) return false;
+    return Unroller(f, true).run();
+}
+
+static bool decompose_f64_addr(Inst* a, Inst*& base, Inst*& idx, i64& off) {
+    off = 0;
+    idx = nullptr;
+    if (a->op == Op::Add && a->ty == Ty::I64 && a->ops[1]->is_const()) {
+        off += a->ops[1]->imm;
+        a = a->ops[0];
+    }
+    if (a->op == Op::Add && a->ty == Ty::I64) {
+        Inst* l = a->ops[0];
+        Inst* r = a->ops[1];
+        if (l->op == Op::Shl && r->op != Op::Shl) std::swap(l, r);
+        if (r->op == Op::Shl && r->ops[1]->is_const(3)) {
+            base = l;
+            Inst* iv = r->ops[0];
+            if (iv->op == Op::Add && iv->ops[1]->is_const()) {
+                off += iv->ops[1]->imm * 8;
+                idx = iv->ops[0];
+            } else {
+                idx = iv;
+            }
+            return true;
+        }
+    }
+    base = a;
+    return true;
+}
+
+bool pair_splat_loads(Function& f) {
+    bool any_splat = false;
+    for (Block* b : f.blocks)
+        for (Inst* i : b->insts)
+            if (i->op == Op::Splat && i->ty == Ty::V2F64) { any_splat = true; break; }
+    if (!any_splat) return false;
+
+    UseLists uses;
+    uses.build(f);
+    bool changed = false;
+    IRBuilder ib(f);
+
+    struct Entry {
+        Inst* load;
+        Inst* base;
+        Inst* idx;
+        i64 off;
+        usize pos;
+    };
+
+    for (Block* b : f.blocks) {
+        usize n = b->insts.size();
+        if (n < 6 || n > 4096) continue;
+        Vec<Entry> run;
+        auto flush = [&] {
+            if (run.size() < 2) { run.clear(); return; }
+            std::ranges::sort(run, [](const Entry& a, const Entry& c) {
+                if (a.base != c.base) return a.base->id < c.base->id;
+                if (a.idx != c.idx) return (a.idx ? a.idx->id : -1) < (c.idx ? c.idx->id : -1);
+                return a.off < c.off;
+            });
+            for (usize i = 0; i + 1 < run.size();) {
+                if (run[i].base == run[i + 1].base && run[i].idx == run[i + 1].idx
+                    && run[i + 1].off == run[i].off + 8) {
+                    // Check if a second adjacent pair follows at +16, +24
+                    bool quad = (i + 3 < run.size() && run[i + 2].base == run[i].base && run[i + 2].idx == run[i].idx
+                                 && run[i + 2].off == run[i].off + 16 && run[i + 3].base == run[i].base
+                                 && run[i + 3].idx == run[i].idx && run[i + 3].off == run[i].off + 24);
+                    // The pair is loaded where its first load stands: the others must come after it.
+                    quad = quad && run[i].pos < run[i + 2].pos && run[i].pos < run[i + 3].pos;
+                    if (run[i].pos > run[i + 1].pos) {
+                        ++i;
+                        continue;
+                    }
+                    Inst* l0 = run[i].load;
+                    Inst* l1 = run[i + 1].load;
+                    usize ins = 0;
+                    for (usize k = 0; k < b->insts.size(); ++k)
+                        if (b->insts[k] == l0) { ins = k; break; }
+                    Inst* p0 = l0->ops[0];
+                    auto at = ib.at(b, ins);
+                    Inst* v0 = at.load(Ty::V2F64, Ty::V2F64, p0);
+                    Inst* e0 = at.make(Op::VLane, Ty::F64, {v0}); e0->imm = 0;
+                    Inst* e1 = at.make(Op::VLane, Ty::F64, {v0}); e1->imm = 1;
+                    Inst* v1 = nullptr;
+                    Inst* e2 = nullptr;
+                    Inst* e3 = nullptr;
+                    if (quad) {
+                        Inst* p1 = at.make(Op::Add, Ty::I64, {p0, ib.entry_const(Ty::I64, 16)});
+                        v1 = at.load(Ty::V2F64, Ty::V2F64, p1);
+                        e2 = at.make(Op::VLane, Ty::F64, {v1}); e2->imm = 0;
+                        e3 = at.make(Op::VLane, Ty::F64, {v1}); e3->imm = 1;
+                    }
+                    auto repl = [&](Inst* old_l, Inst* nv) {
+                        for (Inst* u : uses.of(old_l))
+                            for (Inst*& o : u->ops)
+                                if (o == old_l) o = nv;
+                    };
+                    repl(l0, e0);
+                    repl(l1, e1);
+                    if (quad) {
+                        repl(run[i + 2].load, e2);
+                        repl(run[i + 3].load, e3);
+                    }
+                    changed = true;
+                    i += quad ? 4 : 2;
+                } else {
+                    ++i;
+                }
+            }
+            run.clear();
+        };
+
+        for (usize k = 0; k < b->insts.size(); ++k) {
+            Inst* i = b->insts[k];
+            if (i->op != Op::Load && i->op != Op::Phi && !is_pure(i->op)) {
+                flush();
+                continue;
+            }
+            if (i->op == Op::Load && i->ty == Ty::F64 && i->mem == Ty::F64) {
+                auto ulist = uses.of(i);
+                bool only_splat = !ulist.empty();
+                for (Inst* u : ulist) if (u->op != Op::Splat || u->ty != Ty::V2F64) { only_splat = false; break; }
+                if (only_splat) {
+                    Inst *base = nullptr, *idx = nullptr;
+                    i64 off = 0;
+                    if (decompose_f64_addr(i->ops[0], base, idx, off))
+                        run.push_back({i, base, idx, off, k});
+                }
+            }
+        }
+        flush();
+    }
+    return changed;
 }
 
 }

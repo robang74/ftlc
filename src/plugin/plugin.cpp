@@ -34,7 +34,62 @@ static void check_registry() {
                 for (const char* b : v[j]->providers)
                     if (a && b && iequal(a, b))
                         fatal("plugins '{}' and '{}' both provide '{}'", v[i]->name, v[j]->name, a);
+            for (const char* a : v[i]->pragmas)
+                for (const char* b : v[j]->pragmas)
+                    if (a && b && StringView(a) == b)
+                        fatal("plugins '{}' and '{}' both provide the pragma '{}'", v[i]->name, v[j]->name, a);
+            for (const char* a : v[i]->include_prefixes)
+                for (const char* b : v[j]->include_prefixes)
+                    if (a && b && StringView(a) == b)
+                        fatal("plugins '{}' and '{}' both provide include prefix '{}'", v[i]->name, v[j]->name, a);
         }
+    for (const Plugin* p : v)
+        for (const char* name : p->pragmas)
+            if (name && *name && !p->pragma)
+                fatal("plugin '{}' claims the pragma '{}' but has no pragma handler", p->name, name);
+    for (const Plugin* p : v)
+        for (const char* prefix : p->include_prefixes)
+            if (prefix) {
+                if (!*prefix) fatal("plugin '{}' claims an empty include prefix", p->name);
+                if (!p->include) fatal("plugin '{}' claims include prefix '{}' but has no include handler", p->name, prefix);
+            }
+}
+
+bool report(const Plugin* pl, const Vec<Message>& messages, SrcLoc fallback, const char* derive) {
+    if (messages.empty()) return false;
+    bool lift = !derive && link_warnings && diag_no_warnings();
+    if (lift) diag_set_no_warnings(false);
+    bool failed = false;
+    Diagnostic g;
+    bool have = false;
+    auto loc = [&](const Message& m) { return m.pos.loc_line ? SrcLoc{m.pos.loc_line, m.pos.col} : fallback; };
+    auto flush = [&] {
+        if (!have) return;
+        if (derive && (g.loc.line != fallback.line || g.loc.col != fallback.col))
+            g.notes.push_back({DiagNote::PluginExpansion, fallback,
+                               "in expansion of derive from plugin " + String(pl->name), {}});
+        diag_report(std::move(g));
+    };
+    for (const Message& m : messages) {
+        if (m.severity == Severity::Note) {
+            if (have) g.notes.push_back({DiagNote::Plain, loc(m), m.text, {}});
+            continue;
+        }
+        flush();
+        failed |= m.severity == Severity::Error;
+        have = m.severity == Severity::Error || warnings_on(pl);
+        if (!have) continue;
+        g = Diagnostic{};
+        g.loc = loc(m);
+        g.message = m.text;
+        g.severity = m.severity == Severity::Error ? DiagSeverity::Error : DiagSeverity::Warning;
+        if (m.severity == Severity::Warning) g.flag = warning_flag(pl);
+        if ((!m.fixit.empty() || m.len) && g.loc.line)
+            g.fix.push_back({m.len ? DiagFixEdit::At : DiagFixEdit::Token, g.loc, m.len, m.fixit});
+    }
+    flush();
+    if (lift) diag_set_no_warnings(true);
+    return failed;
 }
 
 usize utf8_invalid(const u8* b, const u8* e) {
@@ -164,6 +219,31 @@ const Plugin* find_provider(StringView path, const char** ext) {
                 best = p, best_len = s.size(), ext ? void(*ext = e) : void();
         }
     return best;
+}
+
+const Plugin* find_include_prefix(StringView name, StringView* prefix) {
+    check_registry();
+    const Plugin* best = nullptr;
+    StringView matched;
+    for (const Plugin* p : all())
+        for (const char* value : p->include_prefixes) {
+            if (!value || !*value) continue;
+            StringView candidate(value);
+            if (candidate.size() <= matched.size() || name.size() < candidate.size() || !name.starts_with(candidate)) continue;
+            best = p;
+            matched = candidate;
+        }
+    if (prefix) *prefix = matched;
+    return best;
+}
+
+const Plugin* find_pragma(StringView name) {
+    check_registry();
+    for (const Plugin* p : all())
+        if (p->pragma)
+            for (const char* n : p->pragmas)
+                if (n && name == n) return p;
+    return nullptr;
 }
 
 namespace {

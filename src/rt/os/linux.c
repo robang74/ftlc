@@ -13,6 +13,7 @@ __attribute__((noinline)) void longjmp(long* env, int v) { __builtin_syscall(__F
 int sigsetjmp(long* env, int savemask) { return (int)__builtin_syscall(__FTL_NR_getpid) & 0; }
 long __ftl_vdso_call(long id, long* ts, long fn) { return __builtin_syscall(__FTL_NR_clock_gettime, id, (long)ts, fn); }
 #endif
+__attribute__((noinline, cold)) long __ftl_fnptr_raw_wide(long id) { return __builtin_syscall(__FTL_NR_getpid, id); }
 __attribute__((noinline, cold)) long __ftl_fnptr_raw(long id) { return __builtin_syscall(__FTL_NR_getpid, id); }
 void _Exit(int code) { __builtin_syscall(__FTL_NR_exit_group, code); }
 void _exit(int code) { __builtin_syscall(__FTL_NR_exit_group, code); }
@@ -192,7 +193,125 @@ int __ftl_gettid(void) {
   return __ftl_tid;
 }
 int __ftl_live_threads = 1;
+#if defined(__x86_64__) && !defined(__ftl_host_os__)
+long __ftl_dl_dlsym;
+__attribute__((noinline)) long __ftl_dl_call(long a, long b, long c, long d, long fn) {
+  return __builtin_syscall(__FTL_NR_getpid, a, b, c, d, fn);
+}
+static void __ftl_dl_say(const char* s) {
+  long n = 0;
+  while (s[n]) n++;
+  __builtin_syscall(__FTL_NR_write, 2, (long)s, n);
+}
+long __ftl_dl_find(long* slot, const char* name) {
+  long f = __FTL_LOADP(slot);
+  if (!f) {
+    f = __ftl_dl_call(0, (long)name, 0, 0, __ftl_dl_dlsym);
+    if (!f) {
+      __ftl_dl_say("ftlc: the system C library has no ");
+      __ftl_dl_say(name);
+      __ftl_dl_say("\n");
+      abort();
+    }
+    __builtin_ftl_asm(12 | 8 << 8, 0, slot, f);
+  }
+  return f;
+}
+#define __FTL_DL(name, a, b, c, d) \
+  ({ static long slot; __ftl_dl_call((long)(a), (long)(b), (long)(c), (long)(d), __ftl_dl_find(&slot, name)); })
+static __thread int __ftl_dl_failed;
+static long __ftl_dl_error;
+// (a program written with --native-object is linked with the system's C library, which these name)
+void* __ftl_libc_dlopen(const char*, int);
+void* __ftl_libc_dlsym(void*, const char*);
+int __ftl_libc_dlclose(void*);
+char* __ftl_libc_dlerror(void);
+void* dlopen(const char* file, int mode) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_dlopen(file, mode);
+  if (__builtin_ftl_dlopen()) {
+    __ftl_dl_find(&__ftl_dl_error, "dlerror");
+    return (void*)__FTL_DL("dlopen", file, mode, 0, 0);
+  }
+  return __ftl_dl_failed = 1, (void*)0;
+}
+void* dlsym(void* handle, const char* name) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_dlsym(handle, name);
+  if (__builtin_ftl_dlopen()) {
+    __ftl_dl_find(&__ftl_dl_error, "dlerror");
+    return (void*)__ftl_dl_call((long)handle, (long)name, 0, 0, __ftl_dl_dlsym);
+  }
+  return __ftl_dl_failed = 1, (void*)0;
+}
+int dlclose(void* handle) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_dlclose(handle);
+  if (__builtin_ftl_dlopen()) return (int)__FTL_DL("dlclose", handle, 0, 0, 0);
+  return __ftl_dl_failed = 1, -1;
+}
+char* dlerror(void) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_dlerror();
+  if (__builtin_ftl_dlopen()) return (char*)__ftl_dl_call(0, 0, 0, 0, __ftl_dl_find(&__ftl_dl_error, "dlerror"));
+  int failed = __ftl_dl_failed;
+  __ftl_dl_failed = 0;
+  return failed ? "FTLC loads shared libraries only in a program built with -fdlopen" : 0;
+}
+int dladdr(const void* addr, Dl_info* info) {
+  return __builtin_ftl_dlopen() ? (int)__FTL_DL("dladdr", addr, info, 0, 0) : 0;
+}
+__attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
+  __ftl_dl_say("ftlc: a call through a null pointer, or one of a type that FTLC cannot pass to a shared library\n");
+  abort();
+}
+struct __ftl_dl_thread {
+  struct __ftl_thread t;
+  long handle;
+  long env[32];
+};
+void* __ftl_dl_thread_main(struct __ftl_dl_thread* d) {
+  __FTL_STORE4(&d->t.tid, (int)__builtin_syscall(__FTL_NR_gettid));
+  if (!setjmp(d->env)) __ftl_thread_main(&d->t);
+  __FTL_STORE4(&d->t.tid, 0);
+  __ftl_futex_wake(&d->t.tid, 0x7fffffff);
+  return 0;
+}
+__attribute__((noinline)) long __ftl_dl_entry(long which) {
+  if (which == 99) __ftl_dl_thread_main(0);
+  return __builtin_syscall(__FTL_NR_getpid);
+}
+void __ftl_dl_stack(struct __ftl_thread* t, long* lo, long* hi) {
+  long attr[8], size = 0;
+  if (__FTL_DL("pthread_getattr_np", ((struct __ftl_dl_thread*)t)->handle, attr, 0, 0)) return;
+  __FTL_DL("pthread_attr_getstack", attr, lo, &size, 0);
+  __FTL_DL("pthread_attr_destroy", attr, 0, 0, 0);
+  *hi = *lo + size;
+}
+static struct __ftl_thread* __ftl_dl_thread_create(void* (*fn)(void*), void* arg, long stack, unsigned long* out) {
+  long r = __builtin_syscall(__FTL_NR_mmap, 0, 4096, 3, 0x22, -1, 0);
+  if (r < 0 && r > -4096) return 0;
+  struct __ftl_dl_thread* d = (struct __ftl_dl_thread*)r;
+  d->t.tid = -1;
+  d->t.fn = fn;
+  d->t.arg = arg;
+  d->t.map = (char*)d;
+  d->t.map_size = 4096;
+  if (out) *out = (unsigned long)d;
+  long attr[8];
+  __FTL_DL("pthread_attr_init", attr, 0, 0, 0);
+  __FTL_DL("pthread_attr_setstacksize", attr, (stack + __ftl_tls_info[1] + 4095) & ~4095L, 0, 0);
+  __FTL_XADD4(&__ftl_live_threads, 1);
+  unsigned long all = ~0UL;
+  __builtin_syscall(__FTL_NR_rt_sigprocmask, 2, (long)&all, (long)&d->t.sigmask, 8);
+  unsigned long mask = d->t.sigmask;
+  int e = (int)__FTL_DL("pthread_create", &d->handle, attr, __ftl_dl_entry(0), d);
+  __builtin_syscall(__FTL_NR_rt_sigprocmask, 2, (long)&mask, 0, 8);
+  __FTL_DL("pthread_attr_destroy", attr, 0, 0, 0);
+  if (!e) return &d->t;
+  __FTL_XADD4(&__ftl_live_threads, -1);
+  __builtin_syscall(__FTL_NR_munmap, (long)d, 4096);
+  return 0;
+}
+#endif
 __thread void (*__ftl_exit_notes_run)(void);
+void __ftl_libc_pthread_exit(void*);
 void __ftl_thread_exit(void* r) {
   struct __ftl_thread* t = __ftl_self_thread;
   __FTL_HANDLE(t)->result = r;
@@ -202,6 +321,7 @@ void __ftl_thread_exit(void* r) {
   __ftl_free_later(0);
   if (__FTL_XADD4(&__ftl_live_threads, -1) == 1) exit(0);
   if (!t) {
+    if (__builtin_ftl_native_object()) __ftl_libc_pthread_exit(r);
     __builtin_syscall(__FTL_NR_set_tid_address, (long)&__ftl_main_thread.tid);
     for (;;) __builtin_syscall(__FTL_NR_exit, 0);
   }
@@ -211,19 +331,34 @@ void __ftl_thread_exit(void* r) {
   __ftl_spare_put_all_at_exit();
   for (int k = 0; k < 2; k++)
     if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
+#if defined(__x86_64__) && !defined(__ftl_host_os__)
+  if (__builtin_ftl_dlopen()) longjmp(((struct __ftl_dl_thread*)t)->env, 1);
+#endif
+  if (__builtin_ftl_native_object()) {
+    __FTL_STORE4(&t->tid, 0);
+    __ftl_futex_wake(&t->tid, 1);
+    __ftl_libc_pthread_exit(r);
+  }
   for (;;) __builtin_syscall(__FTL_NR_exit, 0);
 }
 void __ftl_thread_main(struct __ftl_thread* t) {
   __ftl_self_thread = t;
   __ftl_tid = (int)__builtin_syscall(__FTL_NR_gettid);
+  __FTL_STORE4(&t->tid, __ftl_tid);
   __ftl_tls_init();
   if (__FTL_LOADP(&__ftl_dead_owners)) __ftl_me_get();
   __builtin_syscall(__FTL_NR_rt_sigprocmask, 2, (long)&t->sigmask, 0, 8);
   __ftl_thread_exit(t->fn(t->arg));
 }
+int __ftl_libc_pthread_join(unsigned long, void**);
 #if !defined(__ftl_host_os__)
+int __ftl_libc_pthread_create(unsigned long*, void*, long, void*);
+// The x64 backend replaces this body with the address of __ftl_thread_main.
+__attribute__((noinline)) long __ftl_host_entry(void) { return __builtin_syscall(__FTL_NR_getpid); }
 long __ftl_clone(long flags, char* stack, int* ptid, int* ctid, char* tls, struct __ftl_thread* t) {
   if (!flags) __ftl_thread_main(t);
+  if (__builtin_ftl_native_object())
+    return -__ftl_libc_pthread_create(&t->native_thread, 0, __ftl_host_entry(), t);
   return __builtin_syscall(__FTL_NR_clone, flags, (long)stack, (long)ptid, (long)ctid, (long)tls);
 }
 #endif
@@ -231,6 +366,17 @@ static struct __ftl_thread* __ftl_stack_cache;
 static long __ftl_stack_cache_bytes;
 static int __ftl_stack_cache_n;
 static void __ftl_stack_release(struct __ftl_thread* t) {
+#if defined(__x86_64__) && !defined(__ftl_host_os__)
+  if (__builtin_ftl_dlopen()) {
+    __FTL_DL("pthread_join", ((struct __ftl_dl_thread*)t)->handle, 0, 0, 0);
+    __builtin_syscall(__FTL_NR_munmap, (long)t, 4096);
+    return;
+  }
+#endif
+  if (__builtin_ftl_native_object()) {
+    free((char*)t - 64);
+    return;
+  }
   if (__ftl_stack_cache_n == 16 || __ftl_stack_cache_bytes + t->map_size > (64L << 20)) {
     __builtin_syscall(__FTL_NR_munmap, (long)t->map, t->map_size);
     return;
@@ -282,7 +428,27 @@ struct __ftl_thread* __ftl_thread_create_stack(void* (*fn)(void*), void* arg, lo
   if (__ftl_fflush_hook) __ftl_fflush_hook();
   if (!__ftl_threaded) __FTL_OSB(1), __ftl_sin_share();
   __ftl_threaded = 1;
+  if (__builtin_ftl_native_object()) {
+    if (stack) return 0;
+    // std::thread identifies the worker by the 64 bytes before its handle.
+    char* p = (char*)calloc(1, 64 + sizeof(struct __ftl_thread));
+    if (!p) return 0;
+    struct __ftl_thread* t = (struct __ftl_thread*)(p + 64);
+    t->tid = -1;
+    t->fn = fn;
+    t->arg = arg;
+    if (out) *out = (unsigned long)t;
+    __builtin_syscall(__FTL_NR_rt_sigprocmask, 2, 0, (long)&t->sigmask, 8);
+    __FTL_XADD4(&__ftl_live_threads, 1);
+    if (!__ftl_clone(1, 0, 0, 0, 0, t)) return t;
+    __FTL_XADD4(&__ftl_live_threads, -1);
+    free(p);
+    return 0;
+  }
   if (!stack) stack = __ftl_thread_stack;
+#if defined(__x86_64__) && !defined(__ftl_host_os__)
+  if (__builtin_ftl_dlopen()) return __ftl_dl_thread_create(fn, arg, stack, out);
+#endif
   long align = __ftl_tls_info[3];
   long g = (long)__FTL_PAGE, pm = g - 1;
 #if defined(__ftl_host_os__)
@@ -344,6 +510,12 @@ struct __ftl_thread* __ftl_thread_create(void* (*fn)(void*), void* arg, long sta
   return __ftl_thread_create_stack(fn, arg, stack, out, 0);
 }
 void* __ftl_thread_join(struct __ftl_thread* t) {
+  if (__builtin_ftl_native_object()) {
+    if (__ftl_libc_pthread_join(t->native_thread, 0)) return 0;
+    void* r = t->result;
+    free((char*)t - 64);
+    return r;
+  }
   int tid;
   while ((tid = __FTL_LOAD4(&t->tid)) != 0) __builtin_syscall(__FTL_NR_futex, (long)&t->tid, 0, tid, 0, 0, 0);
   void* r = t->result;
@@ -492,9 +664,45 @@ int dup3(int fd, int to, int flags) {
   if (to == 1 || to == 2) __ftl_flush();
   return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_dup3, fd, to, flags));
 }
+long lseek64(int fd, long off, int whence) { return lseek(fd, off, whence); }
+int ftruncate64(int fd, long n) { return ftruncate(fd, n); }
+int truncate64(const char* path, long n) { return truncate(path, n); }
+long pread64(int fd, void* p, unsigned long n, long off) { return pread(fd, p, n, off); }
+long pwrite64(int fd, const void* p, unsigned long n, long off) { return pwrite(fd, p, n, off); }
+void* mmap64(void* a, unsigned long n, int prot, int flags, int fd, long off) { return mmap(a, n, prot, flags, fd, off); }
+int open64(const char* path, int flags, ...) {
+  va_list ap;
+  va_start(ap, flags);
+  int mode = va_arg(ap, int);
+  va_end(ap);
+  return open(path, flags, mode);
+}
+long sendfile(int out, int in, long* off, unsigned long n) {
+  if (out == 1 || out == 2) __ftl_flush();
+  return __ftl_sysret(__builtin_syscall(__FTL_NR_sendfile, out, in, (long)off, (long)n));
+}
+long sendfile64(int out, int in, long* off, unsigned long n) { return sendfile(out, in, off, n); }
+long copy_file_range(int in, long* in_off, int out, long* out_off, unsigned long n, unsigned flags) {
+  return __ftl_sysret(__builtin_syscall(__FTL_NR_copy_file_range, in, (long)in_off, out, (long)out_off, (long)n, (long)flags));
+}
+int renameat2(int adir, const char* a, int bdir, const char* b, unsigned flags) {
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_renameat2, adir, (long)a, bdir, (long)b, (long)flags));
+}
+int renameat(int adir, const char* a, int bdir, const char* b) { return renameat2(adir, a, bdir, b, 0); }
 int access(const char* path, int mode) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_faccessat, -100L, (long)path, mode)); }
 int stat(const char* path, struct stat* st) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_newfstatat, -100L, (long)path, (long)st, 0)); }
 int lstat(const char* path, struct stat* st) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_newfstatat, -100L, (long)path, (long)st, 0x100)); }
+struct statx_timestamp { long tv_sec; unsigned tv_nsec; int __pad; };
+struct statx {
+  unsigned stx_mask, stx_blksize; unsigned long stx_attributes; unsigned stx_nlink, stx_uid, stx_gid;
+  unsigned short stx_mode, __pad0; unsigned long stx_ino, stx_size, stx_blocks, stx_attributes_mask;
+  struct statx_timestamp stx_atime, stx_btime, stx_ctime, stx_mtime;
+  unsigned stx_rdev_major, stx_rdev_minor, stx_dev_major, stx_dev_minor; unsigned long stx_mnt_id;
+  unsigned stx_dio_mem_align, stx_dio_offset_align; unsigned long __pad1[12];
+};
+int statx(int dir, const char* path, int flags, unsigned mask, struct statx* st) {
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_statx, dir, (long)path, (long)flags, (long)mask, (long)st));
+}
 int utimensat(int dirfd, const char* path, const struct timespec* times, int flags) {
   return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_utimensat, dirfd, (long)path, (long)times, flags));
 }
@@ -1539,3 +1747,23 @@ struct dirent* readdir(DIR* d) {
   d->entry.d_name[255] = 0;
   return &d->entry;
 }
+#if defined(__x86_64__) && !defined(__ftl_host_os__)
+// --native-object: a function pointer is the address of an eight-byte slot from 0x10000 on. The compiler writes the
+// slots' jumps into the object, and where they are and how many bytes they take into __ftl_native_fns.
+long __ftl_native_fns[2] = {1, 1};
+void __ftl_native_start(void) {
+  long at = 0x10000, n = __ftl_native_fns[1];
+  long r = __builtin_syscall(__FTL_NR_mmap, at, n, 3, 0x100022, -1, 0);
+  if (r != at) {
+    if (r > 0 || r < -4095) __builtin_syscall(__FTL_NR_munmap, r, n);
+    __ftl_dl_say("ftlc: no memory at 0x10000 (vm.mmap_min_addr): libraries cannot call this program's functions\n");
+    return;
+  }
+  memcpy((void*)at, (void*)__ftl_native_fns[0], n);
+  __builtin_syscall(__FTL_NR_mprotect, at, n, 5);
+}
+__attribute__((noinline, cold)) void __ftl_native_no_fn(void) {
+  __ftl_dl_say("ftlc: a library called a function pointer of this program's whose type it cannot call\n");
+  abort();
+}
+#endif

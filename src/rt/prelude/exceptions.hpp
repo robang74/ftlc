@@ -314,7 +314,8 @@ template <class T> struct __ftl_mv_ptr {
   T&& operator[](long i) const { return static_cast<T&&>(p[i]); }
 };
 template <bool End = false, class V, class It> void __ftl_insert_range(V& v, long at, It f, It l) {
-  if constexpr (requires { l - f; } && !__builtin_ftl_lvalue(*declval<It&>())) {
+  // A sized forward range can support subtraction without supporting indexing.
+  if constexpr (requires { l - f; } && (!requires { f[0L]; } || !__builtin_ftl_lvalue(*declval<It&>()))) {
     long k = l - f;
     if (k > 0) __ftl_insert_k<End>(v, at, k, __ftl_fwd_at<It>{f, f});
     return;
@@ -942,6 +943,9 @@ class type_info;
 [[ftl::hooks(fn_base = __ftl_function_base, fn_ttp = __ftl_function_ttp, fn_move_ttp = __ftl_move_function_ttp, fn_id = __id, fn_obj = __obj, fn_x = __x)]];
 template <class S> struct __ftl_function_ttp;
 template <class S> struct __ftl_move_function_ttp;
+// std::function where its name alone is a template argument.
+template <class F> using __ftl_function_t = std::function<F>;
+template <class F> using __ftl_move_only_function_t = std::move_only_function<F>;
 template <class S> struct __ftl_function_base;
 template <class R, class... A> struct __ftl_function_base<R(A...)> {
   using __ftl_relocatable = void;
@@ -1004,6 +1008,7 @@ template <class R, class... A> struct __ftl_function_base<R(A...)> {
     __x = o.__x;
     o.__x = p;
   }
+#if __GXX_RTTI
   const type_info& target_type() const noexcept {
     if (__id < 0) return *(const type_info*)__ftl_callable_manage(__id, __obj, 2);
     if (__id > 0) return typeid(R (*)(A...));
@@ -1017,6 +1022,7 @@ template <class R, class... A> struct __ftl_function_base<R(A...)> {
     if (__id == 0 || target_type() != typeid(T)) return nullptr;
     return __id < 0 ? (const T*)__ftl_callable_manage(__id, (void*)&__obj, 3) : (const T*)(const void*)&__id;
   }
+#endif
 };
 [[ftl::hooks(exc_obj = __o, exc_type = __t)]];
 struct exception_ptr {
@@ -1077,9 +1083,15 @@ template <class T> void throw_with_nested(T&& t) {
     throw static_cast<T&&>(t);
 }
 template <class E> void rethrow_if_nested(const E& e) {
+#if __GXX_RTTI
   if constexpr (is_polymorphic_v<E>
                 && (!is_base_of_v<nested_exception, E> || is_convertible_v<const E*, const nested_exception*>))
     if (const nested_exception* p = dynamic_cast<const nested_exception*>(__builtin_addressof(e))) p->rethrow_nested();
+#else
+  if constexpr (is_polymorphic_v<E> && is_base_of_v<nested_exception, E>
+                && is_convertible_v<const E*, const nested_exception*>)
+    if (const nested_exception* p = static_cast<const nested_exception*>(__builtin_addressof(e))) p->rethrow_nested();
+#endif
 }
 using terminate_handler = void (*)();
 inline terminate_handler __ftl_terminate_handler = nullptr;

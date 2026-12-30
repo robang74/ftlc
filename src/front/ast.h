@@ -353,6 +353,8 @@ struct StructDef {
     ThinVec<Func*> vtable;
     String key_text;
     u32 key_name = 0, key_ns = 0;
+    Vec<Expr*> annotations;
+    UnorderedMap<u32, Vec<Expr*>> field_annotations;
 };
 inline void sym_bit_set(Vec<u64>& v, u32 sym) {
     if ((sym >> 6) >= v.size()) v.resize((sym >> 6) + 1 + (sym >> 7), 0);
@@ -382,6 +384,7 @@ extern Type *schar_type, *llong_type, *ullong_type;
 extern Type *float32_type, *float64_type, *float32x_type;
 extern Type* ldouble_type;
 void init();
+void reset();
 Type* ptr(Type* base);
 Type* qual(Type* t, u8 cv);
 inline Type* unqual(Type* t) { return t->cv ? t->unq : t; }
@@ -436,6 +439,11 @@ struct Var {
     static constexpr u8 obj_vol = 4;
     static constexpr u8 closure_const = 8;
     bool global = false;
+    bool internal = false;
+    bool runtime = false;
+    bool weak = false;
+    bool common = false;
+    bool def = false;
     bool tls = false;
     bool tls_dyn = false;
     bool tls_undef = false;
@@ -470,6 +478,7 @@ struct Var {
     SrcLoc loc;
     Type* ty;
     i64 const_value = 0;
+    u32 host_names[3] = {};
     Var* alias = nullptr;
     Var* at_ptr = nullptr;
     struct Reloc {
@@ -477,6 +486,7 @@ struct Var {
         i32 string_index;
         Var* target = nullptr;
         i64 addend = 0;
+        Func* func_target = nullptr;
     };
     struct Rare {
         struct Func* cleanup = nullptr;
@@ -488,6 +498,7 @@ struct Var {
         Vec<Reloc> relocs;
         u32 reloc_count = 0;
         u8 reloc_order = 0;
+        u32 cxx_link_name = 0;
     };
     RareBox<Rare> rare;
 
@@ -496,6 +507,8 @@ struct Var {
     const struct Field* bf() const { return rare.get().bf; }
     Type* sb_decl_ty() const { return rare.get().sb_decl_ty; }
     Var* dtor_flag() const { return rare.get().dtor_flag; }
+    u32 cxx_link_name() const { return rare.get().cxx_link_name; }
+    void set_cxx_link_name(u32 name) { rare.own().cxx_link_name = name; }
     const Vec<u8>& cdata() const { return rare.get().data; }
     const Vec<Reloc>& crelocs() const { return rare.get().relocs; }
     const Vec<u8>& data() const { return cdata(); }
@@ -503,7 +516,7 @@ struct Var {
     Vec<u8>& data() { return rare.own().data; }
     Vec<Reloc>& relocs() { return rare.own().relocs; }
 };
-static_assert(sizeof(void*) != 8 || sizeof(Var) == 96);
+static_assert(sizeof(void*) != 8 || sizeof(Var) == 120);
 
 enum class ExprKind : u8 {
     Int, Float, Str, Var, FuncRef,
@@ -525,9 +538,19 @@ inline const Vec<Expr*> no_exprs;
 inline const Vec<Stmt*> no_stmts;
 
 struct AstArena {
+    struct Destructor {
+        void* ptr;
+        void (*fn)(void*);
+    };
     usize cur = 0, end = 0;
     Vec<Pair<void*, usize>> chunks;
+    Vec<Destructor> destructors;
     void* refill(usize size, usize align);
+    template <class T>
+    void track(T* p) {
+        if constexpr (!std::is_trivially_destructible_v<T>)
+            destructors.push_back({static_cast<void*>(p), [](void* q) { static_cast<T*>(q)->~T(); }});
+    }
 };
 inline AstArena ast_arena;
 inline void* ast_alloc(usize size, usize align) {
@@ -535,6 +558,12 @@ inline void* ast_alloc(usize size, usize align) {
     if (p + size > ast_arena.end) return ast_arena.refill(size, align);
     ast_arena.cur = p + size;
     return reinterpret_cast<void*>(p);
+}
+template <class T, class... A>
+T* ast_make(A&&... args) {
+    T* p = new (ast_alloc(sizeof(T), alignof(T))) T(std::forward<A>(args)...);
+    ast_arena.track(p);
+    return p;
 }
 void release_ast();
 
@@ -583,7 +612,7 @@ struct Expr {
     const Vec<Expr*>& args() const { return has_args(kind) && list ? *list : no_exprs; }
     const Vec<Expr*>& cargs() const { return args(); }
     void set_args(Vec<Expr*>&& v) {
-        list = new (ast_alloc(sizeof(Vec<Expr*>), alignof(Vec<Expr*>))) Vec<Expr*>(std::move(v));
+        list = ast_make<Vec<Expr*>>(std::move(v));
     }
     Expr* third() const { return kind == ExprKind::Cond ? c : nullptr; }
     Stmt* body_stmt() const { return kind == ExprKind::StmtExpr ? stmt : nullptr; }
@@ -619,6 +648,7 @@ struct Stmt {
     bool is_default = false;
     i8 likely = 0;
     u8 unroll = 0;
+    bool in_library = false;   // (loc is then a line of the library, not of the program)
     SrcLoc loc;
     u8 ce_scope = 0;
     Expr* expr = nullptr;
@@ -654,13 +684,14 @@ struct Stmt {
     }
 };
 inline i64 Stmt::case_hi() const { return kind == StmtKind::Case && expr ? expr->ival : case_value; }
-static_assert(sizeof(void*) != 8 || sizeof(Stmt) == 48);
+static_assert(sizeof(void*) != 8 || sizeof(Stmt) == 56);
 
 struct LazyBody;
 
 using ParamCv = SmallVec<u8, 8>;
 struct Func {
     u32 name;
+    u32 link_name = 0;
     u32 ns = 0;
     u32 method = 0;
     i32 id = -1;
@@ -689,6 +720,7 @@ struct Func {
     bool in_class : 1 = false, dispatcher : 1 = false, fp_thunk : 1 = false, vol_locals : 1 = false;
     bool uses_alloca : 1 = false, always_inline : 1 = false, conv_by_name : 1 = false, is_friend : 1 = false;
     bool has_packs : 1 = false, rt_vol : 1 = false, wrapper_dispatch : 1 = false, ce_memo_yes : 1 = false, ce_memo_no : 1 = false;
+    bool addr_evaluated : 1 = false, deferred : 1 = false;
     u16 attrs = 0;
     u32 req_pos = 0;
     Type* ty;
@@ -717,6 +749,13 @@ struct Func {
     Func* used_from = nullptr;
     Func* queued_by = nullptr;
     Func* sole_user = nullptr;
+    Type* first_class = nullptr;
+    Func* asm_alias = nullptr;
+    u32 asm_alias_off = 0;
+    u32 asm_section = 0;
+    Var* raw_jump_slot = nullptr;
+    Vec<u32> param_names;
+    Vec<Expr*> annotations;
     Var* va = nullptr;
     void* lower_node = nullptr;
     struct Rare {
@@ -729,10 +768,16 @@ struct Func {
         ThinVec<u32> pack_syms;
         ThinVec<u32> label_addrs;
         ThinVec<PlainPair<i64, Func*>> fp_table;
+        bool cxx_weak = false;
+        Var* cxx_addr = nullptr;
     };
     RareBox<Rare> rare;
 
     u32 c_ext_unit() const { return rare.get().c_ext_unit; }
+    bool cxx_weak_link() const { return rare.get().cxx_weak; }
+    void set_cxx_weak_link(bool weak) { rare.own().cxx_weak = weak; }
+    Var* cxx_address_var() const { return rare.get().cxx_addr; }
+    void set_cxx_address_var(Var* v) { rare.own().cxx_addr = v; }
     Type* friend_of() const { return is_friend ? rare.get().friend_of : nullptr; }
     void set_friend_of(Type* t) { rare.own().friend_of = t, is_friend = true; }
     Func* dispatch_of() const { return rare.get().dispatch_of; }
@@ -751,7 +796,7 @@ struct Func {
     }
 };
 
-static_assert(sizeof(void*) != 8 || sizeof(Func) == 264);
+static_assert(sizeof(void*) != 8 || sizeof(Func) == 352);
 
 inline MethodList::AllIter& MethodList::AllIter::operator++() {
     for (m = m ? m->next_overload : nullptr; !m && !(++it == End{});) m = *it;
@@ -773,6 +818,9 @@ struct Program {
     i64 fn_ids = 0, first_fn_id = 0;
     Vec<Func*> fn_by_id;
     UnorderedMap<const Func*, Vec<const Func*>> fn_takers;
+    // Per dispatcher, the targets of another function type that had no definition yet: calling one is undefined, so a
+    // program that never defines it is valid.
+    UnorderedMap<const Func*, UnorderedSet<const Func*>> other_type_arms;
     struct WeakInit {
         Var* obj;
         u32 off;
@@ -805,6 +853,10 @@ struct Program {
     Func* main = nullptr;
     Vec<Func*> roots;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
+    Vec<u32> asm_defs;                       // the symbols that assembly defines
+    UnorderedSet<const Func*> by_address;    // Parser::call_by_address
+    Func *native_enter = nullptr, *native_leave = nullptr, *native_no_fn = nullptr;
+    UnorderedMap<const Func*, u32> asm_names;
 
     Var* exc_active = nullptr;
     Var* exc_parked = nullptr;
@@ -825,7 +877,7 @@ struct Program {
     Func* memset = nullptr;
     Func* ubsan = nullptr;
     Unique<Plugin::Program> view;
-    Vec<u32> asm_defs, asm_undefs;
+    Vec<u32> asm_undefs;
 };
 
 String ubsan_type_name(const Type* t, bool cxx);

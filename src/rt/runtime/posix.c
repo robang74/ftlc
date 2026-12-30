@@ -504,16 +504,15 @@ char* gcvt(double x, int nd, char* buf) {
   sprintf(buf, "%.*g", nd, x);
   return buf;
 }
-static int __ftl_execl(int kind, const char* path, const char* arg, va_list ap) {
-  va_list c;
-  va_copy(c, ap);
+static int __ftl_execl(int kind, const char* path, const char* arg, char* ap) {
+  struct __ftl_va_view va = __ftl_va_open(ap);
+  struct __ftl_va_view c = va;
   long n = 1;
-  for (const char* a = arg; a; n++) a = va_arg(c, const char*);
-  va_end(c);
+  for (const char* a = arg; a; n++) a = *(const char**)__ftl_va_gp(&c);
   char* argv[n];
   argv[0] = (char*)arg;
-  for (long i = 1; i < n; i++) argv[i] = va_arg(ap, char*);
-  if (kind == 1) return execve(path, argv, va_arg(ap, char* const*));
+  for (long i = 1; i < n; i++) argv[i] = *(char**)__ftl_va_gp(&va);
+  if (kind == 1) return execve(path, argv, *(char* const**)__ftl_va_gp(&va));
   return kind ? execvp(path, argv) : execv(path, argv);
 }
 int execl(const char* path, const char* arg, ...) {
@@ -1218,6 +1217,11 @@ long sysconf(int name) {
       return 4 * m > SIGSTKSZ ? 4 * m : SIGSTKSZ;
     }
     case 2: return 100;
+#if defined(__aarch64__) && defined(__linux__)
+    case 75: return 131072;
+#else
+    case 75: return 16384;
+#endif
     case 4: {
       unsigned long l[2];
       return __builtin_syscall(__FTL_NR_getrlimit, 7, (long)l) == 0 ? (long)l[0] : 256;
@@ -1226,6 +1230,7 @@ long sysconf(int name) {
     case 69: case 70: return 1024;
     case 75: return PTHREAD_STACK_MIN;
     case 173: return -1;
+    case 180: return 64;
     case 83: case 84: {
       cpu_set_t set;
       return sched_getaffinity(0, sizeof set, &set) == 0 ? CPU_COUNT(&set) : 1;
@@ -1244,6 +1249,17 @@ struct statfs {
 };
 int statfs(const char* path, struct statfs* buf);
 int fstatfs(int fd, struct statfs* buf);
+struct statfs64 {
+  long f_type, f_bsize;
+  unsigned long f_blocks, f_bfree, f_bavail, f_files, f_ffree;
+  struct { int __val[2]; } f_fsid;
+  long f_namelen, f_frsize, f_flags, f_spare[4];
+#if defined(__APPLE__)
+  char f_fstypename[16], f_mntonname[1024], f_mntfromname[1024];
+#endif
+};
+int statfs64(const char* path, struct statfs64* buf) { return statfs(path, (struct statfs*)buf); }
+int fstatfs64(int fd, struct statfs64* buf) { return fstatfs(fd, (struct statfs*)buf); }
 struct statvfs {
   unsigned long f_bsize, f_frsize, f_blocks, f_bfree, f_bavail, f_files, f_ffree, f_favail, f_fsid, f_flag, f_namemax;
   int __f_spare[6];

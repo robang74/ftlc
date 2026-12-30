@@ -271,14 +271,25 @@ void write_module(const char* path, Image& img, Module& m) {
     }
     put_section(out, 6, sec);
     sec.clear();
-    put_uleb(sec, 2 + m.host_exports.size());
-    put_name(sec, m.reactor ? reactor_export : entry_export);
-    sec.push_back(0x00);
-    put_uleb(sec, imports.size());
-    for (const auto& [f, name] : m.host_exports) {
+    Vec<Pair<StringView, u32>> func_exports;
+    auto add_export = [&](StringView name, u32 idx) {
+        for (const auto& [n, _] : func_exports)
+            if (n == name) return;
+        func_exports.push_back({name, idx});
+    };
+    if (Ftl::freestanding) {
+        if (!img.entry || img.entry_name.empty() || !index.contains(img.entry))
+            fatal("internal: wasm: missing freestanding entry");
+        add_export(img.entry_name, index.at(img.entry));
+    } else {
+        add_export(m.reactor ? reactor_export : entry_export, u32(imports.size()));
+    }
+    for (const auto& [f, name] : m.host_exports) add_export(name, index.at(f));
+    put_uleb(sec, func_exports.size() + 1);
+    for (auto [name, idx] : func_exports) {
         put_name(sec, name);
         sec.push_back(0x00);
-        put_uleb(sec, index.at(f));
+        put_uleb(sec, idx);
     }
     put_name(sec, memory_export);
     sec.push_back(0x02);

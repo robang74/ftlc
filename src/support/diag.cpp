@@ -27,11 +27,12 @@ namespace Ftl {
 
 namespace {
 
-DiagState global_diag_state = [] {
+DiagState default_diag_state() {
     DiagState s;
     for (int i = 0; i < warn_count; ++i) s.enabled[i] = warn_groups[i] & WDefault;
     return s;
-}();
+}
+DiagState global_diag_state = default_diag_state();
 DiagState& diag_state() { return global_diag_state; }
 
 void enqueue_rendered(String text, int tag, SrcLoc loc);
@@ -160,11 +161,11 @@ void report(bool is_error, const char* flag, SrcLoc loc, String msg, int tag = -
 }
 
 String* stderr_copy = nullptr;
+TextSink stderr_sink = nullptr;
+TextSink stdout_sink = nullptr;
+void* text_sink_context = nullptr;
 
-void put_stderr(StringView t) {
-    std::fwrite(t.data(), 1, t.size(), stderr);
-    if (stderr_copy) stderr_copy->append(t);
-}
+void put_stderr(StringView t) { diag_write_stderr(t); }
 
 String plural(int n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
 
@@ -250,7 +251,13 @@ void drain_at_signal() {
 
 void enqueue_rendered(String text, int tag, SrcLoc loc) {
     DiagState& d = diag_state();
-    if (!d.atexit_set) d.atexit_set = true, std::atexit(drain_at_exit), drain_at_signal();
+    if (!d.atexit_set) {
+        d.atexit_set = true;
+        if (!library_mode) {
+            std::atexit(drain_at_exit);
+            drain_at_signal();
+        }
+    }
     DiagState::Out o;
     o.tag = tag;
     if (tag == -1) {
@@ -386,6 +393,10 @@ void diag_set_system_dirs(Vec<String> dirs) {
         if (String r = real_path(dirs[k].c_str()); !r.empty() && r != dirs[k]) dirs.push_back(std::move(r));
     system_dirs = std::move(dirs);
 }
+static bool (*compiled_line)(void*, u32) = nullptr;
+static void* compiled_arg = nullptr;
+void diag_set_compiled_lines(bool (*of)(void*, u32), void* arg) { compiled_line = of, compiled_arg = arg; }
+static bool line_already_compiled(u32 line) { return compiled_line && line && compiled_line(compiled_arg, line); }
 static Vec<String> quiet_files;
 void diag_set_quiet_files(Vec<String> files) { quiet_files = std::move(files); }
 static bool late_warnings = false;
@@ -538,6 +549,21 @@ String diag_source_text(SrcLoc from, SrcLoc last) {
     usize b = from.col - 1, e = last.col - 1 + token_len(ln, last.col - 1);
     return e <= ln.size() ? String(ln.substr(b, e - b)) : String();
 }
+String diag_source_range(SrcLoc from, SrcLoc last) {
+    if (!from.line || !last.line || last.line < from.line) return {};
+    String out;
+    for (u32 line = from.line; line <= last.line; ++line) {
+        StringView ln;
+        if (!source_line(line, &ln)) continue;
+        usize b = line == from.line ? min<usize>(from.col ? from.col - 1 : 0, ln.size()) : 0;
+        usize e = line == last.line
+            ? min<usize>(last.col ? last.col - 1 + token_len(ln, last.col - 1) : ln.size(), ln.size())
+            : ln.size();
+        if (e > b) out.append(ln.substr(b, e - b));
+        if (line != last.line) out += '\n';
+    }
+    return out;
+}
 void diag_insert_after(SrcLoc token_loc) {
     Diagnostic& p = diag_state().pend.d;
     p.has_span = true;
@@ -628,6 +654,23 @@ void diag_report_line(const char* text) {
     drain(false);
 }
 
+void diag_set_text_sinks(TextSink err, TextSink out, void* context) {
+    stderr_sink = err;
+    stdout_sink = out;
+    text_sink_context = context;
+}
+
+void diag_write_stderr(StringView t) {
+    if (stderr_sink) stderr_sink(t, text_sink_context);
+    else std::fwrite(t.data(), 1, t.size(), stderr);
+    if (stderr_copy) stderr_copy->append(t);
+}
+
+void diag_write_stdout(StringView t) {
+    if (stdout_sink) stdout_sink(t, text_sink_context);
+    else std::fwrite(t.data(), 1, t.size(), stdout);
+}
+
 void diag_capture(String* copy) { stderr_copy = copy; }
 void diag_captured(StringView text) {
     if (stderr_copy) stderr_copy->append(text);
@@ -657,9 +700,18 @@ void diag_summary() {
     d.printed = 0;
 }
 
+void diag_reset_foreign_lines() { foreign_lines.clear(); }
+void reset_cell_diagnostics() {
+    diag_state() = default_diag_state();
+    expansions.clear();
+    diag_reset_foreign_lines();
+}
+
 void diag_finish() {
     diag_summary();
     diag_fix_finish();
+    if (repl_worker && diag_state().errors) throw CellError{};
+    if (library_mode) throw LibraryExit{diag_state().errors ? 1 : 0};
     std::exit(diag_state().errors ? 1 : 0);
 }
 
@@ -678,6 +730,7 @@ static void warning_text(Warn w, SrcLoc loc, const Message& m) {
     if (warn_on(w)) end_trial();
     u8 level = warn_on(w) && soft_depth == 0 ? pragma_level(w, loc) : PragmaIgnored;
     if (level == PragmaIgnored || (level == PragmaNone && !d.enabled[int(w)]) || diag_line_in_system_header(loc.line)
+        || (w != Warn::Odr && line_already_compiled(loc.line))
         || (line_in_quiet_file(loc.line) && !late_warnings)) {
         d.pend = Pending{};
         return;
@@ -742,14 +795,14 @@ void report_worker_fatal() {
 
 [[noreturn]] static void internal_error(StringView what) {
     diag_drain_held();
-    std::fprintf(stderr,
-                 "ftlc: internal compiler error: %.*s\nThis is a bug in FTLC. Report it: https://rysana.com/ftlc/issues\n",
-                 int(what.size()), what.data());
+    String message = "ftlc: internal compiler error: " + String(what) +
+        "\nThis is a bug in FTLC. Report it: https://rysana.com/ftlc/issues\n";
     if constexpr (host_is_experimental)
-        std::fprintf(stderr, "experimental: FTLC on %s is not yet tested like x86-64 Linux; "
-                             "see https://rysana.com/ftlc\n",
-                     experimental_host_name);
+        message += "experimental: FTLC on " + String(experimental_host_name) +
+            " is not yet tested like x86-64 Linux; see https://rysana.com/ftlc\n";
+    diag_write_stderr(message);
     std::fflush(nullptr);
+    if (library_mode) throw LibraryExit{4};
     _exit(4);
 }
 
@@ -786,7 +839,7 @@ void bail() {
 void diag_report(Diagnostic g) {
     DiagState& d = diag_state();
     bool is_error = g.severity == DiagSeverity::Error;
-    if (soft_depth > 0 || (!is_error && (d.warn_none || !d.src))) return;
+    if (soft_depth > 0 || (!is_error && (d.warn_none || !d.src || line_already_compiled(g.loc.line)))) return;
     if (trial_reports && !is_error) return trial_reports->push_back(std::move(g));
     end_trial();
     u8 pragma = is_error ? PragmaNone : pragma_level(g.flag, g.loc);

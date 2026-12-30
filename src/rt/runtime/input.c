@@ -664,14 +664,14 @@ static inline int __ftl_digit36(int c) {
 int __ftl_hexval(int c) {
   return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
 }
-static int __ftl_vscan_rare(const char* f, char* ap, int n, long start);
+static int __ftl_vscan_rare(const char* f, struct __ftl_va_view* va, int n, long start);
 int __ftl_mbtext;
 __thread int __ftl_scanw;
 __thread long __ftl_scan_extra;
 int __ftl_inwc(unsigned* u, int from);
 int __ftl_scan_text(const char** fp, int wide, int width, int alloc, char* p);
 unsigned __ftl_udec(const char** p);
-static int __ftl_vscan_at(const char* f, char* ap, long start) {
+static int __ftl_vscan_view(const char* f, struct __ftl_va_view* va, long start) {
   int n = 0;
   for (; *f; f++) {
     if (__ftl_isspace(*f)) { __ftl_skipws(); continue; }
@@ -706,10 +706,10 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
       else break;
     }
     char cv = *f;
-    if (cv == '$' || cv == 'w') return __ftl_vscan_rare(f, ap, n, start);
+    if (cv == '$' || cv == 'w') return __ftl_vscan_rare(f, va, n, start);
     if (cv == 'n') {
       if (!skip) {
-        char* p = *(char**)ap; ap += 8;
+        char* p = *(char**)__ftl_va_gp(va);
         long v = __ftl_ipos + __ftl_idrop - start;
         if (__builtin_ftl_written(__ftl_mbtext) && __ftl_scanw) v -= __ftl_scan_extra;
         if (len == 2) *(char*)p = (char)v; else if (len == 1) *(short*)p = (short)v; else if (len >= 3) *(long*)p = v; else *(int*)p = (int)v;
@@ -727,9 +727,10 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
     if (width <= 0) width = cv == 'c' ? 1 : 0x7fffffff;
     if (__builtin_ftl_written(__ftl_mbtext) && __ftl_mbtext && (len == 3 || __ftl_scanw)
         && (cv == 'c' || cv == 's' || cv == '[')) {
-      int got = __ftl_scan_text(&f, len == 3, width, alloc, skip ? 0 : *(char**)ap);
+      char* p = skip ? 0 : *(char**)__ftl_va_gp(va);
+      int got = __ftl_scan_text(&f, len == 3, width, alloc, p);
       if (got <= 0) return n || !got ? n : -1;
-      if (!skip) ap += 8, n++;
+      if (!skip) n++;
       continue;
     }
     if ((cv == 'd' || cv == 'u') && width == 0x7fffffff) {
@@ -740,7 +741,7 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
                         : ng ? (m > 1UL << 63 ? 1UL << 63 : 0UL - m) : (m > (1UL << 63) - 1 ? (1UL << 63) - 1 : m);
       if (cv == 'u' ? o : m > (1UL << 63) - 1 + (unsigned long)ng) errno = 34;
       if (!skip) {
-        char* p = *(char**)ap; ap += 8;
+        char* p = *(char**)__ftl_va_gp(va);
         if (len == 2) *(char*)p = (char)v; else if (len == 1) *(short*)p = (short)v; else if (len >= 3) *(long*)p = (long)v; else *(int*)p = (int)v;
         n++;
       }
@@ -783,7 +784,7 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
       }
       if (neg) v = 0UL - v;
       if (!skip) {
-        char* p = *(char**)ap; ap += 8;
+        char* p = *(char**)__ftl_va_gp(va);
         if (len == 2) *(char*)p = (char)v; else if (len == 1) *(short*)p = (short)v; else if (len >= 3) *(long*)p = (long)v; else *(int*)p = (int)v;
         n++;
       }
@@ -794,7 +795,7 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
         double v;
         if (__ftl_read_f64(&v, len < 3) != 1) return n;
         if (!skip) {
-          char* p = *(char**)ap; ap += 8;
+          char* p = *(char**)__ftl_va_gp(va);
           if (len >= 3) *(double*)p = v; else *(float*)p = (float)v;
           n++;
         }
@@ -804,10 +805,11 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
       char* buf = __ftl_lex_float(sbuf, 0, width);
       char* end;
       if (__builtin_ftl_x87_ld_used() && bigL) {
-        int got = __ftl_x87_scan_text(buf, skip ? 0 : *(void**)ap);
+        void* p = skip ? 0 : *(void**)__ftl_va_gp(va);
+        int got = __ftl_x87_scan_text(buf, p);
         if (buf != sbuf) free(buf);
         if (!got) return n;
-        if (!skip) { ap += 8; n++; }
+        if (!skip) n++;
         continue;
       }
       double v = 0;
@@ -818,13 +820,12 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
       if (buf != sbuf) free(buf);
       if (none) return n;
       if (!skip) {
-        char* p = *(char**)ap; ap += 8;
+        char* p = *(char**)__ftl_va_gp(va);
         if (len >= 3) *(double*)p = v; else *(float*)p = fv;
         n++;
       }
     } else if (cv == 'c') {
-      char* p = skip ? 0 : *(char**)ap;
-      if (!skip) ap += 8;
+      char* p = skip ? 0 : *(char**)__ftl_va_gp(va);
       if (p && alloc) { char* q = (char*)malloc((unsigned long)width << (len == 3) * 2); *(char**)p = q; p = q; }
       int k = 0;
       while (k < width) {
@@ -863,8 +864,7 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
           }
         }
       }
-      char* p = skip ? 0 : *(char**)ap;
-      if (!skip) ap += 8;
+      char* p = skip ? 0 : *(char**)__ftl_va_gp(va);
       char** ap_out = 0;
       int cap = 0, wide = len == 3;
       if (p && alloc) { ap_out = (char**)p; cap = 64; p = (char*)malloc((unsigned long)cap << wide * 2); }
@@ -899,13 +899,15 @@ static int __ftl_vscan_at(const char* f, char* ap, long start) {
   }
   return n;
 }
-static int __ftl_vscan_rare(const char* f, char* ap, int n, long start) {
+static int __ftl_vscan_rare(const char* f, struct __ftl_va_view* va, int n, long start) {
   while (*--f != '%') {}
   unsigned long size = strlen(f) + 1;
   char* g = (char*)malloc(size);
   char* slots = (char*)malloc(size * 8);
+  char* pool = (char*)malloc(size * 8);
   char* o = g;
   int k = 0, seq = 0;
+  long pulled = 0;
   while (*f) {
     if (*f != '%' || f[1] == '%') {
       if (*f == '%') *o++ = *f++;
@@ -936,16 +938,32 @@ static int __ftl_vscan_rare(const char* f, char* ap, int n, long start) {
       if (!*f) break;
     }
     *o++ = *f++;
-    if (!skip) __builtin_memcpy(slots + 8 * k++, ap + 8 * (at ? at - 1 : seq++), 8);
+    if (!skip) {
+      long idx = at ? at - 1 : seq++;
+      while (pulled <= idx) {
+        void* p = *(void**)__ftl_va_gp(va);
+        __builtin_memcpy(pool + 8 * pulled, &p, 8);
+        pulled++;
+      }
+      __builtin_memcpy(slots + 8 * k++, pool + 8 * idx, 8);
+    }
   }
   *o = 0;
-  int r = __ftl_vscan_at(g, slots, start);
+  struct __ftl_va_view flat = {0};
+  flat.flat = slots;
+  int r = __ftl_vscan_view(g, &flat, start);
   free(g);
   free(slots);
+  free(pool);
   return r < 0 ? (n ? n : r) : n + r;
 }
-int __ftl_vscan(const char* f, char* ap) { return __ftl_vscan_at(f, ap, __ftl_ipos + __ftl_idrop); }
+static int __ftl_vscan_mode(const char* f, char* ap, int tag) {
+  struct __ftl_va_view va = __ftl_va_open_mode(ap, tag);
+  return __ftl_vscan_view(f, &va, __ftl_ipos + __ftl_idrop);
+}
+int __ftl_vscan(const char* f, char* ap) { return __ftl_vscan_mode(f, ap, __builtin_ftl_c_abi()); }
 static int __ftl_sscan_one(const char* s, const char* f, char* ap) {
+  struct __ftl_va_view va = __ftl_va_open(ap);
   int len = 0;
   for (f++; *f == 'l' || *f == 'h' || *f == 'z' || *f == 'j' || *f == 't' || *f == 'q'; f++)
     len = *f == 'h' ? (len == 1 ? 2 : 1) : *f == 'l' && len == 3 ? 4 : *f == 'l' ? 3 : 4;
@@ -962,8 +980,9 @@ static int __ftl_sscan_one(const char* s, const char* f, char* ap) {
     if (q == p + (*p == '.') || (*q | 32) == 'e' || (*q | 32) == 'x' || *q == '.') return -2;
     double v;
     __ftl_dec_parse(p, q, *s == '-', len < 3, &v);
-    if (len >= 3) **(double**)ap = v;
-    else **(float**)ap = (float)v;
+    char* o = *(char**)__ftl_va_gp(&va);
+    if (len >= 3) *(double*)o = v;
+    else *(float*)o = (float)v;
     return 1;
   }
   if (base == 16 && *p == '0' && (p[1] | 32) == 'x') return -2;
@@ -981,7 +1000,7 @@ static int __ftl_sscan_one(const char* s, const char* f, char* ap) {
     }
   if (q == p) return 0;
   if (*s == '-') v = 0UL - v;
-  void* o = *(void**)ap;
+  void* o = *(void**)__ftl_va_gp(&va);
   if (len == 2) *(char*)o = (char)v; else if (len == 1) *(short*)o = (short)v; else if (len >= 3) *(long*)o = (long)v; else *(int*)o = (int)v;
   return 1;
 }
@@ -1017,7 +1036,9 @@ int vscanf(const char* f, va_list ap) {
 int __ftl_scanf(const char* f, ...) {
   va_list ap;
   va_start(ap, f);
-  return vscanf(f, ap);
+  int r = __ftl_vscan_mode(f, ap, 0);
+  va_end(ap);
+  return r;
 }
 int vfscanf(FILE* fp, const char* f, va_list ap) {
   struct __ftl_stream* r = __ftl_rf(fp);

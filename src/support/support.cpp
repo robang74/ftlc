@@ -21,8 +21,57 @@
 
 namespace Ftl {
 
+Atomic<u64> arena_epoch{0};
 thread_local Arena thread_arena;
-Arena& arena() { return thread_arena; }
+Arena& arena() {
+    Arena& a = thread_arena;
+    u64 e = arena_epoch.load(std::memory_order_relaxed);
+    if (a.epoch_ != e) {
+        a.reset();
+        a.epoch_ = e;
+    }
+    return a;
+}
+void bump_arena_epoch() {
+    arena_epoch.fetch_add(1, std::memory_order_relaxed);
+    (void)arena();
+}
+Arena::~Arena() {
+    while (!destructors_.empty()) {
+        Destructor d = destructors_.back();
+        destructors_.pop_back();
+        d.fn(d.ptr);
+    }
+    for (const Chunk& c : chunks_) release_arena_chunk(c.p, c.size);
+}
+void Arena::reset() {
+    while (!destructors_.empty()) {
+        Destructor d = destructors_.back();
+        destructors_.pop_back();
+        d.fn(d.ptr);
+    }
+    cur_ = end_ = 0;
+    next_chunk_ = 0;
+}
+void* Arena::refill_alloc(usize size, usize align) {
+    usize chunk = size + align > Arena::chunk_size ? size + align : Arena::chunk_size;
+    if (next_chunk_ < chunks_.size()) {
+        Chunk& c = chunks_[next_chunk_];
+        if (c.size != chunk) {
+            release_arena_chunk(c.p, c.size);
+            c.p = new_arena_chunk(chunk);
+            c.size = chunk;
+        }
+    } else {
+        chunks_.push_back({new_arena_chunk(chunk), chunk});
+    }
+    Chunk& c = chunks_[next_chunk_++];
+    cur_ = reinterpret_cast<usize>(c.p);
+    end_ = cur_ + c.size;
+    usize p = (cur_ + align - 1) & ~(align - 1);
+    cur_ = p + size;
+    return reinterpret_cast<void*>(p);
+}
 namespace {
 char* map_aligned_chunks(usize n) {
     constexpr usize size = arena_chunk_size;
@@ -566,22 +615,77 @@ void alternate_signal_stack() {
     static_cast<void>(ss);
 #endif
 }
+namespace {
+thread_local bool in_large_stack_worker = false;
+struct PersistentWorker {
+    Mutex mu, call_mu;
+    std::condition_variable start, done;
+    int (*fn)(void*) = nullptr;
+    void* arg = nullptr;
+    int result = 0;
+    usize bytes = 0;
+    bool has_job = false, finished = false, quit = false;
+    pthread_t thread{};
+    bool created = false;
+};
+void* persistent_worker_entry(void* p) {
+    auto* w = static_cast<PersistentWorker*>(p);
+    in_large_stack_worker = true;
+    set_stack_floor(w->bytes);
+    for (;;) {
+        int (*fn)(void*) = nullptr;
+        void* arg = nullptr;
+        {
+            std::unique_lock<Mutex> lock(w->mu);
+            w->start.wait(lock, [&] { return w->has_job || w->quit; });
+            if (w->quit) break;
+            fn = w->fn, arg = w->arg;
+            w->has_job = false;
+        }
+        int result = fn(arg);
+        {
+            std::unique_lock<Mutex> lock(w->mu);
+            w->result = result;
+            w->finished = true;
+        }
+        w->done.notify_one();
+    }
+    return nullptr;
+}
+PersistentWorker& persistent_worker(usize bytes) {
+    static PersistentWorker* w = [] {
+        auto* p = new PersistentWorker;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, usize{256} << 20);
+        if (pthread_create(&p->thread, &attr, persistent_worker_entry, p) == 0) p->created = true;
+        pthread_attr_destroy(&attr);
+        return p;
+    }();
+    w->bytes = bytes;
+    return *w;
+}
+}
 int run_with_large_stack(usize bytes, int (*fn)(void*), void* arg) {
-    LargeStackCall c{fn, arg, bytes, 0};
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, bytes);
-    pthread_t t;
-    bool made = pthread_create(&t, &attr, large_stack_entry, &c) == 0;
-    pthread_attr_destroy(&attr);
-    if (!made) {
+    if (in_large_stack_worker) return fn(arg);
+    PersistentWorker& w = persistent_worker(bytes);
+    if (!w.created) {
         rlimit rl{};
         bool limited = getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY;
         set_stack_floor(limited ? usize(rl.rlim_cur) : usize{8} << 20);
         return fn(arg);
     }
-    pthread_join(t, nullptr);
-    return c.result;
+    std::lock_guard<Mutex> call_guard(w.call_mu);
+    {
+        std::unique_lock<Mutex> lock(w.mu);
+        w.fn = fn, w.arg = arg;
+        w.has_job = true;
+        w.finished = false;
+    }
+    w.start.notify_one();
+    std::unique_lock<Mutex> lock(w.mu);
+    w.done.wait(lock, [&] { return w.finished; });
+    return w.result;
 }
 
 Interner global_interner;
@@ -627,6 +731,8 @@ void append_shown_name(String& out, StringView name) {
 }
 
 String* output_copy = nullptr;
+OutputSink output_sink = nullptr;
+void* output_sink_context = nullptr;
 bool read_regular_file(const String& path, String& out, int open_flags, bool any_kind) {
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | open_flags);
     if (fd < 0) return false;
@@ -704,6 +810,15 @@ static int open_file_number(StringView path) {
     return -1;
 }
 void write_output_file(const char* path, InitList<StringView> parts, bool executable) {
+    if (output_sink) {
+        bool handled = true;
+        for (StringView p : parts)
+            if (!output_sink(path, p, executable, output_sink_context)) {
+                handled = false;
+                break;
+            }
+        if (handled) return;
+    }
     if (output_copy)
         for (StringView p : parts) output_copy->append(p);
     auto put_all = [&](int fd) {

@@ -3,6 +3,7 @@
 
 #include "ir/passes.h"
 
+#include "front/parser.h"
 #include "ir/alias.h"
 #include "ir/builder.h"
 #include "ir/cfg.h"
@@ -777,21 +778,27 @@ static bool split_scalar_allocas_scanned(Function& f, LocalScan& sc) {
         }
     }
     if (made.empty()) return false;
+    Vec<const Vec<Inst*>*> parts_of(n, nullptr);
+    Vec<const Fields*> fields_of(n, nullptr);
+    for (const auto& [aid, pv] : parts) {
+        if (usize(aid) < n) parts_of[aid] = &pv, fields_of[aid] = &fields[aid];
+    }
     for (Block* b : f.blocks) {
         bool any_fit = false;
         for (Inst* i : b->insts)
             if ((i->op == Op::Load || i->op == Op::Store) && usize(i->ops[0]->id) < n
                 && slot[i->ops[0]->id]) {
-                auto it = parts.find(slot[i->ops[0]->id]->id);
-                if (it == parts.end()) continue;
+                i32 aid = slot[i->ops[0]->id]->id;
+                const Vec<Inst*>* pv = usize(aid) < n ? parts_of[aid] : nullptr;
+                if (!pv) continue;
                 if (i->op == Op::Store && to_fit.contains(i)) {
                     any_fit = true;
                     continue;
                 }
-                const Fields& fs = fields[slot[i->ops[0]->id]->id];
+                const Fields& fs = *fields_of[aid];
                 i64 at = off[i->ops[0]->id];
                 for (usize h = 0; h < fs.size(); ++h)
-                    if (fs[h].first == at) set_operand(i, 0, it->second[h]);
+                    if (fs[h].first == at) { set_operand(i, 0, (*pv)[h]); break; }
             }
         if (!any_fit) continue;
         Vec<Inst*> out;
@@ -1281,6 +1288,7 @@ static bool split_mixed_then_scalar(Function& f, LocalScan& sc, bool small) {
 }
 
 bool sroa(Function& f, Sroa how) {
+    if (!(target_isa_bits & Sse2)) how.vectors = false;
     if (!how.scalars) {
         bool vec_access = false;
         auto vec_local = [](const Inst* i) { return i->op == Op::Alloca && vector_sized(i->imm); };

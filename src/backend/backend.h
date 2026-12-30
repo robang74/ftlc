@@ -11,6 +11,8 @@ namespace Ftl::Backend {
 
 struct CodegenOptions {
     const char* input = nullptr;
+    const char* entry = nullptr;
+    StringView emit_function;
     bool optimize = false;
     bool pie = false;
     u64 isa = 0;
@@ -54,7 +56,7 @@ class Executable final : public IR::FunctionSink {
     void begin(IR::Module& m) override;
     void take(IR::Function& f) override;
     bool memo(IR::Function& f, int level) override;
-#if defined(FTL_ARCH_X64)
+#if defined(FTL_ARCH_X64) || defined(FTL_ARCH_A64)
     bool take_copy(IR::Function& dup, const IR::Function& rep) override;
     bool same_code(const IR::Function& a, const IR::Function& b) override;
 #endif
@@ -95,10 +97,8 @@ struct CallConv {
 };
 
 enum class RelocKind : u8 {
-    CallRel32,   CallRel32Off,  Abs32,       Rel32,        Abs32Code,      FuncAbs32,
-    TableAbs32,  TpOff32,       A64Call26,   A64MovAbs32,  A64MovTpOff32,  A64AdrPage21,
-    A64Lo12,     FuncTable64,   TableRel32,  ImageMark,    ImageOff32,
-    A64TpSub12,
+    CallRel32,  CallRel32Off,  Abs32,          Rel32,         GotPcRel,      GotTpOff,   TlsGd,      Abs32Code,  FuncAbs32,  TableAbs32,  TpOff32,
+    A64Call26,  A64MovAbs32,   A64MovTpOff32,  A64AdrPage21,  A64Lo12,       FuncTable64, TableRel32, ImageMark,  ImageOff32, A64TpSub12,
 };
 enum class ImageMark : u8 { Base, Relr, RelrEnd, Rela, RelaEnd, Relro, RelroEnd };
 struct Reloc {
@@ -137,11 +137,16 @@ struct ImportLibrary {
 #endif
 inline bool windows_gui = false;
 inline u64 windows_stack_reserve = 8 << 20;
+#if defined(FTL_OS_MACOS)
+inline Vec<String> macos_dylibs;
+#endif
 
 struct LinkImage {
     u8* code = nullptr;
     usize code_size = 0;
-    u32 code_align = 16, entry = 0;
+    i64 entry = 0;
+    const char* entry_name = nullptr;
+    u32 code_align = 16;
     Vec<Reloc> relocs;
     i32 tcb = -1;
     bool debug = false;
@@ -161,7 +166,8 @@ Vec<Pair<const char*, String>> dwarf_sections(
 );
 
 inline i32 add_tcb_global(IR::Module& m) {
-    if (target_os_unix && none_of(m.funcs, [](const auto* f) { return f->name == "__ftl_clone"; }))
+    if (target_os_unix && !Ftl::external_runtime && !dynamic_loading
+        && none_of(m.funcs, [](const auto* f) { return f->name == "__ftl_clone"; }))
         for (auto& g : m.globals) g.tls = false;
     IR::Global tcb;
     tcb.name = "__ftl_tcb";

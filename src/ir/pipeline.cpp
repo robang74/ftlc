@@ -411,8 +411,17 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
             simplify(f);
             fold_constant_branches(f);
             simplify_cfg(f);
-            local_value_numbering(m, f);
-            hoist_loop_invariants(m, f);
+            if (has_entry_allocas(f)) {
+                if (expand_small_mem_copies(f)) simplify(f);
+                if (sroa(f)) {
+                    if (float_phi_webs(f)) simplify(f), eliminate_dead_code(f);
+                    simplify(f), fold_constant_branches(f), simplify_cfg(f);
+                }
+            }
+            if (f.blocks.size() <= 512) {
+                local_value_numbering(m, f);
+                hoist_loop_invariants(m, f);
+            }
             eliminate_dead_code(f);
             if (if_convert(f, vectors_free(m, f), false, true)) simplify_cfg(f), simplify(f);
         }
@@ -426,6 +435,9 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         if (GATED(loops, remove_empty_counted_loops(f))) clean();
         if (target_has_vec128_int) canonicalize_constants(f);
         if (target_has_vec128_int && Facts::on) [[unlikely]] Facts::loops_seen(f);
+        if (arch_info.arch == Arch::A64 && has_floats(f) && form_fp_abs(f)) eliminate_dead_code(f);
+        if (fast_math.fp_contract && !rounding_math && GATED(true, contract_fp_fma(m, f)))
+            simplify(f), eliminate_dead_code(f);
         const bool small = m.optimize_size || (f.attrs & FnAttr::Cold);
         u64 isa = isa_of(m.isa, f);
         if (target_vector_bits
@@ -436,6 +448,7 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
             if (align_fill_loops(f)) simplify(f);
             checked_dominance(f, "vectorize");
         }
+        if (GATED(loops, expand_fast_vector_divisions(f))) simplify(f), eliminate_dead_code(f);
         if (GATED(loops, promote_loop_loads(f, true))) eliminate_dead_code(f);
         bool recips = target_ops().mulh && reciprocal_invariant_divisions(f);
         if (recips) simplify(f), checked_dominance(f, "fastdiv");
@@ -453,7 +466,8 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
             bool locals = (f.blocks.size() <= 128 ? has_entry_allocas(f) : has_small_allocas(f)) && simplify_cfg(f);
             if (full) locals |= split_copy_words(f);
             if (full) locals |= expand_small_mem_copies(f, false, true);
-            bool promoted = (full || locals) && sroa(f, {.vectors = full, .scalars = locals, .small = true});
+            bool promoted = (full || locals)
+                && sroa(f, {.vectors = full && (isa_of(m.isa, f) & Sse2), .scalars = locals, .small = true});
             if (promoted) simplify(f);
             if (full && if_convert(f, vectors_free(m, f), false, !promoted)) {
                 simplify_cfg(f);
@@ -492,9 +506,24 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         }
         GATED(loops, reassociate_loop_chains(f));
         reassociate_by_height(f);
+        const bool slp = target_has_vec128_int || target_has_neon;
+        if (slp && any_inst(f, [](const Inst* i) {
+                return i->op == Op::Bitcast && (i->ty == Ty::F64 || i->ty == Ty::F32) && i->ops[0]->op == Op::Load;
+            }))
+            simplify(f), eliminate_dead_code(f);
+        if (slp && float_phi_webs(f)) simplify(f), eliminate_dead_code(f);
         if (target_has_vec128_int && slp_vectorize(m, f)) {
             if (target_has_neon) local_value_numbering(m, f);
             eliminate_dead_code(f), checked_dominance(f, "slp");
+        }
+        if (GATED(loops, reduce_counter_products(f))) eliminate_dead_code(f);
+        if (GATED(loops, rotate_simple_loops(f))) {
+            simplify(f), simplify_cfg(f), eliminate_dead_code(f);
+            if (arch_info.arch == Arch::A64 && unroll_v2f64_loops(f)) {
+                simplify(f), local_value_numbering(m, f);
+                if (pair_splat_loads(f)) simplify(f), local_value_numbering(m, f);
+                simplify_cfg(f), eliminate_dead_code(f);
+            }
         }
         bool floats = has_floats(f);
         if (target_has_vec128_int && GATED(floats, slp_vectorize_f32x4(m, f)))
@@ -502,9 +531,9 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         if (target_has_vec128_int && slp_vectorize_int(m, f)) eliminate_dead_code(f), checked_dominance(f, "slp int");
         if constexpr (target_has_neon)
             if (neon_shift_immediates(m, f)) eliminate_dead_code(f);
+        if (GATED(floats, expand_fast_vector_divisions(f))) simplify(f), eliminate_dead_code(f);
         if (split_combined_stores(f)) eliminate_dead_code(f);
         if (split_reloaded_copies(f)) eliminate_dead_code(f);
-        if (GATED(loops, reduce_counter_products(f))) eliminate_dead_code(f);
         GATED(loops, rebase_latch_counters(f));
         bool exts = false, low_halves = false;
         fold_load_extensions(f, exts, low_halves);
@@ -527,8 +556,10 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         sink_increments(f);
         if (floats) floats = has_floats(f);
         if (GATED(floats, narrow_floats(f))) eliminate_dead_code(f);
+        if (fast_math.fp_contract && !rounding_math && GATED(floats, contract_fp_fma(m, f)))
+            simplify(f), eliminate_dead_code(f);
         if (GATED(floats, form_fp_abs(f))) eliminate_dead_code(f);
-        if (target_has_x86_vector_ops && (isa_of(m.isa, f) & Avx2)
+        if (((target_has_x86_vector_ops && (isa_of(m.isa, f) & Avx2)) || arch_info.arch == Arch::A64)
             && GATED(floats, if_convert(f, vectors_free(m, f), true)))
             simplify_cfg(f), simplify(f), eliminate_dead_code(f);
         if (form_value_tables(m, f)) simplify(f), eliminate_dead_code(f);
@@ -547,7 +578,8 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
             merged = true;
         }
         if (merged) eliminate_dead_code(f);
-        if constexpr (target_has_x86_vector_ops) merge_zero_stores(f, isa_of(m.isa, f) & Avx2);
+        if constexpr (target_has_x86_vector_ops)
+            if (isa_of(m.isa, f) & Sse2) merge_zero_stores(f, isa_of(m.isa, f) & Avx2);
         merge_duplicate_phis(f);
         bool decided = false;
         for (Block* b : f.blocks)
@@ -821,13 +853,14 @@ static void note_undefined_calls(Function& f) {
 static bool shareable(const Module& m, const Function& f) {
     return &f != m.main && !f.blocks.empty() && !(f.is_runtime && !f.in_class && !f.tmpl_inst) && !f.c_runtime
         && !f.profiled && !f.naked_asm && !f.memo && !f.code && f.local_consts.empty() && f.fnptr_table.empty()
-        && !has_musttail(f);
+        && f.raw_jump_slot < 0 && f.tls_addr_global < 0 && !has_musttail(f);
 }
 
 static u64 facts_key(const Function& f) {
     Hasher h;
     auto bytes = [&h](const auto& v) { h.field({reinterpret_cast<const char*>(v.data()), v.size() * sizeof(v[0])}); };
-    bytes(f.params), bytes(f.no_capture), bytes(f.restrict_params), bytes(f.deref_params), bytes(f.switch_weights);
+    bytes(f.params), bytes(f.no_capture), bytes(f.restrict_params), bytes(f.deref_params), bytes(f.param_stack),
+        bytes(f.switch_weights);
     h.add_u64(f.written_params).add_u64(f.asm_impossible_at).add_u64(u64(f.next_id));
     h.add_u64(u64(f.ret_ty) | u64(f.attrs) << 8 | u64(f.sret_size) << 24 | u64(f.ret_align) << 56);
     h.add_u64(u64(f.writes_other) | u64(f.reachable) << 1 | u64(f.avx512_target) << 2 | u64(f.is_runtime) << 3
@@ -838,9 +871,10 @@ static u64 facts_key(const Function& f) {
               | u64(f.calls_setjmp) << 19 | u64(f.never_entered) << 20 | u64(f.weak_inline) << 21
               | u64(f.exc_entry_clear) << 22 | u64(f.keeps_exc_flag) << 23 | u64(f.exc_always) << 24
               | u64(f.loops) << 25 | u64(f.constant_p) << 26 | u64(f.reg_ret) << 27 | u64(f.has_call_hi) << 28
-              | u64(f.ret_bool) << 29 | u64(u8(f.allocator)) << 30 | u64(f.align) << 40);
+              | u64(f.ret_bool) << 29 | u64(u8(f.allocator)) << 30 | u64(f.c_variadic) << 31 | u64(f.align) << 40);
     h.add_u64(u64(f.dispatch_arg) << 32 | f.dispatch_targets).add_u64(u64(f.byval_plan));
-    h.add_u64(u64(f.no_popcnt));
+    h.add_u64(u64(f.c_byval_plan) | u64(f.c_abi) << 32);
+    h.add_u64(u64(f.no_popcnt) | u64(f.weak_def) << 32);
     if (f.raises_isa) h.add_u64(f.target_isa | 1ull << 63);
     h.add_u64(f.ret_pieces.size() << 32 | f.arg_pieces.size());
     for (const auto& r : f.ret_pieces) h.add_u64(u64(r.offset) | u64(u8(r.mem)) << 8 | u64(r.sign) << 16);
@@ -1014,10 +1048,16 @@ void optimize(Module& m, int level, FunctionSink* sink) {
             scan.vector_insts.resize(kept);
         }
         bool inlined = inline_calls(m, true, &scan);
+        for (Function* f : m.funcs) list_calls(*f);
+        if (Ftl::c_abi) pass_in_registers_c(m);
+        pass_in_registers(m);
         if (any_of(m.funcs, [](Function* f) { return f->reg_ret && f->naked_asm; })) {
             for (Function* f : m.funcs) f->reg_ret &= f->naked_asm;
             return_in_registers(m, false);
         }
+        if constexpr (target_has_two_word_return) return_in_registers(m);
+        else
+            for (Function* f : m.funcs) f->reg_ret = false;
         if (sink) sink->begin(m);
         memo_lookup(m, sink, inlined ? -1 : 0);
         for_each_function(m, m.funcs, [&](Function& f) {
@@ -1080,7 +1120,7 @@ void optimize(Module& m, int level, FunctionSink* sink) {
             f.cross_valid = true;
             f.float_selects = fsel;
             if (Facts::on) [[unlikely]] Facts::optimized(m, f);
-            if (sink) sink->take(f);
+            if (sink) sink->take(f), release_body(f);
         }, false);
         resolve_local_constants(m);
         return;
@@ -1120,6 +1160,7 @@ void optimize(Module& m, int level, FunctionSink* sink) {
         fold_unwritten_globals(m);
     }
     if (level >= 2) propagate_constant_arguments(m);
+    if (Ftl::c_abi) pass_in_registers_c(m);
     pass_in_registers(m);
     if constexpr (target_has_two_word_return) return_in_registers(m);
     else

@@ -1,32 +1,107 @@
-# FTLC
+<p align="center"><img src="./assets/logo.svg" width="128" alt="lzcc logo"></p>
 
-FTLC is a fast C23 and C++23 compiler with its own runtime and library.
+# lzcc
 
-- Tested against GCC and Clang on tens of millions of programs and real-world projects.
-- Zero dependencies; static executables for x86-64 Linux (best support), arm64 Linux, macOS,
-  Windows and WebAssembly (WASI).
-- Optimizes by default and compiles on all cores, direct to machine code.
-- Clear diagnostics with auto-fixes, built-in lints, and JSON form for tools.
-- Make it your own: [plugins](docs/plugins.md) run your code inside the compiler, at native speed. A query, a
-  grammar, a schema or a script becomes checked C++ before the optimizer sees it, so it costs nothing at run time.
+`lzcc` is a fork of [FTLC](https://github.com/rysana-os/ftlc), a fast C23 and C++23 compiler.  
+When I say fast, I really mean it! We are talking about 10x to 100x of difference compared to GCC/Clang[^1].  
+Most importantly, the actual performance of the final binary are not total trash. With O3 with both gcc and lzcc, the drop was around 20% average. More precise figures attached to a reproducible pipeline are in the making.  
 
-## Install
+`lzcc` keeps FTLC's single-binary runtime and compiler core, and adds a GCC/Clang-style interface, [limited interoperability](./docs/interoperability.md) when linking code compiled with other toolchains, freestanding support, and so much more.   
+For a more comprehensive list of features, check the list down below.  
+
+The fork's primary platform is `amd64 Linux`.  
+We also test for wasm build, since they are used in our landing page at [karurochori.github.io/lzcc](https://karurochori.github.io/lzcc/).  
+`arm64 Linux` is sporadically tested.  
+There are no crossbuils being tested in a regular way right now but they should all work. If not please open a ticket :).
+
+There is a testsuite inherited from a different fork and further developed at [KaruroChori/lzcc-tests](https://github.com/KaruroChori/lzcc-tests).
+
+## Features this fork adds
+
+| Feature | What it adds |
+|---|---|
+| **`lzcc`** | GCC/Clang-compatible CLI allowing to compile objects compatible with external linkers (SysV C ABI and limited C++ interop). |
+| **Shared runtime** | You can share the upstream fltc runtime across multiple executables at the same time. `-fPIC` works. |
+| **Runtime symbol forwarding** | It is possible to forward selected runtime symbols to host libc or custom symbols with `--forward-profile`, `--forward-symbol`, `--no-forward`. |
+| **Freestanding builds** | `-ffreestanding` works for those who are into that. |
+| **fast-math** | With several different subcommands to toggle indivual features. |
+| **C++26 reflections** | Not fully complete yet, but enough to cover all of my projects using reflections |
+| **Daemonized service** | Share a `lzcc` server in the background to speed up jobs on small files considerably |
+| **Support of pragmas in plugin** | Plugins can claim `#pragma` / `_Pragma` names; the default plugin build includes a serial OpenMP stub. |
+| **Support for writing code in plugins** | Plugins can generate code. Check the [interpolate](./plugins/interp/example.cpp) to see what is possible. |
+| **Git includes (plugin)** | Fetch headers directly from git repositories: `#include <git:repo@ref#include/path.hpp>` with local caching; built as a plugin on the include-prefix hook. |
+| **C/C++ extensions** | C `defer` (ISO/IEC TS 25755), `constexpr` array elements in C static initializers |
+
+See the [Fork guide](docs/fork.md) for flags, examples, and current limitations.
+
+## Platform support
+
+Most compatibility features like the SysV C ABI, external linker support, etc. is only supported on `amd64 linux`.
+Features like the daemonized service are technically available on any unix system.  
+
+## Build and install
+
+Precompiled binaries for all supported targets (normal and plugin-enabled) are attached to
+[GitHub Releases](https://github.com/KaruroChori/lzcc/releases); see [Install](docs/install.md) for asset names.
+Each release includes a `checksums.txt`.
+
+With [xmake](https://xmake.io/):
 
 ```sh
-curl -fsSL https://ftlc.sh | bash
+xmake
+xmake install -o ~/.local
 ```
 
-This release has binaries for x86-64 (2013+) Linux and, experimental, arm64 Linux, macOS on Apple silicon and x86-64 Windows. On other machines, [build from source](docs/build.md).
+This installs `lzcc`, the `ftlc` compatibility symlink, and their plugin-enabled variants
+(`lzcc-plugins`, `ftlc-plugins`). See [docs/build.md](docs/build.md) for the manual staged bootstrap and
+cross-compiler builds.
 
-## More
+## Quick examples
 
-- Docs: [start here](docs/start-here.md)
-- News: [rysana.com/ftlc/news](https://rysana.com/ftlc/news)
-- Issues: [rysana.com/ftlc/issues](https://rysana.com/ftlc/issues)
+```sh
+# GCC/Clang-style driver
+lzcc main.c -o app
+lzcc -c util.c -o util.o
+lzcc -shared -fPIC -o libmod.so mod.c
 
-## License
+# Shared runtime + DSOs
+LZCC_RUNTIME_DIR="$PWD/cache" lzcc -shared -fPIC lib.cpp -o libfoo.so
 
-MIT, with a runtime exception: programs you compile with FTLC are yours. A few math routines are from LLVM and
-Arm, under Apache 2.0 with LLVM exceptions ([LICENSE](LICENSE)).
+# Native object for the system linker
+ftlc --native-object app.c -o app.o
+cc -no-pie app.o -lm -lpthread -ldl -o app
 
-FTLC and its logo are trademarks of Rysana, Inc.; please give a modified version a different name.
+# Freestanding bare module
+ftlc -ffreestanding -e _start -Wl,--export=entry -Wl,--max-memory=65536 app.c -o app.wasm
+
+# C defer (TS 25755)
+lzcc -std=gnu23 demo.c -o demo
+```
+
+## Documentation
+
+- [Fork guide](docs/fork.md): `lzcc`, native objects, forwarding, freestanding, plugins, reflection, git includes
+- [Building from source](docs/build.md): bootstrap, xmake, cross targets
+- [Command line](docs/command-line.md)
+- [Targets](docs/targets.md)
+- [Differences from GCC and Clang](docs/differences.md)
+- [Library additions](docs/library.md)
+- [Compiler library API](docs/library-api.md)
+- [Changes](docs/changes.md)
+
+## About upstream
+
+FTLC is a fast C23 and C++23 compiler with its own runtime and library. It compiles directly to machine code,
+optimizes by default, and uses all cores. The upstream project has its own documentation and issue tracker at
+[rysana-os/ftlc](https://github.com/rysana-os/ftlc).
+
+## Licence
+
+Upstream FTLC code is MIT licensed, with a runtime exception: programs you compile with lzcc/FTLC are yours.
+The lzcc fork's additions and modifications are LGPL-3.0-or-later; see [LICENSE](LICENSE) for the split and
+`LICENSES/` for the LGPL and GPL texts. A few math routines come from LLVM and Arm under Apache 2.0 with LLVM
+exceptions. FTLC and its logo are trademarks of Rysana, Inc.; this fork uses the separate name `lzcc` (“lazy c
+compiler”).
+
+
+[^1]: scaling depends on the number of cores available, but even in single core it performs significantly better

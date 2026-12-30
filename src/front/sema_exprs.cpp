@@ -276,8 +276,16 @@ Expr* Parser::call(Func* f, Vec<Expr*> args, SrcLoc loc) {
                     break;
                 }
         args[i] = i < ps.size() ? convert_arg(args[i], ps[i]) : promote_vararg(args[i]);
+        if (target_os_macos && native_libc && !f->body) {
+            Expr* u = args[i];
+            while (u && u->kind == ExprKind::Cast) u = u->a;
+            if (u && u->kind == ExprKind::Int && u->ty && u->ty->kind == TypeKind::Ptr && u->ty->base
+                && u->ty->base->kind == TypeKind::Func && u->ival >= first_func_id
+                && usize(u->ival - first_func_id) < func_by_id_.size())
+                u->fn = func_by_id_[usize(u->ival - first_func_id)];
+        }
     }
-    if (packs_varargs(f) && !unevaluated()) args = pack_varargs(std::move(args), ps.size(), loc);
+    if (packs_varargs(f) && !unevaluated() && !(target_os_macos && native_libc && !f->body)) args = pack_varargs(std::move(args), ps.size(), loc);
     if (e->b && !temps_.empty()) {
         note_exc_first();
         usize outer = 0, from = 0;
@@ -296,6 +304,7 @@ Expr* Parser::call(Func* f, Vec<Expr*> args, SrcLoc loc) {
         exc_calls_.push_back({e, fn_, temps_.size(), nullptr, outer, slot});
     }
     e->set_args(std::move(args));
+    note_host_fp_call(e);
     if (f->constexpr_kind == 3 && cxx()) return immediate_call(e);
     return e;
 }
@@ -352,7 +361,8 @@ void Parser::escalate() {
 }
 
 Expr* Parser::immediate_call(Expr* e) {
-    if (in_pattern_ || soft_depth > 0 || consteval_depth_ || unevaluated() || (fn_ && fn_->constexpr_kind == 3)) return e;
+    if (in_pattern_ || soft_depth > 0 || consteval_depth_ || unevaluated() || (fn_ && fn_->constexpr_kind == 3)
+        || (fn_ && fn_->cls && fn_->cls->sd && fn_->cls->sd->is_closure)) return e;
     Type* t = e->ty;
     bool strict = never_escalates(fn_);
     if (!escalated_.empty() && escalated_.contains(e->fn)) {
@@ -445,7 +455,23 @@ Vec<Expr*> Parser::pack_varargs(Vec<Expr*> args, usize fixed, SrcLoc loc) {
     }
     args.resize(fixed);
     Expr* p = cast(decay(var_ref(slots, loc)), ptr(char_type));
-    args.push_back(comma(all, p));
+    if (!sysv_cxx_varargs()) {
+        args.push_back(comma(all, p));
+        return args;
+    }
+    Var* tag = new_temp(array(long_type, 3), loc);
+    Expr* tagp = cast(addr_of(var_ref(tag, loc)), ptr(char_type));
+    auto tfield = [&](i64 off, Type* ft) -> Expr* {
+        Expr* q = off ? bin(ExprKind::Add, ptr(char_type), tagp, int_lit(off, long_type, loc)) : tagp;
+        return deref(cast(q, ptr(ft)), loc);
+    };
+    Expr* init = nullptr;
+    auto add = [&](Expr* e) { init = init ? comma(init, e) : e; };
+    add(assign(tfield(0, uint_type), int_lit(48, uint_type, loc)));
+    add(assign(tfield(4, uint_type), int_lit(176, uint_type, loc)));
+    add(assign(tfield(8, ptr(char_type)), p));
+    add(assign(tfield(16, ptr(char_type)), p));
+    args.push_back(comma(comma(all, init), tagp));
     return args;
 }
 
@@ -763,13 +789,16 @@ void Parser::brace_narrowing(Expr* x, const Type* to) {
 __attribute__((noinline)) void Parser::brace_narrowing_check(Expr* x, const Type* to) {
     int n = ics_list_probe_ ? 0 : narrows(x, to);
     if (n && in_runtime() && !sfinae_) return;
-    if (n == 2 && !sfinae_ && to->size == 1 && to->kind != TypeKind::Bool && x->kind == ExprKind::Int && x->ival >= 0
+    if (n == 2 && !sfinae_ && !lex_options.strict_std && to->size == 1 && to->kind != TypeKind::Bool && x->kind == ExprKind::Int && x->ival >= 0
         && x->ival <= 255)
         n = 0;
     if (n && sfinae_) sfinae_fail_ = true;
     else if (n == 2)
         fatal(x->loc, "narrowing conversion of a constant from '{}' to '{}' in a braced initializer",
               Types::display(x->ty), Types::display(to));
+    else if (n == 1 && lex_options.strict_std && !bit_field_fits(x, to))
+        fatal(x->loc, "narrowing conversion from '{}' to '{}' in a braced initializer", Types::display(x->ty),
+              Types::display(to));
     else if (n == 1 && warn_on(Warn::Narrowing) && !bit_field_fits(x, to))
         warning(Warn::Narrowing, x->loc, "narrowing conversion from '{}' to '{}' in a braced initializer",
                 Types::display(x->ty), Types::display(to));
@@ -2076,8 +2105,13 @@ Expr* Parser::binary(ExprKind op, Expr* l, Expr* r, SrcLoc loc) {
         }
         if ((lt->is_ptr() || rt->is_ptr()) && l->kind == ExprKind::Int && r->kind == ExprKind::Int)
             return fold(bin(op, cmp_type(), int_lit(l->ival, ulong_type, l->loc), int_lit(r->ival, ulong_type, r->loc)));
-        if (lt->is_ptr() || rt->is_ptr())
-            return fold(bin(op, cmp_type(), cast(l, ulong_type), cast(r, ulong_type)));
+        if (lt->is_ptr() || rt->is_ptr()) {
+            Expr* cmp = bin(op, cmp_type(), cast(l, ulong_type), cast(r, ulong_type));
+            if (Ftl::c_abi && Ftl::native_object && (fp_type(lt) || fp_type(rt)))
+                fp_cmp_sites_.push_back({cmp, l, r, lt, rt});
+            else return fold(cmp);
+            return cmp;
+        }
         if (lt->is_enum && rt->is_enum && cxx() && !same_type(lt, rt) && lt != enum_open_ && rt != enum_open_
             && warn_on(Warn::EnumCompare)) {
             auto name = [&](const Type* t) {
@@ -2131,6 +2165,12 @@ Expr* Parser::static_member_template_ref(const Vec<TemplateDef*>& tds, const Vec
     for (TemplateDef* td : tds) {
         bool pack = !td->params.empty() && td->params.back().is_pack;
         if (!td->is_static || (bound.size() > td->params.size() && !pack)) continue;
+        if (tds.size() == 1 && bound.size() < td->params.size() && !td->params[bound.size()].dflt_pos
+            && !td->params[bound.size()].is_pack) {   // the type it is converted to gives the rest
+            Expr* r = template_ref({td}, loc);
+            template_ref_args_[r->fn] = bound;
+            return r;
+        }
         Vec<TArg> targs = bound;
         Func* fi = nullptr;
         auto inst = [&] {
@@ -2421,7 +2461,7 @@ Expr* Parser::ub_index(Expr* base, Expr* idx, SrcLoc loc) {
 
 Expr* Parser::size_expr(Type* t) {
     if (!has_vla(t)) return int_lit(t->size, ulong_type);
-    Expr* n = t->vla() ? cast(t->vla(), ulong_type) : int_lit(t->count, ulong_type);
+    Expr* n = t->vla() ? cast(vla_bound(t->vla()), ulong_type) : int_lit(t->count, ulong_type);
     return bin(ExprKind::Mul, ulong_type, n, size_expr(t->base));
 }
 
@@ -3083,6 +3123,13 @@ Expr* Parser::member(Expr* base, const Field& f, u32 off) {
         e->ty = Types::qual(f.ty, cv);
     }
     e->in_union |= f.in_union;
+    // Another member can have stored a code address (or a function's number as data) here.
+    if (e->in_union && f.ty->kind == TypeKind::Ptr && f.ty->base && f.ty->base->kind == TypeKind::Func && !f.ty->mem_of
+        && !in_runtime()) {
+        String k = sig_key(f.ty->base);
+        fp_cast_from_[String()].insert(k);
+        fp_raw_.insert(std::move(k));
+    }
     e->bit_width = f.bit_width;
     e->bit_offset = f.bit_offset;
     if (e->in_union && f.ty->kind == TypeKind::Ptr && f.ty->base && f.ty->base->kind == TypeKind::Func && !f.ty->mem_of)

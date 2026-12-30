@@ -1574,7 +1574,15 @@ String build_library_image() {
                         StringView w = names.substr(at + 1, (e == StringView::npos ? names.size() : e) - at - 1);
                         g.drop.gate_words.push_back(interner().intern(w));
                     }
-                    find_cxx_records(g.lr, g.drop, !g.drop.gate_words.empty());
+                    bool always_present = false;
+                    for (usize at = 0; at < names.size();) {
+                        while (at < names.size() && names[at] == ' ') ++at;
+                        usize e = at;
+                        while (e < names.size() && names[e] != ' ') ++e;
+                        if (names.substr(at, e - at) == "meta") always_present = true;
+                        at = e;
+                    }
+                    if (!always_present) find_cxx_records(g.lr, g.drop, !g.drop.gate_words.empty());
                 }
                 g.kept.resize(g.lr.lazy.size());
             }
@@ -2020,7 +2028,9 @@ bool load_library_image(
     LexResult& lx, LibraryLoad& load, bool trusted
 ) {
     if (!data || size < 16 || std::memcmp(data, magic, 8) != 0) return false;
-    if (interner().size() != 0) return false;
+    // Only the same embedded image can reuse the worker's existing symbol IDs.
+    static const void* installed = nullptr;
+    if (interner().size() && !((repl_worker || library_mode) && trusted && data == installed)) return false;
     Reader r{static_cast<const u8*>(data) + 8, static_cast<const u8*>(data) + size};
     if (r.read_u64() != source_hash()) return false;
     u32 first_ident = r.read_u32();
@@ -2166,7 +2176,10 @@ bool load_library_image(
     }
     load.strings_seen = lx.strings.size();
     auto chars = [](const u8* p) { return reinterpret_cast<const char*>(p); };
-    interner().set_base(blob, chars(starts), chars(slots), nsym, nslots);
+    if (!interner().size()) {
+        interner().set_base(blob, chars(starts), chars(slots), nsym, nslots);
+        if ((repl_worker || library_mode) && trusted) installed = data;
+    }
     set_first_non_keyword_sym(first_ident);
     support_at = sup_at, support_end = r.end, support_nsym = nsym;
     return true;

@@ -17,17 +17,23 @@ void* AstArena::refill(usize size, usize align) {
     return reinterpret_cast<void*>(p);
 }
 void release_ast() {
+    while (!ast_arena.destructors.empty()) {
+        AstArena::Destructor d = ast_arena.destructors.back();
+        ast_arena.destructors.pop_back();
+        d.fn(d.ptr);
+    }
     for (auto [m, n] : ast_arena.chunks) release_arena_chunk(m, n);
-    ast_arena = AstArena{};
+    ast_arena.chunks.clear();
+    ast_arena.cur = ast_arena.end = 0;
 }
-Vec<Expr*>* Expr::copy_list(const Vec<Expr*>& v) { return new (ast_alloc(sizeof(Vec<Expr*>), alignof(Vec<Expr*>))) Vec<Expr*>(v); }
+Vec<Expr*>* Expr::copy_list(const Vec<Expr*>& v) { return ast_make<Vec<Expr*>>(v); }
 Vec<Expr*>& Expr::args_slow() {
     if (!has_args(kind)) return no_args();
-    return *(list = new (ast_alloc(sizeof(Vec<Expr*>), alignof(Vec<Expr*>))) Vec<Expr*>());
+    return *(list = ast_make<Vec<Expr*>>());
 }
 Vec<Stmt*>& Stmt::list_slow() {
     if (!has_list(kind)) return no_list();
-    items = new (ast_alloc(sizeof(Vec<Stmt*>), alignof(Vec<Stmt*>))) Vec<Stmt*>();
+    items = ast_make<Vec<Stmt*>>();
     items->reserve(4);
     return *items;
 }
@@ -388,6 +394,19 @@ Type* func(Type* ret, ThinVec<Type*> params, bool variadic) {
     }
     t->variadic = variadic;
     return t;
+}
+
+void reset() {
+    void_type = bool_type = char_type = uchar_type = short_type = ushort_type = int_type = uint_type = long_type =
+        ulong_type = float_type = double_type = nullptr;
+    string_type = char_ptr_type = nullptr_type = char8_type = char16_type = char32_type = wchar_type = nullptr;
+    schar_type = llong_type = ullong_type = ldouble_type = float32_type = float64_type = float32x_type = nullptr;
+    open_arrays().clear();
+    vector_made().clear();
+    vector_size = 0;
+    vector_align = 1;
+    struct_display = nullptr;
+    enum_display = nullptr;
 }
 
 String signature(const Func* f, bool shown) {

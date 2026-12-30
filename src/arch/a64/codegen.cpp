@@ -35,6 +35,7 @@ struct DataFix {
     i64 addend;
     bool is_string;
     RelocKind kind;
+    IR::Function* func = nullptr;
 };
 bool pie_output = target_os_macos;
 void mov_addr(A64Asm& a, Vec<DataFix>& fixes, u32 r, i32 index, bool is_string, bool tls) {
@@ -3192,6 +3193,18 @@ class FuncGen : public FuncAlloc<FuncGen> {
         u32 size = arg == 1 ? 0 : arg == 2 ? 1 : arg == 4 ? 2 : 3;
         switch (k) {
             case AsmOp::Trap: a_.ins(brk0() | 1000u << 5); break;
+            case AsmOp::Rbit: a_.ins(rbit(1, X0, X0)); break;
+            case AsmOp::VirtualTimer: a_.ins((arg ? 0xD53BE000u : 0xD53BE040u) | u32(X0)); break;
+            case AsmOp::Blob: {
+                const String& bytes = mod_.strings[arg];
+                for (usize k = 0; k < bytes.size(); k += 4) {
+                    u32 w = 0;
+                    for (usize j = 0; j < 4 && k + j < bytes.size(); ++j) w |= u32(u8(bytes[k + j])) << (8 * j);
+                    a_.ins(w);
+                }
+                break;
+            }
+            case AsmOp::NakedBlob: return;
             case AsmOp::A64Word: a_.ins(u32(asm_arg(i))); break;
             case AsmOp::ClearCache: clear_cache(); break;
             case AsmOp::FrameAddr: a_.ins(mov_sp(X0, FP)); break;
@@ -4520,7 +4533,7 @@ struct ExecutableState {
 #pragma GCC diagnostic pop
 #endif
 
-Executable::Executable(const CodegenOptions& opts) : opts_(opts), s_(new ExecutableState) {}
+Executable::Executable(const CodegenOptions& opts) : opts_(opts), s_(new ExecutableState) { copies = true; }
 Executable::~Executable() { delete s_; }
 
 static void emit_relocate(FuncCode& out, const StartFixups& need, u32 align) {
@@ -4575,6 +4588,11 @@ static void emit_relocate(FuncCode& out, const StartFixups& need, u32 align) {
 
 void Executable::begin(IR::Module& m) {
     m_ = &m;
+    if (!opts_.emit_function.empty()) return;
+    if (Ftl::freestanding) {
+        s_->tcb = add_tcb_global(m);
+        return;
+    }
     A64Asm& a = s_->entry.a;
     pie_output = target_os_macos || opts_.pie;
     Function* exit_fn = find_function(m, "__ftl_exit");
@@ -4589,6 +4607,11 @@ void Executable::begin(IR::Module& m) {
         m.globals.push_back(std::move(lse));
     }
     if constexpr (target_os_macos) {
+        if (native_libc) {
+            a.ins(ldstp(false, false, 3, 29, 30, SP, -48));
+            a.ins(ldstp(false, false, 2, 19, 20, SP, 16));
+            a.ins(ldst_uimm(3, 0, false, 21, SP, 32));
+        }
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, 19 + k, k));
     } else {
         mov_addr(a, s_->entry.data, T0, s_->tcb, false, false);
@@ -4598,6 +4621,13 @@ void Executable::begin(IR::Module& m) {
     a.ins(movz(1, FP, 0));
     a.ins(movz(1, LR, 0));
     if constexpr (!target_os_macos) {
+        constexpr StringView gate = "__ftl_cpu_gate";
+        for (Function* f : m.funcs)
+            if (f->name.size() == gate.size() && f->name == gate && !f->is_runtime) {
+                a.ins(mov_sp(X0, SP));
+                emit_call(s_->entry, f);
+                break;
+            }
         a.ins(ldst_uimm(3, 1, false, X0, SP, 0));
         a.ins(add_imm(1, 1, SP, 8));
         a.ins(add_reg(1, 2, 1, X0, 0, 3));
@@ -4627,6 +4657,14 @@ void Executable::begin(IR::Module& m) {
         a.ins(ldst_uimm(2, 0, false, 5, T0, 0));
     }
     emit_call(s_->entry, m.main);
+    if constexpr (target_os_macos) {
+        if (native_libc) {
+            a.ins(ldst_uimm(3, 1, false, 21, SP, 32));
+            a.ins(ldstp(true, false, 2, 19, 20, SP, 16));
+            a.ins(ldstp(true, false, 1, 29, 30, SP, 48));
+            a.ins(ret());
+        }
+    }
     if (exit_fn) emit_call(s_->entry, exit_fn);
     a.ins(brk0());
 }
@@ -4641,8 +4679,88 @@ void Executable::take(IR::Function& f) {
     generate(&f, *m_, *code, opts_.optimize, target_os_macos || opts_.debug || opts_.frame_pointer);
 }
 
+bool Executable::take_copy(IR::Function& dup, const IR::Function& rep) {
+    const auto* r = static_cast<const FuncCode*>(rep.code);
+    if (!r) return false;
+    auto* c = new FuncCode;
+    c->a = r->a, c->data = r->data, c->calls = r->calls, c->code_words = r->code_words;
+    dup.code = c;
+    return true;
+}
+
+bool Executable::same_code(const IR::Function& a, const IR::Function& b) {
+    const FuncCode &x = *static_cast<const FuncCode*>(a.code), &y = *static_cast<const FuncCode*>(b.code);
+    auto df = [](const DataFix& r) { return std::tuple(r.at, r.kind, r.is_string, r.index, r.addend, r.func); };
+    auto cf = [](const CallFix& c) { return std::tuple(c.at, c.target); };
+    return x.a.code == y.a.code && x.code_words == y.code_words && std::ranges::equal(x.data, y.data, {}, df, df)
+        && std::ranges::equal(x.calls, y.calls, {}, cf, cf);
+}
+
 Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
     return {u32(static_cast<const FuncCode*>(f.code)->a.pos()), 0, 0};
+}
+
+static void write_c_cell(const char* path, IR::Module& m, StringView name) {
+    Vec<Unique<FuncCode>> owned;
+    Vec<IR::Function*> pending;
+    for (auto* f : m.funcs) {
+        auto* code = static_cast<FuncCode*>(f->code);
+        owned.emplace_back(code);
+        if (!f->is_runtime && f->name == name && code && !code->a.code.empty()) pending.push_back(f);
+    }
+    if (pending.size() != 1) fatal("expected one definition of '{}'", name);
+    pending[0]->text_pos = 0;
+    Vec<u32> text;
+    for (usize i = 0; i < pending.size(); ++i) {
+        auto* f = pending[i];
+        const auto& code = *static_cast<const FuncCode*>(f->code);
+        u32 base = u32(text.size() * 4);
+        text.insert(text.end(), code.a.code.begin(), code.a.code.end());
+        for (const auto& c : code.calls) {
+            if (c.target->is_runtime || c.target->undefined || !c.target->code) continue;
+            if (c.target->text_pos == -1) {
+                c.target->text_pos = -2;
+                pending.push_back(c.target);
+            }
+        }
+        for (const auto& d : code.data) {
+            if (d.kind == RelocKind::A64Lo12) continue;
+            if (d.kind != RelocKind::A64AdrPage21) fatal("unsupported live data reference");
+            if (d.is_string) {
+                std::printf("literal %u %lld ", base + d.at, (long long)d.addend);
+                for (unsigned char ch : m.strings[d.index]) std::printf("%02x", unsigned(ch));
+                std::puts("00");
+                continue;
+            }
+            i32 index = d.index < 0 ? f->local_const_globals[-1 - d.index] : d.index;
+            const auto& g = m.globals[index];
+            if (g.name == ".LCV") {
+                std::printf("literal %u %lld ", base + d.at, (long long)d.addend);
+                for (u8 ch : g.data) std::printf("%02x", unsigned(ch));
+                std::puts("");
+            } else {
+                std::printf("data %u %lld %s\n", base + d.at, (long long)d.addend, g.name.c_str());
+            }
+        }
+        f->text_pos = base;
+    }
+    for (auto* f : pending) {
+        for (const auto& c : static_cast<FuncCode*>(f->code)->calls) {
+            u32 at = u32(f->text_pos) + c.at;
+            if (c.target->text_pos < 0) {
+                const auto& body = static_cast<FuncCode*>(f->code)->a.code;
+                std::printf("call %u %s %u %u %s\n", at, c.target->name.c_str(), u32(f->text_pos),
+                            u32(body.size() * 4), f->name.c_str());
+                continue;
+            }
+            i64 off = (c.target->text_pos - at) / 4;
+            u32 old = text[at / 4];
+            bool is_bl = (old & 0xFC000000u) == 0x94000000u;
+            text[at / 4] = (is_bl ? bl(off) : b(off));
+        }
+    }
+    for (auto* f : m.funcs) f->code = nullptr;
+    write_output_file(path, {StringView(reinterpret_cast<const char*>(text.data()), text.size() * 4)}, false);
 }
 
 static u32 split_loops(const Vec<u32>& code, u64 addr) {
@@ -4664,6 +4782,22 @@ static u32 split_loops(const Vec<u32>& code, u64 addr) {
 
 void Executable::write(const char* path) {
     IR::Module& m = *m_;
+    if (c_cell) return write_c_cell(path, m, opts_.emit_function);
+    if (!opts_.emit_function.empty()) {
+        Unique<FuncCode> selected;
+        for (auto* f : m.funcs) {
+            Unique<FuncCode> code(static_cast<FuncCode*>(f->code));
+            f->code = nullptr;
+            if (f->is_runtime || f->name != opts_.emit_function || !code || code->a.code.empty()) continue;
+            if (selected) fatal("ambiguous function '{}'", opts_.emit_function);
+            selected = std::move(code);
+        }
+        if (!selected) fatal("no emitted function '{}'", opts_.emit_function);
+        if (!selected->calls.empty()) fatal("'{}' requires a call relocation", opts_.emit_function);
+        if (!selected->data.empty()) fatal("'{}' requires a data relocation", opts_.emit_function);
+        write_output_file(path, {StringView(reinterpret_cast<const char*>(selected->a.code.data()), selected->a.code.size() * 4)}, false);
+        return;
+    }
     LinkImage link;
     link.tcb = s_->tcb;
     link.debug = opts_.debug, link.input = opts_.input, link.cxx = opts_.cxx;
@@ -4672,9 +4806,9 @@ void Executable::write(const char* path) {
     Vec<u32> text = std::move(s_->entry.a.code);
     auto add = [&](usize base, const Vec<DataFix>& data, const Vec<CallFix>& calls, const IR::Function* f) {
         for (const DataFix& d : data) {
-            i32 index = d.index < 0 && !d.is_string ? f->local_const_globals[-1 - d.index] : d.index;
+            i32 index = d.func ? -1 : d.index < 0 && !d.is_string ? f->local_const_globals[-1 - d.index] : d.index;
             link.relocs.push_back({u32(base + d.at), d.kind,
-                                   d.is_string, index, d.addend});
+                                   d.is_string, index, d.addend, d.func});
         }
         for (const CallFix& c : calls)
             link.relocs.push_back({u32(base + c.at), RelocKind::A64Call26, false, -1, 0, c.target});
@@ -4699,6 +4833,21 @@ void Executable::write(const char* path) {
         add(base, fc.data, fc.calls, m.funcs[k]);
         for (auto [at, to] : fc.code_words)
             link.relocs.push_back({u32(base + at), RelocKind::Abs32Code, false, -1, i64(base + to)});
+    }
+    if (Ftl::freestanding) {
+        const char* want = opts_.entry ? opts_.entry : "_start";
+        Function* entry = nullptr;
+        for (Function* f : m.funcs)
+            if (f->text_pos >= 0 && StringView(f->name) == StringView(want)) {
+                entry = f;
+                break;
+            }
+        if (entry) {
+            link.entry = u32(entry->text_pos);
+            link.entry_name = want;
+        } else if (!Ftl::native_object) {
+            fatal("undefined entry symbol '{}'", want);
+        }
     }
     if (!target_os_macos && opts_.pie) {
         StartFixups need = start_fixups(link, m);

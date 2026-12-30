@@ -521,6 +521,18 @@ static Inst* match_bswap(Inst* root) {
     return t && shr_of(t, 1) == s1->ops[0] ? s1->ops[0] : nullptr;
 }
 
+static bool only_f32_rounded_use(const Function& f, const Inst* v) {
+    bool any = false;
+    for (const Block* b : f.blocks)
+        for (const Inst* u : b->insts)
+            for (const Inst* o : u->ops)
+                if (o == v) {
+                    if (u->op != Op::FRound32) return false;
+                    any = true;
+                }
+    return any;
+}
+
 [[gnu::always_inline]] static inline bool no_simplify_rule(Op op) {
 #define FTL_NO_RULE(b) \
     (b(Op::Const) | b(Op::FConst) | b(Op::Arg) | b(Op::Alloca) | b(Op::GlobalAddr) | b(Op::StrAddr) | \
@@ -1942,6 +1954,14 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                     changed = true;
                     continue;
                 }
+                if (i->op == Op::Bitcast && (i->ty == Ty::F64 || i->ty == Ty::F32)
+                    && i->ops[0]->op == Op::Load && i->ops[0]->mem == i->ops[0]->ty
+                    && ty_size(i->ops[0]->ty) == ty_size(i->ty) && single_use(i->ops[0])) {
+                    Inst* ld = i->ops[0];
+                    ld->ty = ld->mem = i->ty;
+                    changed = replaced(rep, i, ld);
+                    continue;
+                }
                 if ((i->op == Op::Bitcast && i->ops[0]->op == Op::Bitcast && i->ops[0]->ops[0]->ty == i->ty)
                     || (i->op == Op::FTrunc && i->ops[0]->op == Op::FExt)
                     || (i->op == Op::FExt && i->ops[0]->op == Op::FTrunc && is_float_exact(i->ops[0]->ops[0], 0))) {
@@ -1986,21 +2006,128 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                     changed = true;
                     continue;
                 }
-                if (i->op == Op::FDiv && i->ty == Ty::F64 && i->ops[1]->op == Op::FConst) {
-                    int e = 0;
-                    f64 c = i->ops[1]->fimm;
-                    if (std::isfinite(c) && std::fabs(std::frexp(c, &e)) == 0.5 && std::isnormal(1.0 / c)) {
-                        Inst* r = IRBuilder(f).at(b, k).make(Op::FConst, Ty::F64);
-                        r->fimm = 1.0 / c;
-                        touch(r);
-                        i->set_op(Op::FMul);
-                        set_operand(i, 1, r);
+                bool finite_fp = fast_math.finite && !rounding_math;
+                bool reassoc_fp = fast_math.associative && !fast_math.signed_zeros && fast_math.no_trapping
+                    && !rounding_math;
+                if (finite_fp && is_fcompare(i->op) && i->ops[0] == i->ops[1]) {
+                    bool yes = i->op == Op::FEq || i->op == Op::FLe || i->op == Op::FGe;
+                    become_const(i, yes ? 1 : 0);
+                    changed = true;
+                    continue;
+                }
+                if (finite_fp && (i->ty == Ty::F32 || i->ty == Ty::F64)) {
+                    if (i->op == Op::FSub && i->ops[0] == i->ops[1]) {
+                        become_fconst(i, 0.0);
+                        changed = true;
+                        continue;
+                    }
+                    if (i->op == Op::FDiv && i->ops[0] == i->ops[1]) {
+                        become_fconst(i, 1.0);
                         changed = true;
                         continue;
                     }
                 }
+                if (!rounding_math && !fast_math.signed_zeros && (i->ty == Ty::F32 || i->ty == Ty::F64)) {
+                    auto is_zero = [](const Inst* x) { return x->op == Op::FConst && x->fimm == 0.0; };
+                    if ((i->op == Op::FAdd || i->op == Op::FSub) && is_zero(i->ops[1])) {
+                        changed = replaced(rep, i, i->ops[0]);
+                        continue;
+                    }
+                    if (i->op == Op::FSub && is_zero(i->ops[0])) {
+                        i->set_op(Op::FNeg);
+                        set_operands(i, {i->ops[1]});
+                        changed = true;
+                        continue;
+                    }
+                    if (i->op == Op::FMul && is_zero(i->ops[1]) && fast_math.finite) {
+                        become_fconst(i, 0.0);
+                        changed = true;
+                        continue;
+                    }
+                    if (i->op == Op::FDiv && is_zero(i->ops[0]) && fast_math.finite && fast_math.associative) {
+                        become_fconst(i, 0.0);
+                        changed = true;
+                        continue;
+                    }
+                }
+                if (reassoc_fp && (i->ty == Ty::F32 || i->ty == Ty::F64)) {
+                    if (i->op == Op::FSub && i->ops[0]->op == Op::FAdd) {
+                        Inst* a = i->ops[0];
+                        if (a->ops[0] == i->ops[1]) {
+                            changed = replaced(rep, i, a->ops[1]);
+                            continue;
+                        }
+                        if (a->ops[1] == i->ops[1]) {
+                            changed = replaced(rep, i, a->ops[0]);
+                            continue;
+                        }
+                    }
+                    if (i->op == Op::FAdd) {
+                        bool matched = false;
+                        for (int which = 0; which < 2 && !matched; ++which) {
+                            Inst* a = i->ops[which];
+                            Inst* other = i->ops[1 - which];
+                            if (a->op == Op::FSub && a->ops[1] == other) {
+                                changed = replaced(rep, i, a->ops[0]);
+                                matched = true;
+                            }
+                        }
+                        if (matched) continue;
+                    }
+                    if (i->op == Op::FSub && i->ops[1]->op == Op::FSub && i->ops[1]->ops[0] == i->ops[0]) {
+                        changed = replaced(rep, i, i->ops[1]->ops[1]);
+                        continue;
+                    }
+                    if (fast_math.reciprocal && i->op == Op::FDiv && i->ops[0]->op == Op::FMul) {
+                        Inst* m = i->ops[0];
+                        if (m->ops[0] == i->ops[1]) {
+                            changed = replaced(rep, i, m->ops[1]);
+                            continue;
+                        }
+                        if (m->ops[1] == i->ops[1]) {
+                            changed = replaced(rep, i, m->ops[0]);
+                            continue;
+                        }
+                    }
+                    if (fast_math.reciprocal && i->op == Op::FMul) {
+                        Inst* mul = nullptr, *div = nullptr;
+                        if (i->ops[0]->op == Op::FDiv) {
+                            div = i->ops[0];
+                            mul = i->ops[1];
+                        } else if (i->ops[1]->op == Op::FDiv) {
+                            div = i->ops[1];
+                            mul = i->ops[0];
+                        }
+                        if (div && div->ops[1] == mul) {
+                            changed = replaced(rep, i, div->ops[0]);
+                            continue;
+                        }
+                    }
+                }
+                if (i->op == Op::FDiv && (i->ty == Ty::F64 || i->ty == Ty::F32) && i->ops[1]->op == Op::FConst) {
+                    int e = 0;
+                    f64 c = i->ops[1]->fimm;
+                    bool exact = i->ty == Ty::F64 && std::isfinite(c) && std::fabs(std::frexp(c, &e)) == 0.5
+                        && std::isnormal(1.0 / c);
+                    bool recip = fast_math.reciprocal && !rounding_math && std::isfinite(c) && c != 0.0;
+                    if (exact || recip) {
+                        bool f32_result = i->ty == Ty::F32 || only_f32_rounded_use(f, i);
+                        f64 rv = 1.0 / c;
+                        if (f32_result) rv = f64(f32(rv));
+                        if (std::isfinite(rv)) {
+                            Inst* r = IRBuilder(f).at_index(f.blocks[0], 0).make(Op::FConst, i->ty);
+                            r->fimm = rv;
+                            touch(r);
+                            i->set_op(Op::FMul);
+                            set_operand(i, 1, r);
+                            changed = true;
+                            continue;
+                        }
+                    }
+                }
                 if (!rounding_math && (i->op == Op::FSub || i->op == Op::FAdd) && i->ops[1]->op == Op::FConst
-                    && i->ops[1]->fimm == 0.0 && std::signbit(i->ops[1]->fimm) == (i->op == Op::FAdd)) {
+                    && i->ops[1]->fimm == 0.0
+                    && (std::signbit(i->ops[1]->fimm) == (i->op == Op::FAdd) || !fast_math.signed_zeros)) {
                     changed = replaced(rep, i, i->ops[0]);
                     continue;
                 }

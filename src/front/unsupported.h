@@ -34,7 +34,6 @@ inline constexpr UnsupportedFeature decimal{"C23 decimal floating point (_Decima
     va_arg_pack{"`__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`", true},
     stack_save{"`__builtin_stack_save` and `__builtin_stack_restore`", true},
     memcmp_eq{"`__builtin_memcmp_eq`", false, "memcmp"}, cexpi{"`__builtin_cexpi`", false, "cexp"},
-    isinf_fl{"`__builtin_isinff` and `__builtin_isinfl`", true, "isinf"},
     unwind_init{"`__builtin_unwind_init`", false}, coro_suspended{"`__builtin_coro_suspended`", false},
     unwind{"GCC's unwinder interface (<unwind.h>: `_Unwind_Backtrace`, `_Unwind_Context`, ...)", false},
     ia32_builtins{"GCC's internal x86 builtins `__builtin_ia32_*`", true, "the <immintrin.h> intrinsics"},

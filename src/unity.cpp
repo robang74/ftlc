@@ -51,10 +51,9 @@
 #include "front/lifetime.cpp"
 #include "ir/print.cpp"
 #include "ir/cfg.cpp"
-#if !defined(FTL_OS_LINUX)
 #include "ir/host_names.cpp"
-#endif
 #include "ir/lower.cpp"
+#include "ir/jit_names.cpp"
 #include "ir/alias.cpp"
 #include "ir/mem2reg.cpp"
 #include "ir/simplify.cpp"
@@ -136,6 +135,8 @@
 #include "driver/vscode.cpp"
 #include "driver/upgrade.cpp"
 #include "driver/main.cpp"
+#include "api/library.cpp"
+#include "driver/daemon.cpp"
 #include "runtime_embed.cpp"
 #include "libimage_embed.cpp"
 static_assert(Ftl::lib_image_layout == Ftl::layout_hash);

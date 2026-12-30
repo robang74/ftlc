@@ -73,6 +73,8 @@ struct FuncCode {
 struct Image {
     Vec<Pair<IR::Function*, FuncCode*>> funcs;
     i32 tcb = -1;
+    IR::Function* entry = nullptr;
+    StringView entry_name;
 };
 
 constexpr u32 global_stack_pointer = 0, global_thread_pointer = 1, global_stack_limit = 2;

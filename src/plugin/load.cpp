@@ -25,7 +25,7 @@ Vec<Vec<String>> load_unit_dirs;
 bool is_c_cxx_keyword(StringView s) {
     static constexpr StringView c23_cxx23_keywords[] = {
         "_Alignas",       "_Alignof",      "_Atomic",       "_BitInt",   "_Bool",            "_Complex",
-        "_Decimal128",    "_Decimal32",    "_Decimal64",    "_Generic",  "_Imaginary",       "_Noreturn",
+        "_Decimal128",    "_Decimal32",    "_Decimal64",    "_Defer",    "_Generic", "_Imaginary", "_Noreturn",
         "_Static_assert", "_Thread_local", "alignas",       "alignof",   "and",              "and_eq",
         "asm",            "auto",          "bitand",        "bitor",     "bool",             "break",
         "case",           "catch",         "char",          "char16_t",  "char32_t",         "char8_t",

@@ -67,7 +67,7 @@ struct AsmListing {
         return quoted(name) + b;
     }
 
-    static constexpr const char* objdump_program = Ftl::target_is_x64 ? "objdump" : "aarch64-linux-gnu-objdump";
+    static constexpr const char* objdump_program = Ftl::per_arch<const char*>("objdump", "aarch64-linux-gnu-objdump", "", "");
     static String objdump(const String& exe, String& out, u64 start = 0, u64 stop = 0) {
         int fd = Run::temp_fd(temp_root());
         if (fd < 0) return "no temporary file";
