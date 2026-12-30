@@ -149,7 +149,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" dist/* LICENSE docs/apache-2.0.txt --clobber
+            gh release upload "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt --clobber
             draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
             if [ "$draft" = true ]; then gh release edit "$TAG" --draft=false; fi
             echo "::notice::uploaded release assets to existing $TAG"
@@ -169,7 +169,7 @@ jobs:
               "- ftlc-wasm32-wasi*.wasm / ftlc-wasm64-wasi*.wasm: WASI-hosted compilers." \
               "- Copy or rename a desktop lzcc-<target> binary to ftlc to select the standalone ftlc personality." \
               "- checksums.txt contains the SHA-256 of every uploaded binary.")
-            gh release create "$TAG" dist/* LICENSE docs/apache-2.0.txt \
+            gh release create "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt \
               --title "lzcc $VERSION" $pre --notes "$notes"
           fi
       - name: Seed for the next release
