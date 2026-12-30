@@ -125,3 +125,11 @@ The entry-point concern is resolved: the source already has exactly one guarded 
 Completato il merge delle dichiarazioni
 
 #### Elaborato per 16m 11s
+
+---
+
+The first unfinished-work commit is now on devel.
+
+- commit c2bc2c4, message: WIP: port lzcc changes onto FTLC 0.5.7
+
+The publication succeeded using a fast-forward update. master and lzcc were not targeted. The candidate includes the lzcc driver, daemon, public API, freestanding and native-object support, and substantial parser, semantic-analysis, preprocessing and backend integration.
