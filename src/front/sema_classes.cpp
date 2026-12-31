@@ -4089,6 +4089,7 @@ Type* Parser::class_body(Type* st, u32 name) {
             Func* sv_fn = exchange(fn_, global_init_func());
             bool sv_check = exchange(no_exc_check_, true);
             u32 nn = not_noexcept_;
+            Type* sv_init = init_class_;
             u32 sv_depth = field_init_depth_, sv_ns = cur_ns_;
             SavedSite sv_site = enter_site(Site::Member, 0, {});
             bool sv_sure = exchange(sure_fail_, false);
@@ -4104,12 +4105,14 @@ Type* Parser::class_body(Type* st, u32 name) {
                 bool done = false;
                 sure_fail_ = false;
                 if (setjmp(m.jmp) == 0) {
-                    push_scope();
-                    enter_class_scope(st);
-                    cur_class_ = st;
-                    declare_this(st);
-                    field_init(f, st);
-                    done = !sfinae_fail_;
+                    try {
+                        push_scope();
+                        enter_class_scope(st);
+                        cur_class_ = st;
+                        declare_this(st);
+                        field_init(f, st);
+                        done = !sfinae_fail_;
+                    } catch (const SoftFail&) {}
                 }
                 recover_jmp = sv_rec;
                 if (loud) ++soft_depth;
@@ -4122,7 +4125,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                 as_member(true);
             sure_fail_ = sv_sure;
             leave_site(sv_site);
-            field_init_depth_ = sv_depth, cur_ns_ = sv_ns;
+            init_class_ = sv_init, field_init_depth_ = sv_depth, cur_ns_ = sv_ns;
             no_exc_check_ = sv_check;
             fn_ = sv_fn;
             temps_.resize(mark);

@@ -1092,3 +1092,10 @@ Commit: `7f2cd2eba6b6931cc45a0b6350a07fdac7505daa`.
 Corrected default-argument lookup for member-function-template specializations. Class scope is now established before the member template's own bindings are introduced, so member-template parameters correctly hide class members. Lambda-captured default-argument names are restored in their own nested scope and both temporary scopes are popped before parser state restoration. Reused the existing `bound_by_class` and `lambda_dflt_names_` support already present in `devel2`.
 
 Commit: pending.
+
+
+### Checkpoint 24: field-initializer recovery state
+
+Ported two related LZCC fixes in the class field-initializer probe. The probe now saves and restores `init_class_` around the temporary class-member lookup, and catches `SoftFail` inside the `setjmp` recovery region so the parser's C++ exception-based soft-failure path cannot escape the probe. Existing `devel2` class-scope and SFINAE recovery behavior is otherwise unchanged.
+
+Commit: pending.
