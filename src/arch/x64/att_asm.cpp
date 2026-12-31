@@ -644,6 +644,7 @@ struct Assembler {
             if (t.empty()) return o.reg = 0, true;
             return t.size() == 3 && t[0] == '(' && t[1] >= '0' && t[1] <= '7' && t[2] == ')' && (o.reg = t[1] - '0', true);
         }
+        if (s.size() >= 3 && (s[0] == 'c' || s[0] == 'd') && s[1] == 'r')
             for (int k = 0; k < 16; ++k)
                 if (s.substr(2) == std::to_string(k)) return o.reg = k, o.cls = s[0] == 'c' ? 11 : 12, true;
         static constexpr const char* const sregs[] = {"es", "cs", "ss", "ds", "fs", "gs"};

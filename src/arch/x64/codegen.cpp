@@ -9073,6 +9073,8 @@ Hash128 code_key_t(const Function& f, const Module& m, const CodegenOptions& o, 
     static thread_local KeyWords h;
     h.w.clear();
     h.field("ftlc function code 7").field(salt);
+    key_u64(h, o.isa & (Avx | Bmi | Bmi2 | Lzcnt));
+    key_u64(h, u64(o.optimize) | u64(o.stack_protector) << 5 | u64(o.frame_pointer) << 9 | u64(Ftl::pic) << 10);
     key_u64(h, u64(m.avx2) | u64(m.zmm) << 1 | u64(m.popcnt) << 2 | u64(m.fma) << 3 | u64(m.avx512) << 4
                    | u64(m.null_checks) << 5 | u64(m.optimize_size) << 6);
     if (f.raises_isa) key_u64(h, f.target_isa);
