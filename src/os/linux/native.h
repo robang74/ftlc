@@ -67,7 +67,7 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             }
             if (!symbol_names.insert(sym).second) continue;
             bool weak = fn->weak_def;
-            symbols.push_back({name(sym), ELF64_ST_INFO(weak ? STB_WEAK : STB_GLOBAL, STT_FUNC), 0, Text,
+            symbols.push_back({name(sym), u8(ELF64_ST_INFO(weak ? STB_WEAK : STB_GLOBAL, STT_FUNC)), 0, Text,
                                u64(fn->text_pos), 0});
         }
     }
@@ -95,8 +95,8 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             const String& sym = g.link_name.empty() ? g.name : g.link_name;
             auto [it, fresh] = external_globals.emplace(sym, u32(symbols.size()));
             if (fresh)
-                symbols.push_back({name(sym), ELF64_ST_INFO(g.weak ? STB_WEAK : STB_GLOBAL,
-                                                             g.tls ? STT_TLS : STT_OBJECT),
+                symbols.push_back({name(sym), u8(ELF64_ST_INFO(g.weak ? STB_WEAK : STB_GLOBAL,
+                                                                g.tls ? STT_TLS : STT_OBJECT)),
                                    0, SHN_UNDEF, 0, 0});
             globals[i] = {it->second, 0};
             global_symbols[i] = it->second;
@@ -107,7 +107,7 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             const String& sym = g.link_name.empty() ? g.name : g.link_name;
             u32 at = u32(symbols.size());
             symbol_names.insert(sym);
-            symbols.push_back({name(sym), ELF64_ST_INFO(g.weak ? STB_WEAK : STB_GLOBAL, STT_OBJECT),
+            symbols.push_back({name(sym), u8(ELF64_ST_INFO(g.weak ? STB_WEAK : STB_GLOBAL, STT_OBJECT)),
                                0, SHN_COMMON, g.align, g.size});
             globals[i] = {at, 0};
             global_symbols[i] = at;
@@ -137,7 +137,7 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         const String& sym = g.link_name.empty() ? g.name : g.link_name;
         if (!symbol_names.insert(sym).second) continue;
         global_symbols[i] = u32(symbols.size());
-        symbols.push_back({name(sym), ELF64_ST_INFO(g.weak ? STB_WEAK : STB_GLOBAL, g.tls ? STT_TLS : STT_OBJECT),
+        symbols.push_back({name(sym), u8(ELF64_ST_INFO(g.weak ? STB_WEAK : STB_GLOBAL, g.tls ? STT_TLS : STT_OBJECT)),
                            0, u16(globals[i].symbol), u64(max<i64>(globals[i].offset, 0)), g.size});
     }
     symbols[Tdata].st_size = bytes[Tdata].size();
