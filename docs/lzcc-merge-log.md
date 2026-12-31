@@ -624,3 +624,14 @@ Integration is considered complete only when each current upstream code/release 
 - **Commit 2:** Added `#include "ir/carries.cpp"` inside the existing `#if defined(FTL_ARCH_X64)` unity-build branch, immediately before `arch/x64/codegen.cpp`, matching upstream's architecture gate and declaration/definition order.
 - This makes the already-restored `src/ir/carries.cpp` a real x64 build component while keeping it out of AArch64/WASM/other targets. It is not yet invoked: x64 codegen's carry-flag tracking and `AddC`/`SubB`/`Carry` lowering must be ported before calling `form_carries()`.
 - The next homogeneous change group is the x64 backend carry contract: IR-forming invocation, flag-liveness analysis, carry reload/seed handling, carry arithmetic emission, and flag-preserving instruction selection. Do not enable the pass until those pieces land together.
+
+
+### 6.39 Port x64 carry flag tracking and arithmetic helpers (2026-12-31)
+
+- **Commit `c2841da`:** Added the x64 backend's carry-state support as a self-contained helper group in `src/arch/x64/codegen.cpp`.
+- Extended `Fold::Kind` with `CarryFlag = 31` and excluded this marker from `reads_operands()`, matching upstream's special treatment for carry values consumed directly from EFLAGS rather than materialized as ordinary data.
+- Added `flag_pass_`, `flags_pass_`, `FlagKeep`/`FlagUse`, `hold_flags()`, `carry_in()`, and included `flag_pass_` in the reusable `FuncGen::spares()` bundle.
+- Added `zf_holds()` using the existing `Asm::flags_held()` tracking already present in the LZCC x64 assembler.
+- Ported the upstream `is_carry_arith`, `keeps_flags`, `keep_carries_in_flags`, `carry_around`, `load_carry`, and `carry_arith` helpers. These cover local and loop-carried flag lifetimes, carry seeding/reloading and ADC/SBB lowering.
+- This commit deliberately does **not** call `form_carries()` or enable carry operations in the emitter. The next group must wire the pass trigger, folded carry compare detection, instruction-emission flag windows, compare reuse and `AddC`/`SubB`/`Carry` opcode cases together.
+- **Verification:** source comparison and dependency checks only; no x64 compiler build or machine-code execution has been run.
