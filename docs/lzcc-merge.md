@@ -1084,4 +1084,4 @@ The newer `devel2` translation-unit logic was retained instead of replacing it w
 
 Ported the LZCC compile-time `define_static_string` and `define_static_array` call hooks, the scalar/aggregate static-range decoder, and conversion of decoded values into a compiler-owned `std::array` global. The existing `devel2` vector-range decoder and parser declarations were reused. Also populated `Func::param_names` during declaration processing and populated `Program::asm_names` for explicitly labeled functions on both first declaration and compatible redeclaration paths; the Darwin driver already consumes this map for raw-symbol host imports.
 
-Commit: pending.
+Commit: `7f2cd2eba6b6931cc45a0b6350a07fdac7505daa`.
