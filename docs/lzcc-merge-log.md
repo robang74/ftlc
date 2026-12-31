@@ -1,7 +1,7 @@
 # LZCC-on-FTLC Integration Guide (Condensed)
 
 **Repo:** `robang74/ftlc` | **Goal:** Maintain LZCC as a low-divergence fork on top of upstream FTLC releases.
-**Active Integration Branch:** `devel2` (preceded by `devel` WIP `c2bc2c4` / `2899a0a`).
+**Active Integration Branch:** `devel3` (the current writable integration line; earlier `devel` / `devel2` work is historical input and checkpoint evidence).
 
 ---
 
@@ -75,7 +75,9 @@ Hence it seems reasonable to take n.2 as reference and n.1 when how to resolve a
 
 ---
 
-## 5. Current State on `devel2` (Checkpoints 1–25)
+## 5. Carried-Forward Work from `devel2` (Checkpoints 1–25)
+
+The checkpoints below document the earlier integration work. They are not, by themselves, proof that every item is present and correct on `devel3`; the active branch must be audited against its own tree before treating them as current implementation facts.
 
 ### Completed Source-Level Commits
 - **CP1 (`a4010be`):** `src/arch/x64/att_asm.cpp` (wider cr/dr range + prefix validation) & `codegen.cpp` (FTLC lambda cache key + LZCC ISA/opt/PIC/protector/FP fingerprint).
@@ -112,3 +114,33 @@ Hence it seems reasonable to take n.2 as reference and n.1 when how to resolve a
 4. **macOS TZ (Optional):** CoreFoundation time-zone integration only if expanding beyond UTC-only `chrono.hpp`.
 5. **Verification (Critical):** Run full bootstrap build, `ftlc`/`lzcc` personality tests, runtime/ABI tests, and CI (`release.yml`) across supported targets.
 
+
+
+## 6. Integration of upstream FTLC 0.5.8–0.5.10 into `devel3`
+
+### 6.1 Baseline and branch discipline (2026-12-31)
+
+- Active target: `devel3` only. Do not write to `master`, `lzcc`, `devel`, or `devel2`.
+- Upstream source of changes: `master`, currently carrying FTLC 0.5.10.
+- The branch comparison reports `devel3` and `master` as diverged, with their common ancestor at `b4d0130` (the FTLC 0.5.7-era baseline). This is an integration of upstream changes on top of the LZCC fork, not a fast-forward.
+- The upstream release notes identify material changes in 0.5.8 (dynamic shared-library loading and callback bridging; multi-source TU static-entity handling), 0.5.9 (FTL TS tooling and source-based upgrades), and 0.5.10 (AArch64 code generation, register allocation/instruction selection, optimizer correctness, cache invalidation/reuse, and macOS thread-local destructors).
+- The comparison also shows a large upstream-only `ts/` subtree introduced with FTL TS. It must be treated as an upstream feature with its own build/release implications, not copied blindly into the LZCC driver or assumed compatible.
+
+### 6.2 Documentation review findings
+
+- The previous heading and active-branch declaration incorrectly described `devel2` as the current integration branch. This log now identifies `devel3` as the sole active target and retains the old checkpoints as historical evidence pending tree-level audit.
+- Upstream documentation has grown to include `docs/shared-libraries.md`, `docs/changes/v0.5.8.md` through `v0.5.10.md`, FTL TS installation/source-build instructions, and updated command-line and target documentation.
+- LZCC-specific documentation must remain authoritative for the dual `ftlc` / `lzcc` personalities, native-object modes, host ABI limits, runtime forwarding, plugins, and freestanding behavior. Upstream documentation should be incorporated selectively where it describes capabilities that remain true in both personalities.
+- The upstream README and the fork README are not interchangeable. The fork's `readme.md` describes LZCC features and should not be replaced by upstream `README.md` (which is not present at that path on the inspected branch).
+
+### 6.3 Review sequence
+
+1. Confirm the exact `devel3` and `master` heads and inventory all changed paths against the common ancestor.
+2. Update the fork-facing documentation and this log in small commits, preserving LZCC-specific contracts and clearly marking upstream-only capabilities.
+3. Review code by subsystem, prioritizing shared-library loading/callback ABI (0.5.8), multi-source/TU semantics (0.5.8), build/install/upgrade and FTL TS (0.5.9), then optimizer/codegen/cache/macOS changes (0.5.10).
+4. For each subsystem, port upstream behavior into the LZCC architecture rather than mechanically replacing files. Keep upstream-only features isolated where the LZCC mode does not support them.
+5. Record each committed change and any unverified assumptions here. Source inspection is not a substitute for a successful bootstrap, testsuite, and target CI run.
+
+### 6.4 Verification status
+
+No build, bootstrap, runtime/ABI test, or CI result is claimed by this log update. The first documentation checkpoint records branch/state corrections and the integration plan only.
