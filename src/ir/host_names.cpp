@@ -8,7 +8,7 @@ namespace Ftl::IR {
 
 static bool narrow_pointer(const Type* t) { return target_ptr_size == 4 && t->kind == TypeKind::Ptr; }
 
-[[maybe_unused]] static Function* host_wrapper(Function* f, const Type* ft) {
+static Function* host_wrapper(Function* f, const Type* ft) __attribute__((__unused__)) {
     Function* w = arena().make<Function>();
     w->name = "__ftl_export." + f->name;
     w->params = f->params, w->ret_ty = f->ret_ty, w->ret_bool = f->ret_bool;
@@ -32,7 +32,7 @@ static bool narrow_pointer(const Type* t) { return target_ptr_size == 4 && t->ki
     return w;
 }
 
-[[maybe_unused]] void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(const Func*)) {
+void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(const Func*)) __attribute__((__unused__)) {
     Vec<Pair<Function*, const Func*>> named;
     for (const auto& [f, names] : prog.host_names)
         if (Function* irf = irf_of(f)) named.push_back({irf, f});
