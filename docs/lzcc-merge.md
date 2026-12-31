@@ -859,7 +859,7 @@ The key is to avoid treating the 0.5.8 changes as something to copy wholesale. S
 
 4. a local off-line repository made by the human operator is providing a back-up for the project in all their branches, so far adding more commits in `devel` branch is not going to destroy information even when `--force` option is granted to be used
 
-### Update
+### Update n.1
 
 - `lzcc` branch contains now the lzcc v0.5.6 which in minimal part has already been integrated into `devel` branch. Before proceeding with the integration with `ftlc` a porting is necessary
 
@@ -867,3 +867,12 @@ The key is to avoid treating the 0.5.8 changes as something to copy wholesale. S
 
 - `lzcc` is not going to proceed with the integration of `ftlc`, hence the suggestion above. Moreover, now the `release.yml` can support the building check currently broken on `devel`
 
+### Update n.2
+
+The conflicts between `devel` and `lzcc` v0.5.6 are inclusive also of the previous conflicts however the file n.1 is useful as long as that integration might have been left incomplete.
+
+- 1. merge-conflicts-ftlc-057-in-lzcc-v055.txt (not fully completed)
+
+- 2. merge-conflicts-devel-in-lzcc-v056.txt (yet to elaborate)
+
+Hence is seems reasonable take n.2 as reference and n.1 when how to resolve a merge is doubt and then it is required to investigate back into the code eveolution.
