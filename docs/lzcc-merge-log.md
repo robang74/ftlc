@@ -174,3 +174,12 @@ The identical `regalloc.cpp` and `cache.cpp` blobs are evidence that some upstre
 5. **Release/build:** upstream now ships FTL TS and source archives. Decide whether those artifacts are intentionally excluded from LZCC releases or should be integrated; do not silently advertise or package them.
 
 No code change is implied by this inventory. Each item requires source-level semantic review before porting or declaring it complete.
+
+
+### 6.7 Build-wiring correction: orphan x86 carry-pass include (2026-12-31)
+
+- **Commit `25fddf6`:** Removed the `#include "ir/carries.cpp"` directive from `src/unity.cpp` on `devel3`.
+- The directive was guarded for the x86-64 build, but the included file does not exist on `devel3`. The branch's IR definitions also do not contain the upstream `AddC`, `SubB`, or `Carry` operations, and its x86-64 backend does not contain the corresponding carry-flag lowering.
+- Upstream 0.5.10 adds `src/ir/carries.cpp` as part of a larger optimization path. Copying that file alone would be incomplete and would introduce unresolved IR/API dependencies. Its integration is deferred until the operation definitions, IR verification/printing, code generation, and carry-flag dataflow are ported as a coherent subsystem.
+- This change removes a guaranteed missing-include failure for x86-64 unity builds without disabling any carry-pass functionality that was actually implemented on `devel3`.
+- **Verification:** Repository source inspection only. No compiler build or CI run was available from the GitHub file-editing workflow; a build on the branch is still required to confirm there are no other missing includes.
