@@ -623,7 +623,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             f_.blocks = std::move(layout);
             f_.cfg_changed();
             bool g_rebase = false, g_count = false, g_or = false, g_xor = false, g_widen = false, g_fabs = false;
-            bool g_cold_call = false, g_mulh = false, g_field = false;
+            bool g_cold_call = false, g_mulh = false, g_carry = false, g_field = false;
             unsigned g_div = 0;
             for (Block* b : f_.blocks)
                 for (const Inst* i : b->insts) switch (i->op) {
@@ -642,6 +642,11 @@ class FuncGen : public FuncAlloc<FuncGen> {
                         g_field |= i->op == Op::Shl && i->ops[1]->is_const()
                                    && (i->ops[0]->op == Op::And || i->ops[0]->op == Op::ZExt);
                         loop_mul_const_ |= i->op == Op::Mul && b->loop_depth > 0 && i->ops[1]->op == Op::Const;
+                        break;
+                    case Op::Ult: case Op::Ugt: case Op::Ovf: g_carry = true; break;
+                    case Op::Shr:
+                        g_carry |= i->ty == Ty::I64 && (i->ops[0]->op == Op::Add || i->ops[0]->op == Op::Sub)
+                                   && (i->ops[1]->is_const(32) || i->ops[1]->is_const(63));
                         break;
                     case Op::FAbs: g_fabs |= b->loop_depth > 0; break;
                     case Op::MulHU: case Op::MulHS: g_mulh |= i->ty == Ty::I64; break;
@@ -675,6 +680,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                                 add_operand(i, k);
                             }
             }
+            if (g_carry) form_carries(f_);
             if ((g_div & 3) == 3 || (g_div & 12) == 12) pair_divisions(f_);
             if (g_mulh)
                 for (Block* b : f_.blocks)
@@ -912,6 +918,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 } else if (is_compare(i->op) && i->op != Op::FEq && i->op != Op::FNe
                            && only_select_condition_uses(i)) {
                     skip_[i->id] = Fold::Fused;
+                } else if (is_carry_arith(i->op) && i->ops.size() == 3) {
+                    Inst* c = i->ops[2];
+                    if ((c->op == Op::Ult || c->op == Op::Ugt) && c->block == b && uses_[c->id].size() == 1)
+                        skip_[c->id] = Fold::Fused, carry_fused_[c->id] = CarryCompare;
                 }
             }
         }
@@ -1065,6 +1075,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             }
         fold_read_modify_write();
         fold_loads();
+        flags_pass_ = opt_ && (seen(Op::AddC) || seen(Op::SubB));
+        if (flags_pass_) keep_carries_in_flags();
         if (opt_ && seen(Op::VOp)) find_k1_only(), pin_masks();
         if (opt_) fold_scaled_adds();
         if (nested_sym_) unscale_nested_indexes();
@@ -3555,6 +3567,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             placed_[b->id] = 1;
             if (dbg_) [[unlikely]]
                 cfi_frame(wrap_ ? !wrap_roots_[b->id] && (framed_blocks_[b->id] || restore_at_[b->id]) : true);
+            bool carry = carry_in(b);
+            if (carry) hold_flags(true);
             if (wrap_) {
                 framed_ = framed_blocks_[b->id] != 0;
                 if (wrap_roots_[b->id]) prologue();
@@ -3594,6 +3608,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     if (i->op == Op::Arg || i->op == Op::Phi) store_def_slot(i);
                     else if (b != f_.blocks[0]) break;
                 }
+            if (carry) hold_flags(false);
             const bool plain = !opt_ && !dbg_ && seg_at_.empty() && !any_def_slot_;
             for (Inst* i : b->insts) {
                 if (skip_[i->id] || i->op == Op::Arg || i->op == Op::Phi) continue;
@@ -3602,6 +3617,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     continue;
                 }
                 bool br = i->op == Op::Br;
+                bool pass = flags_pass_ && flag_pass_[i->id];
+                if (pass) hold_flags(true);
                 if (br) {
                     if (jumped(prev_inst_, b)) {
                         FTL_CK(ck_resolved_.push_back(ck_edge_key(b, b->succs[0])));
@@ -3626,6 +3643,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 in_terminator_ = false;
                 if (any_def_slot_ && def_slot_[i->id] != no_loc) store_def_slot(i);
                 if (segs) segments_after(i);
+                if (pass) hold_flags(false);
             }
             if (opt_) record_block_code(b, next, rec, term_jf);
             if (loop_segs)
@@ -4666,11 +4684,11 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (c->ops.size() != 2 || is_xmm(d)) return false;
         Inst* x = c->ops[0];
         Inst* y = c->ops[1];
-        if (zf_val_ && a_.here() == zf_end_ && (x == zf_val_ || y == zf_val_)) {
+        if (zf_val_ && (x == zf_val_ || y == zf_val_) && zf_holds()) {
             Inst* k = x == zf_val_ ? y : x;
             if (k->is_const() && (k->imm == 0 || k->imm == -1)) return false;
         }
-        if (add_carry(c) != CO) return false;
+        if (add_carry(c) != CO || compare_held(c)) return false;
         if (c->op >= Op::FEq) {
             for (Inst* o : c->ops) {
                 if (skip_[o->id] == Fold::LoadOperand) {
@@ -4708,6 +4726,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         Inst* x = c->ops[0];
         Inst* y = c->ops[1];
         Op op = c->op;
+        if (keep_flags_ && x == zf_val_ && y->is_const(0) && (op == Op::Eq || op == Op::Ne)) return int_cond(op);
         if (op >= Op::FEq) {
             if (!sse2_) return emit_soft_fp_compare(c);
             if (op == Op::FLt || op == Op::FLe) {
@@ -4741,6 +4760,11 @@ class FuncGen : public FuncAlloc<FuncGen> {
             }
         }
         if (Cond cf = add_carry(c); cf != CO) return cf;
+        if (compare_held(c)) {
+            if (x != cmp_inst_->ops[0]) cmp_swapped_ = !cmp_swapped_;
+            cmp_inst_ = c;
+            return int_cond(cmp_swapped_ ? swap_cmp(op) : op);
+        }
         if (const Inst* p = cmp_inst_; p && cmp_end_ == a_.here() && cmp_stamp_ == block_stamp_
             && x->ty == p->ops[0]->ty) {
             bool sw = x == p->ops[1] && y == p->ops[0] && x != y ? !cmp_swapped_ : cmp_swapped_;
@@ -4828,7 +4852,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     || ((x->op == Op::Add || x->op == Op::Sub) && x->nsw)))
                 return int_cond(op);
         }
-        if ((op == Op::Eq || op == Op::Ne) && y->is_const(-1) && x == zf_val_ && zf_dec_ && a_.here() == zf_end_)
+        if ((op == Op::Eq || op == Op::Ne) && y->is_const(-1) && x == zf_val_ && zf_dec_ && zf_holds())
             return op == Op::Ne ? CB : CAE;
         Reg rx = get_gpr(x, STmp);
         if (is_imm32(y)) {
@@ -4846,6 +4870,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     Inst* cmp_inst_ = nullptr;
     usize cmp_end_ = SIZE_MAX;
+    bool compare_held(const Inst* c) const {
+        const Inst* p = cmp_inst_;
+        return p && cmp_stamp_ == block_stamp_ && c->op < Op::FEq
+            && ((c->ops[0] == p->ops[0] && c->ops[1] == p->ops[1]) || (c->ops[0] == p->ops[1] && c->ops[1] == p->ops[0]))
+            && a_.flags_held(cmp_end_);
+    }
     const Inst* sub_x_ = nullptr;
     const Inst* sub_y_ = nullptr;
     usize sub_end_ = SIZE_MAX;
@@ -5395,7 +5425,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
         for (auto [x, y] : exits_) restore_at_[edge_owner(x, y)->id] = 1;
     }
     void restore() {
-        if (frame_size_) a_.alu_ri(Alu::Add, RSP, i32(frame_size_), true);
+        if (frame_size_ && keep_flags_) a_.lea(RSP, Mem{RSP, NoReg, 1, i32(frame_size_)});
+        else if (frame_size_) a_.alu_ri(Alu::Add, RSP, i32(frame_size_), true);
         if (dbg_) [[unlikely]] cfi_saved(saved_regs_.size(), 0);
         pop_saved();
     }
@@ -7435,6 +7466,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 Cond c = emit_ovf(i);
                 Reg d = dest(i, STmp);
                 a_.setcc(c, d);
+                a_.movzx8(d, d);
+                return finish(i, d);
+            }
+            case Op::AddC:
+            case Op::SubB: return carry_arith(i);
+            case Op::Carry: {
+                Reg d = dest(i, STmp);
+                a_.setcc(CB, d);
                 a_.movzx8(d, d);
                 return finish(i, d);
             }
