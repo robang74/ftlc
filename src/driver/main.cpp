@@ -4526,7 +4526,7 @@ int main_on_large_stack(int argc, char** argv) {
         cache_session = &session;
         String pack_path = BuildCache::entry_path(cache_cfg, 'p', pack_key);
         if (Ftl::read_regular_file(pack_path, session.pack)
-            && !BuildCache::decode_pack(session.pack, session.funcs.old)) {
+            && !BuildCache::decode_pack(session.pack, session.funcs.old, pack_key)) {
             session.funcs.old.clear();
             unlink(pack_path.c_str());
         } else if (!session.pack.empty()) {
@@ -4544,7 +4544,7 @@ int main_on_large_stack(int argc, char** argv) {
         Backend::func_code_cache = nullptr;
         if (status == 0 && !session.funcs.fresh.empty()) {
             if (session.funcs.misses.load() || session.funcs.old.empty())
-                BuildCache::put_atomic(pack_path, BuildCache::encode_pack(session.funcs.fresh));
+                BuildCache::put_atomic(pack_path, BuildCache::encode_pack(session.funcs.fresh, pack_key));
             if (session.funcs.verify)
                 std::fprintf(stderr, "function code cache: %zu reused (verified), %zu generated\n",
                              session.funcs.hits.load(), session.funcs.misses.load());
