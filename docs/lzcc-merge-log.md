@@ -221,3 +221,12 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The surrounding LZCC changes to per-call clobber masks, kept argument registers, call-frequency weighting, frame splitting and allocation constraints were retained. No upstream allocator file replacement was performed.
 - The change removes heuristic work limits; it does not change the register-class or ABI model. It may increase allocator time/memory on very large or deeply nested functions, so stress testing remains necessary.
 - **Verification:** The remaining allocator diff against upstream was checked; `src/backend/regalloc.cpp` and `src/backend/regalloc.h` are already blob-identical to upstream 0.5.10. No build, compile-time benchmark, or codegen regression test has run yet.
+
+
+### 6.12 Restore keyed function-pack cache calls (2026-12-31)
+
+- **Commit `4094993`:** Updated the two LZCC branch call sites in `src/driver/main.cpp` to pass `pack_key` to `BuildCache::decode_pack(...)` and `BuildCache::encode_pack(...)`.
+- The already-merged `src/driver/cache.cpp` is byte-identical to upstream 0.5.10 and changed the pack format to use a key-derived checksum. The older LZCC caller signatures no longer match that API and would fail to compile; even if compatibility overloads existed, an unkeyed call would not validate against the current keyed format.
+- Both read and write now use the same `pack_key` computed by the existing LZCC cache-key logic. The build-result cache remains unchanged in this checkpoint.
+- Upstream's larger cache additions (cross-command pack links, final-program reuse, and full-result verification) have **not** been copied. The current LZCC branch has additional driver modes and cache inputs; those features require separate key/behavior audits before enabling reuse.
+- **Verification:** Call signatures were compared against the exact `cache.cpp` declarations. No build or cache regression tests have run yet.
