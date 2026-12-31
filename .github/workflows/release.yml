@@ -142,6 +142,15 @@ jobs:
         run: |
           test "$(cat dist/latest.txt)" = "$VERSION"
           (cd dist && sha256sum -c checksums.txt)
+      - name: Seed for the next release
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: mkdir -p seed && cp build/stage2 seed/ftlc
+      - name: Cache the seed
+        if: steps.seed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: seed
+          key: ftlc-${{ env.VERSION }}
       - name: Summary
         run: |
           echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -176,12 +185,3 @@ jobs:
             gh release create "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt \
               --title "lzcc $VERSION" $pre --notes "$notes"
           fi
-      - name: Seed for the next release
-        if: steps.seed.outputs.cache-hit != 'true'
-        run: mkdir -p seed && cp build/stage2 seed/ftlc
-      - name: Cache the seed
-        if: steps.seed.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: seed
-          key: ftlc-${{ env.VERSION }}
