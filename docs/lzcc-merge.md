@@ -1099,3 +1099,8 @@ Commit: `ab2506fb532d7bb4880b7035bf8322120ad6fdaf`.
 Ported two related LZCC fixes in the class field-initializer probe. The probe now saves and restores `init_class_` around the temporary class-member lookup, and catches `SoftFail` inside the `setjmp` recovery region so the parser's C++ exception-based soft-failure path cannot escape the probe. Existing `devel2` class-scope and SFINAE recovery behavior is otherwise unchanged.
 
 Commit: `a3a71565d51075f8f04f839dba6b68cd65710b99`.
+
+
+### Checkpoint 25: remaining backend and driver integration audit
+
+The remaining architecture and driver comparison did not justify further source replacement. `devel2` already implements System V aggregate classification and variadic call lowering, x86-64 variadic register-save handling, and AArch64 NEON floating-point unary/FMA lowering. The LZCC SLP FMA node is an alternate representation of functionality already recognized and emitted by the current SLP; its broader user-tracking and placement changes are coupled to a substantially different pass implementation. The older AArch64 backend also removes current code-layout, mixed-update, and page-boundary loop optimizations, so it was not copied. The current driver already supports Windows `--stack` parsing and executable suffixing, native-object/external-runtime modes, dylib imports, and Darwin raw-symbol imports. Its newer include-plan and plugin-input contracts were retained. No further code changes were needed for this audit.
