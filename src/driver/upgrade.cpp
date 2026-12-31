@@ -50,7 +50,7 @@ inline int fail(const char* fmt, const String& a = {}, const String& b = {}) {
 
 inline constexpr const char* usage_args = "ftlc upgrade [<version>] [--check] [--force]";
 
-inline int help() {
+[[maybe_unused]] inline int help() {
     Style s = style();
     std::printf("%sUsage:  %s%s\n"
                 "  install the newest release, or <version> (newer or older)\n"
