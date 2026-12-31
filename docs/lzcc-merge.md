@@ -927,3 +927,17 @@ Commit: `41a7bf957306db2896b5d1a06a89da92a549239f`.
 Updated `src/plugin/derive.cpp` to recognize registered plugin transform names during attribute validation and to populate the declaration source span (`src_begin` / `src_end`) already consumed by `src/plugin/view.cpp`. Retained the newer `devel2` deleted-attribute state and plugin ownership field; no rollback to the older LZCC plugin-attribute layout.
 
 Commit: `06b7d0177ac927c5e68071f60a4140deeecd810d`.
+
+
+### Checkpoint 6: System V variadic-call integration — investigation
+
+The LZCC branch contains an additional x86-64 C-ABI variadic-call lowering path. `devel2` currently has the earlier System V return-value classifier (`sysv_classify` / `sysv_ret_pieces`) but lacks the argument-classification helpers and the call-site register/stack packing path. The LZCC implementation also changes the classifier to report invalid aggregate layouts explicitly and adds support for SSEUP and aggregate argument pieces. This cannot safely be treated as a small isolated hunk: it must be ported together with the updated classifier, parameter-register accounting, and call emission. It remains outstanding for a dedicated integration pass; no partial change has been made to `lower.cpp`.
+
+### Current published state
+
+- x86-64 backend cache/register fixes: `a4010befe0722333cc262001117befa325ededf0`.
+- POSIX PTY and allocator statistics: `5422a8707e5b3ff872a07b87f0d399adf6119c73`.
+- C-ABI host exports: `41a7bf957306db2896b5d1a06a89da92a549239f`.
+- Plugin transform metadata: `06b7d0177ac927c5e68071f60a4140deeecd810d`.
+
+All changes are committed directly to `devel2`; no force update has been used. No compiler build or regression suite has yet been run in this session.
