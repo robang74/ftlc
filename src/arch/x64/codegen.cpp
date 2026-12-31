@@ -2211,8 +2211,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
         b = b->ops[0];
         return sc;
     }
-    bool all_folded_index_uses(Inst* y) {
-        for (Inst* u : uses_[y->id])
+    bool all_folded_index_uses(const Inst* y) {
+        for (const Inst* u : uses_[y->id])
             if (u->op != Op::Add || skip_[u->id] != Fold::Address || u->ops[1] != y || u->ops[0] == y) return false;
         return true;
     }
