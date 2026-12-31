@@ -988,3 +988,10 @@ The following areas still require a dedicated port/review before declaring the m
 - `7ecd94899d8ea0a9673b6da3a3bba27eaf71006d` — Darwin thread policy wrapper.
 
 No force push was used. The protected branches remain untouched.
+
+
+### Checkpoint 9: function-wrapper template arguments
+
+Ported the LZCC fallback that resolves unqualified `function` and `move_only_function` names as the compiler's internal function-wrapper templates when they occur as template-template arguments. Added the corresponding parser declaration and helper, preserving the existing `hook_template` path and lookup rules in `devel2`.
+
+Commit: pending.

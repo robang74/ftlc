@@ -687,8 +687,19 @@ TemplateDef* Parser::template_name_arg() {
             if (TemplateDef* t = hook_template(move ? HookId::fn_move_ttp : HookId::fn_ttp)) return next(), t;
         }
     }
+    if (is(Tok::Ident) && cxx() && (ns == -2 || ns == -1) && is_function_wrapper_name(interner().name(peek().sym))
+        && (peek(1).kind == Tok::Comma || peek(1).kind == Tok::Gt || peek(1).kind == Tok::Shr)
+        && (ns == -2 || !lookup(peek().sym)))
+        if (TemplateDef* t = function_wrapper_template(interner().name(peek().sym) == "move_only_function")) {
+            next();
+            return t;
+        }
     pos_ = start;
     return member_template_arg();
+}
+
+TemplateDef* Parser::function_wrapper_template(bool move_only) {
+    return named_template(move_only ? "__ftl_move_only_function_t" : "__ftl_function_t");
 }
 
 TemplateDef* Parser::member_template_arg() {
