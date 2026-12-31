@@ -38,7 +38,45 @@ struct DataFix {
     IR::Function* func = nullptr;
 };
 bool pie_output = target_os_macos;
+constexpr u64 adr_reach = (u64{1} << 20) - 4096;
+struct DataSpan {
+    Vec<u32> strings, globals;
+    u64 pool = 0;
+    explicit DataSpan(const Module& m) {
+        u64 at = 0x10040;
+        auto put = [&](Vec<u32>& to, usize i, u64 size) { at += size, to[i] = u32(min(at, adr_reach)); };
+        strings.assign(m.strings.size(), 0), globals.assign(m.globals.size(), u32(adr_reach));
+        for (usize i = 0; i < m.strings.size(); ++i) put(strings, i, m.strings[i].size() + 1);
+        Vec<u8> ro(m.globals.size(), 0);
+        for (usize i = 0; i < m.globals.size(); ++i) ro[i] = m.globals[i].readonly && !m.globals[i].zero && !m.globals[i].tls;
+        for (i32 g : m.const_pool) ro[g] = 1;
+        for (int part = 0; part < 4; ++part) {
+            for (usize i = 0; i < m.globals.size(); ++i) {
+                const IR::Global& g = m.globals[i];
+                if ((g.tls ? 2 : ro[i] ? 0 : g.zero ? 3 : 1) != part || (g.zero && !g.tls && g.size >= 1u << 20)) continue;
+                put(globals, i, (g.tls ? 2 : 1) * (u64{g.size} + g.align));
+            }
+            if (part == 0) pool = min(at + 0x4000, adr_reach);
+            at += part == 0 ? 0x10040 : 0x2040;
+        }
+    }
+    u64 after_text(i32 index, bool is_string) const {
+        if (!is_string && index < 0) return pool;
+        const Vec<u32>& at = is_string ? strings : globals;
+        return usize(index) < at.size() ? at[usize(index)] : adr_reach;
+    }
+};
+Unique<DataSpan> data_span;
+UnorderedMap<const Function*, u64> text_after;
+thread_local u64 code_after = adr_reach;
+bool near_data(i32 index, bool is_string) {
+    return !pie_output && data_span && code_after + data_span->after_text(index, is_string) < adr_reach;
+}
 void mov_addr(A64Asm& a, Vec<DataFix>& fixes, u32 r, i32 index, bool is_string, bool tls) {
+    if (!tls && near_data(index, is_string)) {
+        fixes.push_back({u32(a.pos()), index, 0, is_string, RelocKind::A64Adr21});
+        return a.ins(adr(r, 0));
+    }
     if (pie_output && !tls) {
         fixes.push_back({u32(a.pos()), index, 0, is_string, RelocKind::A64AdrPage21});
         a.ins(0x90000000u | r);
@@ -4500,6 +4538,8 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
 
 void generate(Function* f, const Module& m, FuncCode& out, bool optimized, bool keep_fp) {
     codegen_fn = f->name.c_str();
+    if (auto at = text_after.find(f); at != text_after.end()) code_after = at->second;
+    else code_after = adr_reach;
     if (emit_handwritten(f, m, out)) return;
     if (f->naked_asm)
         for (const Inst* i : insts_of(*f))
@@ -4588,6 +4628,9 @@ static void emit_relocate(FuncCode& out, const StartFixups& need, u32 align) {
 
 void Executable::begin(IR::Module& m) {
     m_ = &m;
+    data_span.reset();
+    text_after.clear();
+    code_after = adr_reach;
     if (!opts_.emit_function.empty()) return;
     if (Ftl::freestanding) {
         s_->tcb = add_tcb_global(m);
@@ -4605,6 +4648,13 @@ void Executable::begin(IR::Module& m) {
         lse.name = "__ftl_lse", lse.size = 4, lse.align = 4;
         lse_global = i32(m.globals.size());
         m.globals.push_back(std::move(lse));
+    }
+    data_span.reset(new DataSpan(m));
+    text_after.clear();
+    u64 below = 0;
+    for (usize k = m.funcs.size(); k-- > 0;) {
+        for (const Block* b : m.funcs[k]->blocks) below += 5 * b->insts.size() / 2;
+        text_after[m.funcs[k]] = below;
     }
     if constexpr (target_os_macos) {
         if (native_libc) {
