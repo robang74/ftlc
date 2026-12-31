@@ -201,3 +201,14 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The conservative default `true` is intentional: until the write-summary analysis has classified a function, optimizations must not assume it terminates. The analysis subsequently sets the value from the CFG for scanned functions.
 - This is a data-model completion for code already present in the integration branch, not a new algorithmic change.
 - **Verification:** Declaration and all visible analysis assignments were source-inspected. No build or optimizer regression tests have run yet.
+
+
+### 6.10 Reconnect upstream local-field and NEON conversion passes (2026-12-31)
+
+- **Commit `239f0fb`:** Declared `widen_local_fields(Function&)` and `clamp_conversions(Function&)` in `src/ir/passes.h`.
+- **Commit `6e920a2`:** Reconnected both existing implementations to `src/ir/pipeline.cpp`:
+  - `widen_local_fields(f)` runs after the first SROA pass, followed by dead-code elimination when it changes the function.
+  - `clamp_conversions(f)` runs for up to two rounds on NEON targets before the next if-conversion round, with the regular pipeline cleanup after each successful transform.
+- Both implementations were compared with upstream 0.5.10 and found byte-identical in their respective source files (`src/ir/memory.cpp` and `src/ir/ifconvert.cpp`). The gap was their declarations/dispatch, not their algorithms.
+- The target guard for conversion clamping is preserved: it runs only when `target_has_neon`, as upstream intends.
+- **Verification:** Source-level identity, declaration and pipeline-order inspection only. No compiler build or architecture regression tests have run. Validate local-allocation widening and AArch64 vector conversion cases, including no-change cases and repeated cleanup.
