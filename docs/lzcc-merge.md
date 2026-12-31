@@ -995,3 +995,8 @@ No force push was used. The protected branches remain untouched.
 Ported the LZCC fallback that resolves unqualified `function` and `move_only_function` names as the compiler's internal function-wrapper templates when they occur as template-template arguments. Added the corresponding parser declaration and helper, preserving the existing `hook_template` path and lookup rules in `devel2`.
 
 Commit: `0a538d0909709f782f96d8d99df16d5d4836d01d`.
+
+
+### Checkpoint 10: parser and IR no-change audit
+
+The nested-template `>>` close case is already handled by `devel2` template parsing and does not need the older LZCC hunk. The exception-lowering differences were retained: the current implementation preserves wider offset encoding and library-base handling that the LZCC version removes. The AArch64 SLP `Unary`/`Fma` node additions remain a coordinated port item because they affect node construction, dependency traversal, emission and profitability scoring; no partial SLP edit was made. System V variadic argument lowering remains outstanding as recorded in checkpoint 6.
