@@ -124,6 +124,7 @@ bool neon_shift_immediates(const Module& m, Function& f);
 bool align_fill_loops(Function& f);
 bool slp_vectorize(const Module& m, Function& f);
 bool slp_vectorize_int(const Module& m, Function& f);
+bool vectorize_records(Function& f);
 bool slp_vectorize_f32x4(const Module& m, Function& f);
 bool merge_constant_stores(Function& f, bool* fresh_loads = nullptr);
 bool narrow_floats(Function& f);
