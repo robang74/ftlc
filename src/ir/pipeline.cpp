@@ -863,7 +863,7 @@ static u64 facts_key(const Function& f) {
     auto bytes = [&h](const auto& v) { h.field({reinterpret_cast<const char*>(v.data()), v.size() * sizeof(v[0])}); };
     bytes(f.params), bytes(f.no_capture), bytes(f.restrict_params), bytes(f.deref_params), bytes(f.param_stack),
         bytes(f.switch_weights);
-    h.add_u64(f.written_params).add_u64(f.asm_impossible_at).add_u64(u64(f.next_id));
+    h.add_u64(f.written_params).add_u64(f.asm_impossible_at).add_u64(u64(f.next_id) | u64(f.may_hang) << 63);
     h.add_u64(u64(f.ret_ty) | u64(f.attrs) << 8 | u64(f.sret_size) << 24 | u64(f.ret_align) << 56);
     h.add_u64(u64(f.writes_other) | u64(f.reachable) << 1 | u64(f.avx512_target) << 2 | u64(f.is_runtime) << 3
               | u64(f.fnptr_thunk) << 4 | u64(f.fnptr_unchecked) << 5 | u64(f.undefined) << 6 | u64(f.may_rem) << 7
