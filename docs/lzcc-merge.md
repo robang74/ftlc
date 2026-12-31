@@ -1002,3 +1002,22 @@ The following inventory compares each path in the 0.5.5-to-0.5.6 release diff ag
 | `src/version.h` | Evolved |
 
 This inventory establishes the exact file-level comparison state, not semantic acceptance of every evolved file. The next review pass should prioritize the large compiler-semantic files (`sema_library.cpp`, `sema_funcptr.cpp`, `parse_decls.cpp`, `parser_impl.h`, `sema_owning.cpp`) and runtime/library changes, then commit any concrete corrections separately.
+
+
+---
+
+## Baseline correction — LZCC 0.5.6 versus FTLC 0.5.6
+
+**Correction to the preceding audit entries:** the commit `825858951bcc5445ef3fbf75196cb153b28b83dc` is the upstream **FTLC 0.5.6** release commit (its commit message is `ftlc 0.5.6`). It is not the LZCC 0.5.6 baseline. The earlier 71-path comparison from that commit's parent to this commit therefore describes FTLC 0.5.6 changes, not the LZCC-specific port. The earlier sections that label that tag as LZCC 0.5.6 are superseded by this correction.
+
+The correct LZCC reference in this repository is the `lzcc` branch at:
+
+- LZCC branch head: `b490250d72d489292904b265adb81b5372ddc58e`
+- `src/version.h` at that ref: `ftlc_public_version = "0.5.6"`
+- Audited `devel` checkpoint: `f0530bd014cb86f5a00151f386726470fe814eef`
+
+The GitHub compare result establishes that `devel` is a descendant of the LZCC branch head: 14 commits ahead, 0 behind, with the LZCC head itself as the merge base. Consequently, the LZCC 0.5.6 branch history is already included in `devel`; the remaining difference is subsequent development on `devel`, not an unmerged LZCC branch. This is stronger evidence of integration than a file-content comparison against the unrelated FTLC 0.5.6 tag.
+
+### Engineering consequence
+
+Do not blindly cherry-pick or copy the LZCC branch files into `devel`: that would replay changes already in its ancestry and risk overwriting later FTLC development. The next valid porting work is a semantic review of the LZCC branch's source changes against the current `devel` descendants, identifying regressions or missing adaptations and committing only concrete corrections. The earlier 71-path FTLC release inventory must not be used as the LZCC port checklist.
