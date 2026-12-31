@@ -19,7 +19,7 @@ template <class F, class... A> constexpr decltype(auto) invoke(F&& f, A&&... a) 
 template <class T, class A = allocator<T>> class vector;
 template <class C, class Tr = char_traits<C>, class A = allocator<C>> class basic_string;
 typedef basic_string<char> string;
-enum class align_val_t : unsigned long {};
+enum class align_val_t : unsigned long;
 template <class T>
 struct initializer_list {
   using value_type = T;
