@@ -187,6 +187,7 @@ bool zero_extend_unread_signs(Function& f);
 bool drop_undemanded_extensions(Function& f);
 bool split_chain_sign_loads(Function& f);
 bool merge_select_diamonds(Function& f);
+bool fold_nested_minimums(Function& f);
 bool branch_loaded_steps(Function& f);
 bool branch_recurrent_selects(Function& f);
 bool recurrent_select(const Inst* s);
