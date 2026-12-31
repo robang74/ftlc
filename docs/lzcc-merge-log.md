@@ -263,3 +263,11 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The upstream algorithm checks only memory-writing instructions between a spilled load and its last use, rather than rescanning every instruction in that interval for every candidate. Store overlap and alias/call checks are retained; the original reloadability conditions remain in place.
 - The writer list is cached for the current block during one rematerialization pass and rebuilt on block change. It is reset before the pass so stale block pointers cannot leak across invocations.
 - **Verification:** Function body and field/reset wiring were checked against upstream and the updated file was fetched back byte-for-byte. No build, allocator stress test or generated-code equivalence test has run.
+
+
+### 6.17 Include the non-termination summary in function-cache fingerprints (2026-12-31)
+
+- **Commit `75904cc`:** Added `f.may_hang` to `facts_key()` in `src/ir/pipeline.cpp`.
+- The earlier integration added `Function::may_hang` and the existing alias/write-summary scan computes it from whether a function with loops can reach a terminal block. A function may therefore have different optimization-relevant facts even when its instruction IDs and the previously fingerprinted properties are unchanged.
+- Upstream 0.5.10 packs this bit alongside `next_id` in the function facts hash. The same encoding is now used on `devel3`, preserving the existing hash layout without adding a separate hash word.
+- **Verification:** Compared the exact upstream `facts_key()` change and updated the sole matching expression. No cache-hit/miss regression test or compile has run.
