@@ -794,10 +794,25 @@ class Lowerer {
     Function* make_ir_function(Func* f) {
         Function* irf = arena().make<Function>();
         irf->name = String(interner().name(f->name));
+        if (f->link_name) irf->link_name = String(interner().name(f->link_name));
+        irf->raw_jump_slot = f->raw_jump_slot ? f->raw_jump_slot->id : -1;
         irf->ret_ty = f->ty->base->is_aggregate() ? Ty::None : abi_ty(f->ty->base);
         irf->ret_bool = f->ty->base->kind == TypeKind::Bool;
+        bool runtime_c_abi = f->runtime && f->c_runtime && runtime_c_abi_symbol(interner().name(f->name));
+        bool ftlc_cxx = prog_.cxx && !f->runtime && !f->extern_c && !f->c_linkage
+            && f != prog_.main && !prog_.host_names.contains(f) && f->link_name;
+        irf->c_abi = Ftl::c_abi && (!f->runtime || runtime_c_abi)
+            && (!prog_.cxx || f == prog_.main || f->extern_c || f->c_linkage
+                || prog_.host_names.contains(f) || runtime_c_abi || (!f->body && !ftlc_cxx));
+        irf->c_variadic = irf->c_abi && f->ty->variadic;
         for (Type* p : f->ty->params) irf->params.push_back(abi_ty(p));
-        if (f->body && f->ty->base->is_aggregate() && !f->ty->params.empty()
+        if (irf->c_abi && f->ty->base->is_aggregate() && !f->ty->params.empty()
+            && f->ty->params[0]->kind == TypeKind::Ptr) {
+            irf->reg_ret = target_is_x64 && sysv_ret_pieces(f->ty->base, irf->ret_pieces);
+            if (!irf->reg_ret) irf->ret_pieces.clear();
+            irf->ret_align = u8(std::min<u32>(f->ty->base->align, 16));
+            irf->sret_size = f->ty->base->size;
+        } else if ((f->body || ftlc_cxx) && f->ty->base->is_aggregate() && !f->ty->params.empty()
             && f->ty->params[0]->kind == TypeKind::Ptr) {
             irf->reg_ret = target_is_x64 && (f->attrs & FnAttr::Naked) ? sysv_ret_pieces(f->ty->base, irf->ret_pieces)
                                                                          : reg_ret_pieces(f->ty->base, irf->ret_pieces, 16);
@@ -805,17 +820,52 @@ class Lowerer {
             irf->ret_align = u8(std::min<u32>(f->ty->base->align, 16));
             irf->sret_size = f->ty->base->size;
         }
-        if (f->body && !f->va && !f->dispatcher && !f->runtime)
+        if (irf->c_abi && target_is_x64) {
+            int gi = 0, fi = 0;
+            for (usize i = 0; i < f->ty->params.size(); ++i) {
+                Type* pt = f->ty->params[i];
+                Type* base = pt->kind == TypeKind::Ref && pt->copy_in ? pt->base : nullptr;
+                if (base && base->is_aggregate()) {
+                    SysvClass cls[2];
+                    SmallVec<Function::RetPiece, 2> pieces;
+                    bool ok = sysv_arg_classes(base, cls) && sysv_pieces_from_classes(base, cls, pieces);
+                    int ngp = 0, nfp = 0;
+                    if (ok) {
+                        if (base->size == 16 && cls[0] == SysvClass::Sse && cls[1] == SysvClass::SseUp) nfp = 1;
+                        else for (u32 w = 0; w * 8 < base->size && w < 2; ++w) {
+                            if (cls[w] == SysvClass::Integer || cls[w] == SysvClass::None) ++ngp;
+                            else if (cls[w] == SysvClass::Sse || cls[w] == SysvClass::SseUp) ++nfp;
+                            else { ok = false; break; }
+                        }
+                    }
+                    if (ok && i <= 250 && gi + ngp <= target_int_arg_regs && fi + nfp <= target_fp_arg_regs) {
+                        for (const Function::RetPiece& rp : pieces)
+                            irf->arg_pieces.push_back({static_cast<u8>(i), u8(min<u32>(max<u32>(base->align, 8), 16)), rp});
+                        gi += ngp, fi += nfp;
+                    } else if (i <= 250) {
+                        irf->stack_aggs.push_back({static_cast<u8>(i), u8(min<u32>(max<u32>(base->align, 1), 16)), base->size});
+                    }
+                } else {
+                    Ty t = irf->params[i];
+                    bool fp = t == Ty::F32 || t == Ty::F64 || t == Ty::V128;
+                    if (fp) { if (fi < target_fp_arg_regs) ++fi; }
+                    else { if (gi < target_int_arg_regs) ++gi; }
+                }
+            }
+        } else if ((f->body || ftlc_cxx) && !f->va && !f->dispatcher && !f->runtime) {
             for (usize i = f->hidden; i < f->ty->params.size(); ++i) {
                 Type* p = f->ty->params[i];
-                SmallVec<Function::RetPiece, 2> ps;
-                if (p->kind != TypeKind::Ref || !p->copy_in || i > 250 || !reg_ret_pieces(p->base, ps, 32)) continue;
+                SmallVec<Function::RetPiece, 2> pieces;
+                if (p->kind != TypeKind::Ref || !p->copy_in || i > 250 || !reg_ret_pieces(p->base, pieces, 32)) continue;
                 p = p->base;
-                for (const Function::RetPiece& rp : ps)
-                    irf->arg_pieces.push_back(
-                        {static_cast<u8>(i), u8(max<u32>(p->align, 8)), rp});
+                for (const Function::RetPiece& rp : pieces)
+                    irf->arg_pieces.push_back({static_cast<u8>(i), u8(max<u32>(p->align, 8)), rp});
             }
-        if (f->va) irf->params.push_back(Ty::I64);
+        }
+        if (target_os_macos && native_libc && !f->body && f->ty->variadic) {
+            irf->variadic = true;
+            irf->fixed_params = u32(f->ty->params.size());
+        } else if (f->va) irf->params.push_back(Ty::I64);
         irf->is_runtime = f->runtime;
         irf->c_runtime = f->c_runtime;
         irf->grows = f->runtime && f->name && (f->name == prog_.vec_grow[0] || f->name == prog_.vec_grow[1]);
@@ -824,6 +874,8 @@ class Lowerer {
         irf->tmpl_inst = f->tmpl_inst;
         irf->in_class = f->in_class || f->constexpr_kind == 2;
         irf->weak_inline = f->inline_out_of_class;
+        irf->weak_def = f->link_name && (f->cxx_weak_link() || f->tmpl_inst || f->in_class || f->declared_inline
+                                         || f->inline_out_of_class || f->implicit || f->defaulted || f->constexpr_kind >= 2);
         irf->exc_entry_clear = f->may_throw || f->exc_checks;
         irf->keeps_exc_flag = !f->may_throw && (f->body || !f->exc_checks);
         if (f->dispatcher) irf->dispatch_arg = i8(f->fp_id);

@@ -1008,7 +1008,7 @@ The nested-template `>>` close case is already handled by `devel2` template pars
 
 Updated `Parser::func_name()` to use `defer_home(fn_)`, so diagnostics and function-name reporting inside deferred closures identify the enclosing function. Added the LZCC native-libc redeclaration rule: preserve FTLC runtime and builtin symbols plus core memory/math routines, while allowing ordinary C-library declarations to become user entries when native libc is selected. The newer `devel2` overload visibility and translation-unit logic remains intact.
 
-Commit: pending.
+Commit: `ddbcfae93712a497ec2cb917f811e26627ddee0a`.
 
 
 ### Checkpoint 12: duplicate declaration cleanup
@@ -1023,5 +1023,12 @@ The `sema_funcptr.cpp` comparison did not identify a safe standalone LZCC-only c
 ### Checkpoint 13: validated System V aggregate classification
 
 Reworked the x86-64 System V classifier in `src/ir/lower.cpp` to report invalid aggregate layouts explicitly and to expose reusable argument-class and piece-conversion helpers. This rejects aggregates that exceed the two-eightbyte register classification, contain invalid virtual/misaligned layout, or require unsupported X87/MEMORY handling. The existing FTLC class-merge precedence and vector/`__ftl_f128` handling were retained rather than copying the older LZCC merge rule verbatim. Return-piece classification and the existing `sysv_words` interface now use the validated path.
+
+Commit: pending.
+
+
+### Checkpoint 14: System V ABI function metadata
+
+Connected the validated classifier to `make_ir_function`: functions now carry the correct C-ABI/C-variadic flags, aggregate return pieces, aggregate parameter register pieces or stack-aggregate descriptors, and native-libc variadic metadata. Preserved FTLC's existing non-C++ aggregate-copy-in path and added the weak-definition metadata used by the current IR/link pipeline. The backend and `pass_in_registers_c` already consume these structures, so no duplicate backend implementation was introduced.
 
 Commit: pending.
