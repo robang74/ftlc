@@ -929,6 +929,17 @@ void syslog(int pri, const char* f, ...) {
   vsyslog(pri, f, ap);
   va_end(ap);
 }
+typedef struct { const char* dli_fname; void* dli_fbase; const char* dli_sname; void* dli_saddr; } Dl_info;
+static int __ftl_dl_failed;
+void* dlopen(const char* file, int mode) { return __ftl_dl_failed = 1, (void*)0; }
+void* dlsym(void* handle, const char* name) { return __ftl_dl_failed = 1, (void*)0; }
+int dlclose(void* handle) { return __ftl_dl_failed = 1, -1; }
+char* dlerror(void) {
+  int failed = __ftl_dl_failed;
+  __ftl_dl_failed = 0;
+  return failed ? "FTLC does not support dynamic loading" : 0;
+}
+int dladdr(const void* addr, Dl_info* info) { return 0; }
 #if !defined(__x86_64__)
 void* memset(void* d, int c, unsigned long n) {
   unsigned char* p = (unsigned char*)d;
