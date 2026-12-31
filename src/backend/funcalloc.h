@@ -411,11 +411,8 @@ class FuncAlloc {
         Vec<i32> enclosing(n, -1);
         Vec<f32> use_w(n, 0);
         Vec<u32> in_stamp(nb, 0);
-        const usize max_children = 4096;
-        const bool skip_dormant = headers.size() > 64;
         u32 gen = 0;
         for (usize li : order) {
-            if (intervals_.size() - first_child >= max_children) break;
             Block* h = headers[li];
             const Vec<Block*>& body = bodies[li];
             if (h == f_.blocks[0]) continue;
@@ -493,7 +490,6 @@ class FuncAlloc {
                     children.push_back({static_cast<i32>(v), c});
                     return;
                 }
-                if (skip_dormant || intervals_.size() - first_child >= max_children / 2) return;
                 i32 c = cut_child(v, lr, w);
                 if (c < 0) return;
                 join_groups(intervals_, i32(v), c);
@@ -530,10 +526,8 @@ class FuncAlloc {
         usize first_child = intervals_.size();
         Vec<u32> covered(n, 0), used(n, 0);
         Vec<f32> use_w(n, 0);
-        const usize max_children = 4096;
         u32 gen = 0;
         for (usize li = 0; li < headers.size(); ++li) {
-            if (intervals_.size() - first_child >= max_children) break;
             Block* h = headers[li];
             if (h == f_.blocks[0]) continue;
             for (Block* x : bodies[li]) in_body[x->id] = 1;
