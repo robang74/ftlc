@@ -4937,6 +4937,24 @@ void Executable::write(const char* path) {
             add(link.entry, stub.data, stub.calls, nullptr);
         }
     }
+    DataSpan span(m);
+    for (bool again = true; again;) {
+        again = false;
+        for (usize k = 0, n = link.relocs.size(), end = text.size() * 4; k < n; ++k)
+            if (Reloc& r = link.relocs[k]; (r.kind == RelocKind::A64Adr21 || r.kind == RelocKind::A64Literal19)
+                && end + 4096 - r.at + span.after_text(r.index, r.is_string) >= adr_reach + 4096) {
+                u32 at = u32(text.size() * 4), w = text[r.at / 4], rd = r.kind == RelocKind::A64Adr21 ? w & 31 : S1;
+                text.insert(text.end(), {movz(1, rd, 0), movk(1, rd, 0, 1)});
+                if (r.kind == RelocKind::A64Literal19) {
+                    bool fp = w >> 26 & 1;
+                    u32 size = 2 + (w >> 30), opc = w >> 30 == 2 && !fp ? 2 : 1;
+                    text.push_back(ldst_uimm(opc == 2 ? 2 : size, opc, fp, w & 31, S1, 0));
+                }
+                text.push_back(b(i64(r.at) + 4 - i64(text.size()) * 4));
+                text[r.at / 4] = b(i64(at) - i64(r.at));
+                r.at = at, r.kind = RelocKind::A64MovAbs32, again = true;
+            }
+    }
     link.code = reinterpret_cast<u8*>(text.data()), link.code_size = text.size() * 4;
     write_executable(path, link, m);
 }
