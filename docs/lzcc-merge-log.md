@@ -684,3 +684,23 @@ Integration is considered complete only when each current upstream code/release 
 - **Root cause:** `vectorize_records()` and its implementation were present but the pipeline call and pass declaration were missing. The existing LZCC unroller already returns `2` for the full-unroll case, so no change to the unroller itself was needed; only the state lifetime and invocation were missing.
 - This closes the unused `vectorize_records()` warning as an integration omission rather than silencing it. It also brings the AArch64 optimizer sequence closer to upstream while preserving LZCC's own unroll implementation.
 - **Verification:** source-level inspection only; no AArch64 bootstrap, record-vectorized output, or runtime equivalence test has been executed.
+
+
+### 6.45 Correction to the path-level classification in section 6.37 (2026-12-31)
+
+A renewed direct blob-SHA comparison of the current `devel3` and `master` versions corrects several statements in section 6.37. The following files are **byte-identical** to current upstream `master`, and should not be listed as pending integration merely because related callers differ:
+
+| File | `devel3` blob SHA | `master` blob SHA | Result |
+|---|---|---|---|
+| `src/backend/regalloc.cpp` | `b9747abff85ffa761c837a0d724e677022334d57` | same | Identical |
+| `src/backend/regalloc.h` | `4c6d49f8f951e6b3f962a071da8c3865e6eb6d3d` | same | Identical |
+| `src/driver/cache.cpp` | `34e7abb5e4cf1f1e2530ca13ca9a80d29a899831` | same | Identical |
+| `src/driver/run.cpp` | `620e1c943c5e61c447c6f84ceff8016abd43849d` | same | Identical |
+
+Therefore the earlier statement in section 6.37 that `regalloc.cpp` and `cache.cpp` were divergent is withdrawn. The remaining allocator-level divergence is in `src/backend/funcalloc.h` (devel blob `03ed1443abfb912fd096732f26154c8799db19e1`, upstream `f2268447b09e8e82214f3226b0c908bd809ec1da`). The driver-level divergence is primarily `src/driver/main.cpp` (devel blob `726d0375d46ab9bad022d5c5d3d55d88d79df8c2`, upstream `d701963704573484c00d00a9468b68be98b3e514`).
+
+Other directly confirmed divergent paths include `src/front/preprocess.cpp`, `src/front/libimage.cpp`, `src/plugin/plugin.h`, `src/plugin/plugin.cpp`, `src/front/sema_funcptr.cpp`, `src/front/sema_library.cpp`, `src/targets.h`, `src/rt/runtime/order.txt`, and `src/os/linux/elf.cpp`. These require semantic review because they contain LZCC-specific behavior; their divergence does not mean they should be replaced wholesale.
+
+Warning interpretation update: the unused `BuildCache::discard_program`, `lookup_program`, and `discard_results` functions in `cache.cpp` are present identically upstream. Their absence from current driver call sites is not a missing upstream code port. Keep them pending only as a decision about whether LZCC should adopt the corresponding whole-program cache path; do not label them merge omissions.
+
+This correction supersedes the inaccurate file-level classifications in section 6.37. The high-level subsystem plan remains valid, but future work will prioritize only verified, semantically relevant deltas.
