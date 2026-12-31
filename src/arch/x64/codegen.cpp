@@ -614,7 +614,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             f_.blocks = std::move(layout);
             f_.cfg_changed();
             bool g_rebase = false, g_count = false, g_or = false, g_xor = false, g_widen = false, g_fabs = false;
-            bool g_cold_call = false, g_mulh = false;
+            bool g_cold_call = false, g_mulh = false, g_field = false;
             unsigned g_div = 0;
             for (Block* b : f_.blocks)
                 for (const Inst* i : b->insts) switch (i->op) {
@@ -630,6 +630,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     case Op::Xor: g_xor |= i->ops[0]->op == Op::And || i->ops[1]->op == Op::And; break;
                     case Op::SExt: case Op::Shl: case Op::Mul:
                         g_widen |= i->ty == Ty::I64 && !i->ops.empty() && i->ops[0]->op == Op::Shl;
+                        g_field |= i->op == Op::Shl && i->ops[1]->is_const()
+                                   && (i->ops[0]->op == Op::And || i->ops[0]->op == Op::ZExt);
                         loop_mul_const_ |= i->op == Op::Mul && b->loop_depth > 0 && i->ops[1]->op == Op::Const;
                         break;
                     case Op::FAbs: g_fabs |= b->loop_depth > 0; break;
@@ -648,6 +650,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             if (g_or) disjoint_ors_as_adds(f_);
             if (bmi_ && g_xor) xors_of_ands_as_andn(f_);
             if (g_widen) widen_scaled_int_indexes(f_);
+            if (g_field) scale_fields_in_place(f_);
             if (avx_ && g_fabs) {
                 Inst* masks[2] = {nullptr, nullptr};
                 for (Block* b : f_.blocks)
