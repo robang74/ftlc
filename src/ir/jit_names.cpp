@@ -155,7 +155,7 @@ struct JitNames {
     UnorderedMap<const Func*, Function*> entries;
 
     // What the host calls: takes its arguments as the ABI has them and ends an exception f let out.
-    Function* entry(const Func* src, const HostSignature& s) __attribute__((__unused__)) {
+    [[maybe_unused]] Function* entry(const Func* src, const HostSignature& s) {
         if (auto it = entries.find(src); it != entries.end()) return it->second;
         Function* f = irf_of(src);
         if (!f || (f->blocks.empty() && !f->undefined)) return nullptr;
@@ -319,7 +319,7 @@ struct JitNames {
     }
 
     // Parser::call_by_address
-    void by_address(const Func* src, Function* f) __attribute__((__unused__)) {
+    [[maybe_unused]] void by_address(const Func* src, Function* f) {
         HostSignature s = host_signature(src);
         if (s.why.empty()) return import(src, f, s, true);
         f->undefined = false;
@@ -333,7 +333,7 @@ struct JitNames {
 };
 
 // --native-object: the library functions whose classes by value need an import, and the function pointers.
-static void lower_native_names(const Program& prog, JitNames& names, const Vec<Pair<Func*, Func*>>& undefined) __attribute__((__unused__)) {
+[[maybe_unused]] static void lower_native_names(const Program& prog, JitNames& names, const Vec<Pair<Func*, Func*>>& undefined) {
     if (prog.native_enter && (prog.has_handlers || !prog.uncaught))
         names.enter = names.irf_of(prog.native_enter), names.leave = names.irf_of(prog.native_leave);
     UnorderedSet<const Func*> seen;
