@@ -25,7 +25,7 @@ static inline int64x2_t vreinterpretq_s64_s32(int32x4_t x) {
 #endif
 
 //@section-c immintrin.h x86intrin.h emmintrin.h xmmintrin.h pmmintrin.h tmmintrin.h smmintrin.h nmmintrin.h wmmintrin.h avxintrin.h avx2intrin.h bmiintrin.h bmi2intrin.h lzcntintrin.h popcntintrin.h ia32intrin.h x86gprintrin.h mmintrin.h
-#if defined(__x86_64__) && !defined(__aarch64__)
+#if defined(__x86_64__) && !defined(FTL_ARCH_A64)
 void __builtin_ftl_vop(long enc, void* d, const void* a, const void* b);
 long __builtin_ftl_vtoint(long kind, const void* a);
 long __builtin_ftl_vtest(long kind, const void* a, const void* b);
