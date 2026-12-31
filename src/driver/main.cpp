@@ -667,8 +667,7 @@ String target_topic() {
         "-mprefer-vector-width=<n>\n"
         "\tthe widest vectors the optimizer uses\n"
         "-fx87-long-double\tlong double is the x87 80-bit type\n"
-        "-fdlopen\tLinux: load glibc and let dlopen open shared\n"
-        "\tlibraries, such as graphics drivers\n",
+        "",
         "",
         "-march=<cpu>\tthe code is for ARMv8.0 and uses LSE atomics where the CPU\n"
         "\thas them; armv8.1-a or newer, or +lse: LSE only\n",
