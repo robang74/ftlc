@@ -2238,39 +2238,44 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (disp_const(y)) return true;
         return skip_[y->id] == Fold::ScaledIndex ? leaf(y->ops[0]) : leaf(y);
     }
+    Block* writers_in_ = nullptr;
+    Vec<Inst*> writers_;
     bool reloadable_load(Block* b, usize k, bool static_place, i64 off, Inst* base, const Vec<u8>* split) {
         Inst* l = b->insts[k];
-        usize left = uses_[l->id].size();
-        bool ok = left > 0;
+        bool ok = !uses_[l->id].empty();
         for (Inst* u : uses_[l->id])
             ok &= u->block == b && u->op != Op::Phi && !skip_[u->id] && !bmi2_shift(u);
         if (!static_place)
             for (Inst* u : uses_[l->id]) ok = ok && reload_user_ok(u, l);
+        if (!ok) return false;
         i64 size = ty_size(l->mem);
-        Inst* last = nullptr;
-        for (usize j = k + 1; ok && left > 0 && j < b->insts.size(); ++j) {
-            Inst* x = b->insts[j];
-            for (Inst* u : uses_[l->id]) left -= u == x;
-            if (left == 0) {
-                last = x;
-                break;
-            }
+        Inst* last = uses_[l->id][0];
+        for (Inst* u : uses_[l->id])
+            if (pos_[u->id] > pos_[last->id]) last = u;
+        auto keeps = [&](Inst* x) {
             if (x->op == Op::Store) {
                 Inst* sb;
                 i64 so;
-                ok = static_place && static_addr(x->ops[0], sb, so);
-                bool same = ok
-                    && (sb == base || (sb->op == Op::GlobalAddr && base->op == Op::GlobalAddr && sb->imm == base->imm));
-                if (same) ok = so + i64(ty_size(x->mem)) <= off || off + size <= so;
-                else if (ok && shared_slots(sb, base)) ok = false;
-            } else if (writes_memory(x) && !calls_miss(x, l)) {
-                ok = false;
+                if (!static_place || !static_addr(x->ops[0], sb, so)) return false;
+                if (sb == base || (sb->op == Op::GlobalAddr && base->op == Op::GlobalAddr && sb->imm == base->imm))
+                    return so + i64(ty_size(x->mem)) <= off || off + size <= so;
+                return !shared_slots(sb, base);
             }
+            return calls_miss(x, l);
+        };
+        if (writers_in_ != b) {
+            writers_in_ = b, writers_.clear();
+            for (Inst* x : b->insts)
+                if (writes_memory(x)) writers_.push_back(x);
         }
-        return ok && left == 0 && (static_place || addr_live_at(l->ops[0], pos_[last->id], split));
+        auto it = std::ranges::upper_bound(writers_, pos_[l->id], {}, [&](Inst* x) { return pos_[x->id]; });
+        for (; it != writers_.end() && pos_[(*it)->id] < pos_[last->id]; ++it)
+            if (!keeps(*it)) return false;
+        return static_place || addr_live_at(l->ops[0], pos_[last->id], split);
     }
     void remat_spilled_loads() {
         if (n_spills_ == 0) return;
+        writers_in_ = nullptr;
         usize n = usize(f_.next_id);
         Vec<u8> split(n, 0);
         for (usize c = n; c < intervals_.size(); ++c) {
