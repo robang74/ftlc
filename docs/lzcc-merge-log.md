@@ -335,6 +335,15 @@ The upstream 0.5.10 frontend cleanup was ported as a coherent three-file change:
 - **Commit `0e215f5`:** Removed the now-unused helper implementation from `src/front/sema_templates.cpp`.
 - **Commit `5e773bc`:** Removed its declaration from `src/front/parser_impl.h`.
 
-The helper had exactly one caller on `devel3), at the same site removed upstream. This does not touch LZCC's function-wrapper template support (`function_wrapper_template`, `__ftl_function_t`, `__ftl_move_only_function_t`) or the associated parser behavior; those remain fork-specific and intentionally retained.
+The helper had exactly one caller on `devel3`, at the same site removed upstream. This does not touch LZCC's function-wrapper template support (`function_wrapper_template`, `__ftl_function_t`, `__ftl_move_only_function_t`) or the associated parser behavior; those remain fork-specific and intentionally retained.
 
 **Verification:** Searched all affected frontend translation units and confirmed that the helper's only call/declaration/definition were removed. The three commits are published separately for review. No parser build or concept/template regression suite has run.
+
+
+### 6.24 Post-change source cross-check and branch relation (2026-12-31)
+
+- Re-fetched the current `devel3` versions of `src/ir/passes.h`, `src/ir/pipeline.cpp`, `src/ir/ir.h`, `src/targets.h`, `src/arch/x64/codegen.cpp`, `src/rt/runtime/posix_more.c` and `src/rt/runtime/order.txt`. The expected declarations, pass call sites, `may_hang` fingerprint bit, BMI1 guard, keyed writer cache, fallback `dlopen` stubs, and loader-free runtime manifest are present.
+- Compared `src/ir/slp.cpp` to upstream 0.5.10 after the port: the only substantive difference is the retained LZCC `Node::Unary` handling for `FSqrt` and `FAbs`; the rest of the upstream SLP file is aligned.
+- Compared the concept-shadowing helper removal: `parse_decls.cpp`, `sema_templates.cpp`, and `parser_impl.h` no longer contain the helper, while LZCC's function-wrapper template support remains present in `sema_templates.cpp`.
+- The current `devel3` versus `master` comparison is still **diverged**, with common ancestor `b4d0130` (FTLC 0.5.7). GitHub reports 3 commits on the `master` side and 113 commits on the `devel3` side relative to that ancestor. This confirms that the target branch retains its own integration history; it is not a fast-forward from the current upstream line.
+- **Verification:** This is a source/branch metadata audit only. No local checkout, compiler bootstrap, testsuite, or CI run has been completed. The merge remains an integration-in-progress, not a release-ready validation.
