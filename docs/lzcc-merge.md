@@ -1024,11 +1024,18 @@ The `sema_funcptr.cpp` comparison did not identify a safe standalone LZCC-only c
 
 Reworked the x86-64 System V classifier in `src/ir/lower.cpp` to report invalid aggregate layouts explicitly and to expose reusable argument-class and piece-conversion helpers. This rejects aggregates that exceed the two-eightbyte register classification, contain invalid virtual/misaligned layout, or require unsupported X87/MEMORY handling. The existing FTLC class-merge precedence and vector/`__ftl_f128` handling were retained rather than copying the older LZCC merge rule verbatim. Return-piece classification and the existing `sysv_words` interface now use the validated path.
 
-Commit: pending.
+Commit: `ddbcfae93712a497ec2cb917f811e26627ddee0a`.
 
 
 ### Checkpoint 14: System V ABI function metadata
 
 Connected the validated classifier to `make_ir_function`: functions now carry the correct C-ABI/C-variadic flags, aggregate return pieces, aggregate parameter register pieces or stack-aggregate descriptors, and native-libc variadic metadata. Preserved FTLC's existing non-C++ aggregate-copy-in path and added the weak-definition metadata used by the current IR/link pipeline. The backend and `pass_in_registers_c` already consume these structures, so no duplicate backend implementation was introduced.
+
+Commit: pending.
+
+
+### Checkpoint 15: System V variadic call lowering
+
+Ported the LZCC x86-64 variadic call path into the current `devel2` call lowering while retaining the current branch's call sequencing, exception handling, and raw function-pointer ABI. Fixed arguments are classified first; variadic scalar and aggregate arguments are then placed into the remaining GP/SSE argument slots or the stack area, with the required register-save-area padding and ABI vector-count handling delegated to the existing x64 backend. Native-libc host function references retain their existing address conversion path. The unrelated `other_type_arms` trap branch and LZCC-only `__ftl_fnptr_raw_wide` name were not imported.
 
 Commit: pending.

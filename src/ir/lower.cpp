@@ -3324,8 +3324,9 @@ class Lowerer {
                 Function* callee = func_of(terminate ? prog_.uncaught : e->fn);
                 f_->calls_vec_alloc |= callee->vec_alloc;
                 Inst* c = mark_narrow(f_->new_inst(Op::Call, callee->ret_ty), e->fn->ty->base);
+                bool raw_call = callee->is_runtime && callee->name == "__ftl_fnptr_raw";
                 if (e->bit_offset == Expr::musttail_call) [[unlikely]] mark_musttail(*f_, c, e->loc);
-                if (callee->is_runtime && callee->name == "__ftl_fnptr_raw")
+                if (raw_call)
                     c->ty = e->ty->kind == TypeKind::Void ? Ty::None : abi_ty(e->ty);
                 bool checked = e->b && prog_.exc_active && e->fn->may_throw && handlers();
                 Inst *ret_dst = nullptr, *ret_tmp = nullptr;
@@ -3367,25 +3368,183 @@ class Lowerer {
                         for (usize i = args.size(); i-- > first;) early[i] = value(args[i]);
                     }
                 }
+                bool c_varargs = callee->c_abi && target_is_x64 && e->fn->ty->variadic;
+                usize c_fixed_ast = e->fn->ty->params.size();
+                int c_gi = 0, c_fi = 0;
+                if (c_varargs) {
+                    bool ret_reg = false;
+                    if (e->fn->ty->base->is_aggregate()) {
+                        SmallVec<Function::RetPiece, 2> rp;
+                        ret_reg = target_is_x64 && sysv_ret_pieces(e->fn->ty->base, rp);
+                    }
+                    usize first = e->fn->ty->base->is_aggregate() && ret_reg ? 1 : 0;
+                    for (usize pi = first; pi < e->fn->ty->params.size(); ++pi) {
+                        Type* pt = e->fn->ty->params[pi];
+                        Type* base = pt->kind == TypeKind::Ref && pt->copy_in ? pt->base : nullptr;
+                        if (base && base->is_aggregate()) {
+                            SysvClass cls[2];
+                            SmallVec<Function::RetPiece, 2> ps;
+                            bool ok = sysv_arg_classes(base, cls) && sysv_pieces_from_classes(base, cls, ps);
+                            int ngp = 0, nxs = 0;
+                            if (ok) {
+                                if (base->size == 16 && cls[0] == SysvClass::Sse && cls[1] == SysvClass::SseUp) nxs = 1;
+                                else for (u32 w = 0; w * 8 < base->size && w < 2; ++w) {
+                                    if (cls[w] == SysvClass::Integer || cls[w] == SysvClass::None) ++ngp;
+                                    else if (cls[w] == SysvClass::Sse || cls[w] == SysvClass::SseUp) ++nxs;
+                                    else { ok = false; break; }
+                                }
+                            }
+                            if (ok && c_gi + ngp <= target_int_arg_regs && c_fi + nxs <= target_fp_arg_regs)
+                                c_gi += ngp, c_fi += nxs;
+                        } else {
+                            bool fp = pt->is_float() || abi_ty(pt) == Ty::F32 || abi_ty(pt) == Ty::F64;
+                            if (fp) { if (c_fi < target_fp_arg_regs) ++c_fi; }
+                            else { if (c_gi < target_int_arg_regs) ++c_gi; }
+                        }
+                    }
+                }
+                auto load_raw_i64 = [&](Inst* base, u32 off, u32 len) -> Inst* {
+                    Inst* addr = offset(base, off);
+                    if (len == 8) {
+                        Inst* l = emit(Op::Load, Ty::I64, {addr});
+                        l->mem = Ty::I64, l->mem_signed = false;
+                        return l;
+                    }
+                    Inst* l = emit(Op::Load, Ty::I32, {addr});
+                    l->mem = len == 4 ? Ty::I32 : len == 2 ? Ty::I16 : Ty::I8;
+                    l->mem_signed = false;
+                    return emit(Op::ZExt, Ty::I64, {l});
+                };
+                auto load_chunk_i64 = [&](Inst* base, u32 off, u32 len) -> Inst* {
+                    if (len == 1 || len == 2 || len == 4 || len == 8) return load_raw_i64(base, off, len);
+                    Inst* r = nullptr;
+                    u32 at = 0, left = len;
+                    for (u32 c = 4; c; c /= 2)
+                        while (left >= c) {
+                            Inst* v = load_raw_i64(base, off + at, c);
+                            if (at) v = emit(Op::Shl, Ty::I64, {v, iconst(i64(at) * 8, Ty::I64)});
+                            r = r ? emit(Op::Or, Ty::I64, {r, v}) : v;
+                            at += c, left -= c;
+                        }
+                    return r;
+                };
+                Vec<Inst*> c_var_regs, c_var_stack;
                 for (usize ai = 0; ai < args.size(); ++ai) {
                     Expr* a = args[ai];
-                    Inst* v = early.empty() ? value(a) : early[ai];
+                    Func* host_fn = nullptr;
+                    if (target_os_macos && native_libc && !e->fn->body && early.empty()) {
+                        Expr* u = a;
+                        while (u && u->kind == ExprKind::Cast) u = u->a;
+                        if (u && u->kind == ExprKind::Int && u->fn && u->fn->body) host_fn = u->fn;
+                    }
+                    Inst* v = nullptr;
+                    if (host_fn) {
+                        Function* target = func_of(host_fn);
+                        f_->fnptr_table.push_back(target);
+                        Inst* g = emit(Op::GlobalAddr, Ty::I64);
+                        g->func_addr = true;
+                        g->callee = target;
+                        v = g;
+                    } else {
+                        v = early.empty() ? value(a) : early[ai];
+                    }
                     if (atomic_word_struct(a->ty) && a->kind != ExprKind::Call) v = atomic_struct_copy(a->ty, v);
                     usize k = c->ops.size();
                     if (k == 0 && checked && callee->reg_ret && !fresh_temporary(a)) {
                         ret_dst = v;
                         v = ret_tmp = new_alloca(e->fn->ty->base->size, e->fn->ty->base->align);
                     }
-                    bool f32 = k < callee->params.size() ? callee->params[k] == Ty::F32
-                        : a->ty->kind == TypeKind::Float && callee->is_runtime && callee->name == "__ftl_fnptr_raw";
-                    if (f32 && v->ty == Ty::F64)
+                    if (c_varargs && ai >= c_fixed_ast) {
+                        Type* at = a->ty;
+                        Type* base = at->kind == TypeKind::Ref && at->copy_in ? at->base : at;
+                        if (base && base->is_aggregate()) {
+                            SysvClass cls[2];
+                            SmallVec<Function::RetPiece, 2> ps;
+                            bool ok = sysv_arg_classes(base, cls) && sysv_pieces_from_classes(base, cls, ps);
+                            int ngp = 0, nxs = 0;
+                            bool vec128 = ok && base->size == 16 && cls[0] == SysvClass::Sse && cls[1] == SysvClass::SseUp;
+                            if (ok && !vec128)
+                                for (u32 w = 0; w * 8 < base->size && w < 2; ++w) {
+                                    if (cls[w] == SysvClass::Integer || cls[w] == SysvClass::None) ++ngp;
+                                    else if (cls[w] == SysvClass::Sse || cls[w] == SysvClass::SseUp) ++nxs;
+                                    else { ok = false; break; }
+                                }
+                            else if (vec128) nxs = 1;
+                            if (ok && c_gi + ngp <= target_int_arg_regs && c_fi + nxs <= target_fp_arg_regs) {
+                                if (vec128) {
+                                    Inst* l = emit(Op::Load, Ty::V128, {v});
+                                    l->mem = Ty::V128;
+                                    c_var_regs.push_back(l);
+                                    ++c_fi;
+                                } else {
+                                    for (u32 w = 0; w * 8 < base->size && w < 2; ++w) {
+                                        u32 off = w * 8, len = std::min<u32>(8, base->size - off);
+                                        if (cls[w] == SysvClass::Integer || cls[w] == SysvClass::None) {
+                                            c_var_regs.push_back(load_chunk_i64(v, off, len));
+                                            ++c_gi;
+                                        } else {
+                                            Inst* b = nullptr;
+                                            if (len == 8) b = emit(Op::Bitcast, Ty::F64, {load_raw_i64(v, off, 8)});
+                                            else {
+                                                Inst* l = emit(Op::Load, Ty::I32, {offset(v, off)});
+                                                l->mem = Ty::I32, l->mem_signed = false;
+                                                b = emit(Op::Bitcast, Ty::F32, {l});
+                                            }
+                                            c_var_regs.push_back(b);
+                                            ++c_fi;
+                                        }
+                                    }
+                                }
+                            } else {
+                                for (u32 off = 0; off < base->size; off += 8)
+                                    c_var_stack.push_back(load_chunk_i64(v, off, std::min<u32>(8, base->size - off)));
+                            }
+                        } else {
+                            bool fp = at->is_float() || v->ty == Ty::F64 || v->ty == Ty::F32;
+                            if (fp) {
+                                if (c_fi < target_fp_arg_regs) {
+                                    c_var_regs.push_back(v);
+                                    ++c_fi;
+                                } else {
+                                    Inst* raw = v->ty == Ty::F32
+                                        ? emit(Op::ZExt, Ty::I64, {emit(Op::Bitcast, Ty::I32, {v})})
+                                        : emit(Op::Bitcast, Ty::I64, {v});
+                                    c_var_stack.push_back(raw);
+                                }
+                            } else {
+                                if (c_gi < target_int_arg_regs) {
+                                    c_var_regs.push_back(v);
+                                    ++c_gi;
+                                } else {
+                                    Inst* raw = v;
+                                    if (raw->ty == Ty::I32) raw = emit(Op::ZExt, Ty::I64, {raw});
+                                    else if (raw->ty == Ty::F64) raw = emit(Op::Bitcast, Ty::I64, {raw});
+                                    else if (raw->ty == Ty::F32) raw = emit(Op::ZExt, Ty::I64, {emit(Op::Bitcast, Ty::I32, {raw})});
+                                    c_var_stack.push_back(raw);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if (k < callee->params.size() ? callee->params[k] == Ty::F32 && v->ty == Ty::F64
+                                                  : raw_call && v->ty == Ty::F64 && a->ty->is_float() && a->ty->size == 4)
                         v = to_f32(v);
                     c->ops.push_back(v);
+                }
+                if (c_varargs) {
+                    for (Inst* v : c_var_regs) c->ops.push_back(v);
+                    if (!c_var_stack.empty()) {
+                        while (c_gi < target_int_arg_regs) {
+                            c->ops.push_back(iconst(0, Ty::I64));
+                            ++c_gi;
+                        }
+                        for (Inst* v : c_var_stack) c->ops.push_back(v);
+                    }
                 }
                 for (usize k = c->ops.size(); e->fn->link && k < callee->params.size(); ++k)
                     c->ops.push_back(zero_of(callee->params[k]));
                 if constexpr (target_has_host_names)
-                    if (e->fn->ty->variadic && !e->fn->body && args.size() > e->fn->ty->params.size()
+                    if (!callee->c_abi && e->fn->ty->variadic && !e->fn->body && args.size() > e->fn->ty->params.size()
                         && args.back()->kind == ExprKind::Comma && prog_.host_names.contains(e->fn)) {
                         StringView n = interner().name(e->fn->name);
                         fatal(e->loc, "'{}' is imported from the host, which cannot receive variadic arguments: pass only "
