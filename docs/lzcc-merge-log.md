@@ -192,3 +192,12 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The implementation itself was already present in `src/ir/prepare_codegen.cpp` on `devel3` and is byte-identical to upstream 0.5.10. This was therefore a missing declaration/dispatch integration, not a missing algorithm.
 - The pass is wired into the x86-64 backend, matching upstream's 0.5.10 location. No AArch64 invocation has been added.
 - **Verification:** Source-level dependency and call-site inspection only. No compiler build or optimization regression tests have been run. In particular, test coverage should compare generated code and results for shifted-and-masked field extraction at `-O0` and optimized levels.
+
+
+### 6.9 Restore the missing `Function::may_hang` state (2026-12-31)
+
+- **Commit `ea8c992`:** Added `bool may_hang = true;` to `Function` in `src/ir/ir.h`, matching the upstream 0.5.10 data model.
+- The already-present `src/ir/alias.cpp` analysis computes `may_hang` for functions with loops by checking whether every block can reach a terminal block, then propagates the property through calls. Before this field was added, those existing reads/writes referred to a nonexistent member and prevented compilation.
+- The conservative default `true` is intentional: until the write-summary analysis has classified a function, optimizations must not assume it terminates. The analysis subsequently sets the value from the CFG for scanned functions.
+- This is a data-model completion for code already present in the integration branch, not a new algorithmic change.
+- **Verification:** Declaration and all visible analysis assignments were source-inspected. No build or optimizer regression tests have run yet.
