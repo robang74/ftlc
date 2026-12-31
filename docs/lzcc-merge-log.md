@@ -616,3 +616,11 @@ Do not aim for byte-identical source trees: LZCC has intentional compiler-driver
 
 Integration is considered complete only when each current upstream code/release change is accounted for in the classification above, LZCC-only behavior has been preserved, and all intentionally deferred capabilities remain explicitly gated/documented. Only then should the final compile/test cleanup pass be treated as the remaining task. The current work is still in the comparison/integration phase.
 
+
+
+### 6.38 Carry optimizer source wiring (2026-12-31)
+
+- **Commit 1:** Declared `form_carries(Function&)` in `src/ir/passes.h`, alongside the related x64 IR transformation declarations.
+- **Commit 2:** Added `#include "ir/carries.cpp"` inside the existing `#if defined(FTL_ARCH_X64)` unity-build branch, immediately before `arch/x64/codegen.cpp`, matching upstream's architecture gate and declaration/definition order.
+- This makes the already-restored `src/ir/carries.cpp` a real x64 build component while keeping it out of AArch64/WASM/other targets. It is not yet invoked: x64 codegen's carry-flag tracking and `AddC`/`SubB`/`Carry` lowering must be ported before calling `form_carries()`.
+- The next homogeneous change group is the x64 backend carry contract: IR-forming invocation, flag-liveness analysis, carry reload/seed handling, carry arithmetic emission, and flag-preserving instruction selection. Do not enable the pass until those pieces land together.
