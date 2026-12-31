@@ -1085,3 +1085,10 @@ The newer `devel2` translation-unit logic was retained instead of replacing it w
 Ported the LZCC compile-time `define_static_string` and `define_static_array` call hooks, the scalar/aggregate static-range decoder, and conversion of decoded values into a compiler-owned `std::array` global. The existing `devel2` vector-range decoder and parser declarations were reused. Also populated `Func::param_names` during declaration processing and populated `Program::asm_names` for explicitly labeled functions on both first declaration and compatible redeclaration paths; the Darwin driver already consumes this map for raw-symbol host imports.
 
 Commit: `7f2cd2eba6b6931cc45a0b6350a07fdac7505daa`.
+
+
+### Checkpoint 23: member-template default-argument lookup
+
+Corrected default-argument lookup for member-function-template specializations. Class scope is now established before the member template's own bindings are introduced, so member-template parameters correctly hide class members. Lambda-captured default-argument names are restored in their own nested scope and both temporary scopes are popped before parser state restoration. Reused the existing `bound_by_class` and `lambda_dflt_names_` support already present in `devel2`.
+
+Commit: pending.
