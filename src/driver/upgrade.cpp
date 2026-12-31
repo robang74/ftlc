@@ -91,7 +91,7 @@ inline int install_help() {
 
 inline constexpr const char* usage_args = "ftlc upgrade [<version>] [--check] [--force] [--from-source]";
 
-inline int help() __attribute__((__unused__)) {
+[[maybe_unused]] inline int help() {
     Style s = style();
     std::printf("%sUsage:  %s%s\n"
                 "  install the newest release, or <version> (newer or older), and the\n"
