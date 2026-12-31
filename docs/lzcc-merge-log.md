@@ -646,3 +646,14 @@ Integration is considered complete only when each current upstream code/release 
 - Added compare-flag reuse (`compare_held()`), zero-flag hold checks, and the x64 emitter cases for `AddC`, `SubB` and `Carry` (including ADC/SBB and SETC-based materialization).
 - This is the first source-level end-to-end wiring of the feature, but it remains unverified. The next comparison pass must review the entire carry-related upstream diff and ensure all EFLAGS-clobbering paths (especially branches, calls, edge moves, wrapped frames, debug/CFI paths, and split allocation regions) obey the carry window. Then add focused IR-to-machine-code tests before relying on the optimization.
 - **Verification:** no local build, disassembly comparison, runtime arithmetic test or CI run has been performed. The user's stated policy remains to complete the source integration audit before the final compile/test cleanup pass.
+
+
+### 6.41 Complete carry-aware operand folding, allocation and frame policy (2026-12-31)
+
+- **Commit `ea3c995`:** Ported the carry-specific x64 allocator/operand rules adjacent to the flag-window implementation.
+- Load folding now recognizes `AddC`/`SubB` safely, including operand order and avoiding folding the incoming carry operand itself.
+- `AddC`/`SubB` are recognized as two-address operations. Their def/use hints avoid destructive operand overlap; a following `Carry` result gets a soft interference hint against live phis.
+- The x64 `needs_gpr_register()` value classification now accounts for carry arithmetic and `Carry` extraction.
+- Restored the upstream `reads_wide_in_place()` analysis and used it, together with the existing folded-index proof, when allowing zero-extended 32-bit values to remain in a 64-bit register. Carry-fused compares are excluded from this shortcut.
+- Frame wrapping now refuses to create a wrapper whose entry carries live EFLAGS state. This prevents a generated prologue from silently clobbering a carry chain.
+- **Verification:** source-level comparison only. The remaining EFLAGS-sensitive scalar operations and assembler rewind bookkeeping are the next emitter review group; no build or runtime tests have been run.
