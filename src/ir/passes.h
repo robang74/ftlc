@@ -83,6 +83,7 @@ bool fold_exception_flag(const Module& m, Function& f);
 bool thread_decided_branches(Function& f, bool copy_joins = false);
 bool decision_op(Op op);
 bool if_convert(Function& f, bool wide, bool floats = false, bool extremes = false);
+bool clamp_conversions(Function& f);
 bool blend_condition(const Inst* c, Ty ty);
 bool extreme_update(const Block* s);
 [[nodiscard]] int select_minmax(const Inst* i);
@@ -242,6 +243,7 @@ struct Sroa {
     bool vectors = true, scalars = true, small = false, fields = false, promote = false;
 };
 bool sroa(Function& f, Sroa how = {});
+bool widen_local_fields(Function& f);
 bool vector_lane_accesses(const Module& m, Function& f);
 bool vector_from_lane_loads(Function& f);
 bool fold_constant_branches(Function& f);
