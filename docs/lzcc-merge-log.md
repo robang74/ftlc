@@ -411,3 +411,57 @@ This queue is consolidated from the earlier "Remaining Work Before Complete" sec
 - This branch's `release.yml` is configured for tag pushes and manual `workflow_dispatch`, not ordinary branch pushes. The source fix therefore needs a fresh manual release-workflow dispatch against the current `devel3` head to verify Stage 1 and continue through the bootstrap.
 - The earlier failed runs must not be rerun as-is: rerunning them would rebuild their original pre-fix commits and reproduce the missing-header failure.
 - **Status:** correction committed and source-verified; post-fix compiler/CI verification remains pending.
+
+### 6.31 Re-analysis after upstream new-file checkpoint `0f74e46` (2026-12-31)
+
+#### Checkpoint facts
+
+- **Commit `0f74e46719b84482b8e5c61c08d997d76c7eaba6`** (`merge: partial merge of ftlc v0.5.10 in lzcc (new files)`) is now the `devel3` head. Its parent is `6836b8e802c781b51763eb5cefa40b5119f09f23`.
+- Parent-to-checkpoint comparison: **212 files added, no modifications and no deletions**. The added paths are distributed as `.gitattributes` (1), `docs/` (19), `src/` (3), and `ts/` (189: 183 source files under `ts/src/` plus project documentation and licensing files).
+- All 212 new paths also exist on upstream `master` (`7233e2ee3a1d51f7301efe9fee13c26480c48b9e`). A recursive tree/blob comparison finds **211 byte-identical files**. The remaining file, `docs/changes/v0.5.7.md`, uses the fork's `# Changes (Upstream)` framing and should be preserved rather than replaced mechanically.
+- This commit repairs the presence of files that the partial merge previously omitted. It does **not** by itself wire those files into the unity build, runtime manifest, compiler feature gates, or release workflow, because it changes no existing files.
+- The earlier `src/os/linux/glibc_bridge.h` repair remains valid and is separate from the newly restored runtime implementation `src/rt/runtime/glibc_bridge.c`.
+
+#### Integration audit: what is present versus what is connected
+
+**1. x86-64 carry-flag optimization (`src/ir/carries.cpp`) — source restored, feature not wired.**
+
+- The new file implements `CarryFormer` and refers to `Op::AddC`, `Op::SubB`, and `Op::Carry`.
+- Current `devel3` `src/ir/ir.h` does not define those IR operations; `src/ir/passes.h` does not declare `form_carries`; and `src/unity.cpp` does not include `ir/carries.cpp`.
+- Current `devel3` x86-64 code generation has no handling for those operations. Upstream's corresponding integration touches the IR operation list, pass declaration, unity inclusion, and x86-64 code generator.
+- Therefore the restored file is currently an orphan source file. Re-adding only the old `#include` would recreate a compile failure; the feature must be ported with its IR and backend dependencies as one coherent unit. The optimization is x86-64-specific in upstream and should remain gated accordingly.
+
+**2. Dynamic loading / callback bridge (`src/rt/runtime/dlopen.c`, `src/rt/runtime/glibc_bridge.c`) — sources restored, feature intentionally disabled.**
+
+- Current `src/rt/runtime/order.txt` still omits both files. Upstream's manifest adds `dlopen.c` and the Linux-specific `glibc_bridge.c` entry.
+- Current `src/targets.h` still sets `target_has_dlopen = false`, and the CLI rejects `-fdlopen`. The previous failure stubs in `src/rt/runtime/posix_more.c` remain present.
+- `dlopen.c` calls the glibc-bridge and callback builtins/entry points; `glibc_bridge.c` implements the low-level Linux bridge. Adding the manifest entries alone would be incomplete and risks duplicate `dlopen`-family definitions while the fallback stubs remain.
+- The previously recorded missing work is still applicable: frontend builtin/callback metadata and conversion, runtime thread-entry and lifecycle integration, architecture entry stubs, ELF interpreter/dynamic-segment support, and safe coexistence with LZCC's native-object/shared-runtime modes.
+- Keep `target_has_dlopen` false and the runtime manifest unchanged until the end-to-end path is integrated and tested. Restore file presence is not feature enablement.
+
+**3. FTL TS (`ts/`, 189 files) — independent component, not part of compiler bootstrap.**
+
+- The added tree contains the standalone TypeScript compiler source, libraries, documentation, notices and licenses. Its build documentation expects an already working `ftlc` executable.
+- The current LZCC `.github/workflows/release.yml` does not build FTL TS, publish `ftl-ts` target binaries, create the upstream source archive, or add TS installation/update commands. The new files are therefore present but not connected to the LZCC build/release product.
+- This component should be treated as an optional product-integration decision, not a prerequisite for fixing the C/C++ compiler bootstrap. Preserve its licenses and notice files if it is retained.
+
+**4. Upstream documentation and metadata — present, but not all statements describe current LZCC behavior.**
+
+- The 18 `docs/changes/` files are upstream release notes; they describe upstream FTLC 0.4.22–0.5.10 and must not be interpreted as a checklist of features already available in LZCC.
+- `docs/shared-libraries.md` describes the upstream experimental `dlopen` feature, including Linux `-fdlopen`; this currently contradicts the LZCC feature gate. It needs an explicit fork-status notice or a fork-specific adaptation before being presented as supported LZCC documentation.
+- The new `.gitattributes` marks the TS library data files as generated. Retain this metadata with the TS component.
+
+#### Proposed integration plan (review checkpoint; no feature port started here)
+
+1. **Establish the post-checkpoint build baseline.** Keep `devel3` as the only target. Run a fresh `release.yml` dispatch at the current head to confirm that the restored `glibc_bridge.h` clears the reported Stage 1 error and expose any subsequent bootstrap failure. Do not rerun runs from pre-fix commits.
+2. **Close documentation truth gaps first.** Mark the upstream release notes as upstream history; add a clear LZCC status note to `docs/shared-libraries.md` while `-fdlopen` remains disabled. Keep the customized 0.5.7 note intact.
+3. **Port the carry optimization as one homogeneous x86-64 feature group.** Compare upstream changes and port the IR op definitions (`AddC`, `SubB`, `Carry`), pass declaration/wiring, unity inclusion, x86-64 lowering and required validation/test support together. Inspect verifier, IR utilities and optimizer interactions before enabling the pass. Do not touch AArch64 codegen unless the source audit proves a dependency.
+4. **Integrate dynamic loading as a separate, larger feature group.** First map every builtin, callback conversion, runtime symbol, entry stub, thread/lifecycle hook, and ELF path used by the restored C sources. Then port frontend and backend dependencies, resolve the `posix_more.c` fallback/stub ownership, and update the runtime manifest in the same deliberate sequence. Keep the feature disabled until Linux x86-64 end-to-end tests pass; expand to AArch64, macOS and Windows only with their corresponding implementations and tests.
+5. **Decide the FTL TS product boundary.** If retained as source-only, explicitly keep it out of LZCC's release/install promises. If integrated, add a separate build/release/install path, target artifact and checksum handling, and license/notice packaging; do this only after the compiler bootstrap is reliable.
+6. **Verify by feature and then across the full matrix.** Build after each homogeneous commit group; exercise the x86-64 carry transformations with generated-code and arithmetic tests; test dynamic loading, callbacks (including foreign-created threads), error paths and loader/runtime combinations before enabling flags; finally run stage2/stage3 reproducibility and all supported target workflows.
+
+#### Decision requested from the maintainer
+
+Should FTL TS be integrated into LZCC's supported release/install flow, or should its newly restored source tree remain present but explicitly out of scope for LZCC releases for now?
+
+**Scope of this checkpoint:** analysis and plan only. No `unity.cpp`, IR operation list, runtime manifest, target feature gate, release workflow, or TS build target has been changed in this checkpoint.
