@@ -458,10 +458,12 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
             simplify(g);
             fold_constant_branches(g);
         };
+        const bool small = m.optimize_size || (f.attrs & FnAttr::Cold);
+        bool full = false;
         if (int unrolled = level < 3 || (loops && (f.attrs & FnAttr::Cold)) ? 0
                 : loops ? unroll_loops(f, fold_copies) : GATED(false, unroll_loops(f, fold_copies))) {
             checked_dominance(f, "unroll");
-            bool full = unrolled == 2;
+            full = unrolled == 2;
             simplify(f);
             if (full && fold_unwritten_loads(m, f)) simplify(f);
             fold_constant_branches(f);
@@ -531,6 +533,9 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         if (target_has_vec128_int && GATED(floats, slp_vectorize_f32x4(m, f)))
             eliminate_dead_code(f), checked_dominance(f, "slp f32x4");
         if (target_has_vec128_int && slp_vectorize_int(m, f)) eliminate_dead_code(f), checked_dominance(f, "slp int");
+        if constexpr (target_has_neon)
+            if (full && !small && vectorize_records(f))
+                simplify(f), eliminate_dead_code(f), checked_dominance(f, "records");
         if constexpr (target_has_neon)
             if (neon_shift_immediates(m, f)) eliminate_dead_code(f);
         if (GATED(floats, expand_fast_vector_divisions(f))) simplify(f), eliminate_dead_code(f);
