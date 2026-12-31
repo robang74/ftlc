@@ -530,6 +530,7 @@ struct Function {
     bool always_inline = false;
     bool raises_isa = false;
     bool byte_loop = false;
+    bool may_hang = true;
     u32 inline_id = ~0u;
     bool o0_vector = false;
     bool calls_setjmp = false;
