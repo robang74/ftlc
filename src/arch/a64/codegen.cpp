@@ -329,6 +329,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
     static bool is_table_root(const Block*) { return false; }
     static bool table_touch(const Block*) { return false; }
     static constexpr bool follow_outer_part = true;
+    static constexpr bool frameless_outside = !target_os_macos;
+    static constexpr bool freq_weights = true;
     static bool rematerializable(const Inst* i) {
         return i->op == Op::Const || i->op == Op::FConst || i->op == Op::GlobalAddr || i->op == Op::StrAddr;
     }
@@ -3719,6 +3721,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 a_.ins(vmull(false, false, 1, FS2, x, y));
                 a_.ins(vmull(true, false, 1, d, x, y));
                 return a_.ins(vsame(0, 2, 23, d, FS2, d));
+            case NeonForm::ShiftNarrow: {
+                const Inst* u = uses_[i->id].size() == 1 ? uses_[i->id][0] : nullptr;
+                bool low = u && u->op == Op::VToInt && u->imm == i64(VToIntKind::Low64);
+                u32 r = d == y && !low ? FS2 : d, by = (16u << f.lane) - u32(i->imm >> vop_imm_shift & 255);
+                a_.ins(0x0F008400u | f.uns << 11 | by << 16 | x << 5 | r);
+                if (!low) a_.ins(0x4F008400u | f.uns << 11 | by << 16 | y << 5 | r);
+                return r == d ? void() : a_.ins(vmov(d, r));
+            }
             case NeonForm::Pack: {
                 u32 r = d == y ? FS2 : d, opc = f.uns ? 18 : 20;
                 a_.ins(vmisc(false, f.uns, f.lane, opc, r, x));
@@ -3762,6 +3772,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 for (u32 k = 0; k < f.lane; ++k) a_.ins(vaddlp(k, d, d));
                 return;
             case NeonForm::PairSums: return a_.ins(vmisc(true, f.uns, f.lane, 2, d, x));
+            case NeonForm::NarrowFloats: {
+                u32 r = d == y ? FS2 : d;
+                a_.ins(0x0E616800u | x << 5 | r);
+                a_.ins(0x4E616800u | y << 5 | r);
+                return r == d ? void() : a_.ins(vmov(d, r));
+            }
             case NeonForm::Across: return a_.ins(f.word | x << 5 | d);
             case NeonForm::FromInt: return a_.ins(vfmisc(vscvtf | u32{f.uns} << 29, f.lane == 3, d, x));
             case NeonForm::ToInt: {
