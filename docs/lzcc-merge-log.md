@@ -519,3 +519,19 @@ Keep these two upstream release mechanisms distinct:
 
 **Integration consequence:** preserve `ts/` and its licenses/notices and plan a separate FTL TS build/package path in the LZCC release workflow, including the ARM64 QEMU execution needed by `--embed-libs`. Do not mix TS compiler sources into `src/unity.cpp`, the LZCC frontend/IR/backend port, or the runtime memo source list. The TS release path can be wired after the core compiler bootstrap is reliable, but it remains an intended project deliverable—not an optional scope decision.
 
+
+
+### 6.34 AArch64 lowering for restored minnum and integer lane reductions (2026-12-31)
+
+- **Commit `a8f77e8`:** Updated `src/arch/a64/codegen.cpp` as a single AArch64 backend feature group, after section 6.32 restored the IR data-model values used by the already-merged vectorizer.
+- Added scalar `Op::FMinNum` / `Op::FMaxNum` lowering using the AArch64 `FMINNM` / `FMAXNM` instruction encodings (`0x1E207800` / `0x1E206800`, with the existing scalar-width bit and operand fields).
+- Added vector `Op::FMinNum` / `Op::FMaxNum` lowering using the NEON `FMINNM` / `FMAXNM` encodings (`0x4EA0C400` / `0x4E20C400`, with the vector-width bit and operands). These are separate from the existing `FMin` / `FMax` compare/select path because min-number and min/max have different NaN semantics.
+- Added `VToIntKind::SumLanes32` and `SumLanes32To64` lowering: the NEON horizontal add sequence followed by `FMOV` to a 32-bit or 64-bit general-purpose register. This closes the missing AArch64 consumer side for the vectorizer's restored integer-lane reductions.
+- **Upstream comparison:** The scalar minnum/maxnum lowering and the two reduction sequences were compared against `master` and match the corresponding instruction forms. The vector minnum branch uses the same upstream instruction encodings, inserted into the existing LZCC vector emission chain without replacing the surrounding LZCC-specific min/max and FMA handling.
+
+**Verification:** Source-level instruction encoding and branch comparisons only. No AArch64 compiler build, emitted assembly inspection, QEMU execution, NaN payload/zero-sign tests, or vector reduction differential tests have run. Validate scalar and vector FMinNum/FMaxNum with NaNs, signed zero, infinities and ordinary values; validate SumLanes32 and SumLanes32To64 against scalar sums and overflow/truncation expectations.
+
+**Remaining target audit:** Upstream x86-64 codegen also has no direct `FMinNum`/`FMaxNum` switch case, and the loop vectorizer's min-number path is target-feature-sensitive. Keep the LZCC x64 backend unchanged for now; before claiming all targets support the builtin, audit the exact declarations/call sites that can lower `__builtin_ftl_fminnum` / `__builtin_ftl_fmaxnum` on x86-64. Do not copy AArch64 instruction semantics into the x64 backend.
+
+**Integration boundary:** This does not wire `src/ir/carries.cpp`, `form_carries()`, or the x86-64 carry-flag pass. The carry operations remain data-model declarations only; the pass stays disabled until the full x64 code-generation and flag-lifetime implementation is ported as a coherent unit.
+
