@@ -5941,6 +5941,26 @@ class FuncGen : public FuncAlloc<FuncGen> {
         Inst* x = i->ops[0];
         Inst* y = i->ops[1];
         bool w = i->ty == Ty::I64;
+        for (Inst** o : {&x, &y})
+            if ((*o)->op == Op::ZExt && skip_[(*o)->id] == Fold::LowBits && in_reg((*o)->ops[0])) *o = (*o)->ops[0];
+        if (keep_flags_ && i->op == Op::Add && is_imm32(y)) {
+            Reg d = dest(i, STmp);
+            if (y->imm == -1) {
+                move_to(d, x);
+                a_.rr({0xFF}, 1, d, w);
+                finish(i, d);
+                return zf_from(i);
+            }
+            a_.lea(d, Mem{get_gpr(x, d), NoReg, 1, i32(y->imm)}, w);
+            return finish(i, d);
+        }
+        if (keep_flags_ && i->op == Op::Add) {
+            Reg d = dest(i, STmp);
+            u8 scale = lea_index(y);
+            Reg ry = get_gpr(y, GTmp);
+            a_.lea(d, Mem{get_gpr(x, STmp), ry, scale, 0}, w);
+            return finish(i, d);
+        }
         if (w && is_alu(i->op) && x != y && !skip_[x->id] && spilled(x) && loc_[i->id] == loc_[x->id]
             && (is_imm32(y) || (!skip_[y->id] && in_reg(y)))) {
             if (is_imm32(y)) a_.alu_mi(alu_of(i->op), spill_mem(loc_[x->id]), i32(y->imm), true);
@@ -5973,18 +5993,20 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
         if (i->op == Op::And && (skip_[x->id] == Fold::AndnNot || skip_[y->id] == Fold::AndnNot)) {
             Inst* n = skip_[x->id] == Fold::AndnNot ? x : y;
-            Reg ro = get_gpr(n == x ? y : x, STmp);
+            Inst* o = n == x ? y : x;
+            if (in_reg(n->ops[0]) && skip_[o->id] == Fold::LoadOperand && o->mem == i->ty) {
+                Reg rn = reg_of(n->ops[0]);
+                at_addr(o->ops[0], STmp, [&](const Mem& m) { a_.vex_rm(2, 0, 0xF2, d, rn, m, false, w); });
+                finish(i, d);
+                return zf_from(i);
+            }
+            Reg ro = get_gpr(o, STmp);
             Reg rn = get_gpr(n->ops[0], GTmp);
             a_.vex_rr(2, 0, 0xF2, d, rn, ro, false, w);
-            return finish(i, d);
-        }
-        if ((i->op == Op::And || i->op == Op::Xor) && (skip_[x->id] == Fold::BlsOperand || skip_[y->id] == Fold::BlsOperand)) {
-            Inst* n = skip_[x->id] == Fold::BlsOperand ? x : y;
-            a_.vex_rr(2, 0, 0xF3, i->op == Op::Xor ? 2 : n->op == Op::Neg ? 3 : 1, d, get_gpr(n->ops[0], STmp), false, w);
             finish(i, d);
-            if (i->op == Op::And) zf_from(i);
-            return;
+            return zf_from(i);
         }
+unchanged BLS
         if (i->op == Op::And && (skip_[x->id] == Fold::BzhiMask || skip_[y->id] == Fold::BzhiMask)) {
             Inst* n = skip_[x->id] == Fold::BzhiMask ? x : y;
             Reg ro = get_gpr(n == x ? y : x, STmp);
@@ -7235,7 +7257,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     void park(const Mem& slot, Reg r) {
         if (r == unparked_reg_ && slot.base == RSP && slot.disp == unparked_disp_ && a_.unparked_end == a_.here()) {
-            a_.code.resize(unparked_from_);
+            a_.code.resize(unparked_from_), a_.moves_to = SIZE_MAX;
             a_.forget_last();
             return;
         }
@@ -7381,9 +7403,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 if (is_imm32(i->ops[1])) {
                     u8 n = u8(i->ops[1]->imm & (w ? 63 : 31));
                     Inst* x = i->ops[0];
-                    if (i->op == Op::Shl && n >= 1 && n <= 3 && in_reg(x) && reg_of(x) != d) {
-                        Mem m = n == 1 ? Mem{reg_of(x), reg_of(x), 1, 0}
-                                       : Mem{NoReg, reg_of(x), u8(1 << n), 0};
+                    if (i->op == Op::Shl && n >= 1 && n <= 3 && (keep_flags_ || (in_reg(x) && reg_of(x) != d))) {
+                        Reg r = get_gpr(x, d);
+                        Mem m = n == 1 ? Mem{r, r, 1, 0} : Mem{NoReg, r, u8(1 << n), 0};
                         a_.lea(d, m, w);
                         return finish(i, d);
                     }
