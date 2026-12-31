@@ -947,4 +947,4 @@ All changes are committed directly to `devel2`; no force update has been used. N
 
 Ported the LZCC `quoted` overload set into `src/rt/prelude/type_traits.hpp`: string-derived types, mutable string-derived types (retaining the in-place unescape target), and character pointers. Kept the existing `string_view` overload and retained `devel2`'s integral constraints on `byte` conversions and shifts. Newer FTLC smart-pointer and stream-buffer constraints were left untouched.
 
-Commit: pending.
+Commit: `2163aabac0b13fef28c4fce946cbbe08fdb3975b`.
