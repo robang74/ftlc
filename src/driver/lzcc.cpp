@@ -167,7 +167,7 @@ struct LzccOpts {
     bool compile_only = false;
     bool shared = false;
     bool help = false, version = false, dumpmachine = false, dumpversion = false;
-    bool pic = false, pic_set = false;
+    bool pic = false;
     bool freestanding = false;
     bool verbose = false;
     bool delegate_ftlc = false;
@@ -212,11 +212,11 @@ LzccOpts lzcc_parse(int argc, char** argv) {
         if (a == "-o") { o.output = need(i, a); o.output_set = true; continue; }
         if (a.starts_with("-o") && a.size() > 2) { o.output = a.substr(2); o.output_set = true; continue; }
         if (a == "-fPIC" || a == "-fpic" || a == "-fPIE" || a == "-fpie") {
-            o.pic = true, o.pic_set = true, o.cflags.push_back(a);
+            o.pic = true, o.cflags.push_back(a);
             continue;
         }
         if (a == "-fno-pic" || a == "-fno-PIC" || a == "-fno-PIE" || a == "-fno-pie") {
-            o.pic = false, o.pic_set = true, o.cflags.push_back(a);
+            o.pic = false, o.cflags.push_back(a);
             continue;
         }
         if (a == "-ffreestanding" || a == "-fno-freestanding" || a == "-fhosted") {
