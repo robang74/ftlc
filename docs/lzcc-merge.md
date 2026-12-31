@@ -1052,11 +1052,18 @@ Commit: `b0e90fd080cc0f90df638ee6609c2a7ec1c4ba05`.
 
 Extended `lower_host_names` to accept aggregate/by-value-reference and function-pointer types only when the C ABI is enabled, and to validate nested function-pointer signatures before exposing them across the host boundary. Native-object variadic exports/imports are rejected unless the C variadic ABI path is active. Replaced the previous AArch64 stack-size shortcut with the LZCC Darwin slot/alignment accounting. Preserved `devel2`'s narrower-pointer import/export conversions and its existing wrapper strategy for non-C-ABI exports.
 
-Commit: pending.
+Commit: `32aa7e6d0e8980e6a4a9445c994d394b12bfb446`.
 
 
 ### Checkpoint 18: Mach-O host library and raw-symbol imports
 
 Ported the Darwin host-library selection logic while preserving the current Mach-O relocation and object-file layout. The linker now includes explicitly requested dylibs, resolves default host imports against the matching host-prefix module, supports loader-lookup (`*`) and raw-symbol (`*raw`) imports using the special dyld ordinal, and emits the corresponding bind opcodes and symbol ordinals. Non-call relocations that also carry a function pointer are no longer incorrectly treated as global/string references. The implementation uses the existing `macos_dylibs` configuration and does not change other platform linkers.
+
+Commit: pending.
+
+
+### Checkpoint 19: Darwin backtrace symbol ownership
+
+Hardened `backtrace_symbols` by validating its inputs, checking allocation-size overflow, copying the system-owned symbol strings into one FTLC-allocated block, and always releasing the Darwin-owned source list. This ensures the returned pointer array and strings can be released with the runtime's normal `free()` without depending on allocator compatibility between libSystem and FTLC. Other Darwin signal and pthread implementations were retained.
 
 Commit: pending.
