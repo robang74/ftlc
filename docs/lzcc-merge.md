@@ -1018,3 +1018,10 @@ Removed the duplicate `function_wrapper_template(bool)` declaration from `src/fr
 Commit: `227c086e774f92043c74a145acc6c513c8352d7f`.
 
 The `sema_funcptr.cpp` comparison did not identify a safe standalone LZCC-only change to port. The `preprocess.cpp` implementation on `devel2` already carries broader architecture and feature-query tables than the LZCC snapshot; it was retained without replacement.
+
+
+### Checkpoint 13: validated System V aggregate classification
+
+Reworked the x86-64 System V classifier in `src/ir/lower.cpp` to report invalid aggregate layouts explicitly and to expose reusable argument-class and piece-conversion helpers. This rejects aggregates that exceed the two-eightbyte register classification, contain invalid virtual/misaligned layout, or require unsupported X87/MEMORY handling. The existing FTLC class-merge precedence and vector/`__ftl_f128` handling were retained rather than copying the older LZCC merge rule verbatim. Return-piece classification and the existing `sysv_words` interface now use the validated path.
+
+Commit: pending.

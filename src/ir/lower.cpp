@@ -194,43 +194,84 @@ void sysv_merge(SysvClass& a, SysvClass b) {
     else if (a == X87 || b == X87) a = Memory;
     else a = Sse;
 }
-void sysv_classify(const Type* t, u32 off, SysvClass* cls) {
+void sysv_classify(const Type* t, u32 off, SysvClass* cls, bool& bad) {
     using enum SysvClass;
-    u32 first = off / 8, last = t->size ? (off + t->size - 1) / 8 : first;
-    if (!t->size || last > 1) return;
+    if (!t || !t->size) return;
+    if (off > 16 || t->size > 16 - off) {
+        bad = true;
+        cls[0] = cls[1] = Memory;
+        return;
+    }
+    u32 first = off / 8, last = (off + t->size - 1) / 8;
+    if (last > 1) {
+        bad = true;
+        cls[0] = cls[1] = Memory;
+        return;
+    }
     if (t->kind == TypeKind::Array) {
-        for (i64 k = 0; k < t->count; ++k) sysv_classify(t->base, off + u32(k) * t->base->size, cls);
+        if (t->count <= 0 || !t->base || !t->base->size) {
+            bad = true;
+            return;
+        }
+        for (i64 k = 0; k < t->count && k < 64; ++k)
+            sysv_classify(t->base, off + u32(k) * t->base->size, cls, bad);
         return;
     }
     if (!t->is_struct()) {
         Ty m = mem_ty(t);
-        for (u32 w = first; w <= last; ++w) sysv_merge(cls[w], m == Ty::F32 || m == Ty::F64 ? Sse : Integer);
+        bool fp = m == Ty::F32 || m == Ty::F64 || m == Ty::V128;
+        for (u32 w = first; w <= last; ++w) sysv_merge(cls[w], fp ? Sse : Integer);
         return;
     }
     const StructDef* sd = t->sd;
-    bool vec = !vector_lanes(sd).empty();
     bool ld = sd && interner().name(sd->name) == "__ftl_ld";
-    if (vec || ld || (sd && interner().name(sd->name) == "__ftl_f128")) {
-        for (u32 w = first; w <= last; ++w) sysv_merge(cls[w], ld ? X87 : w == first ? Sse : SseUp);
+    bool f128 = sd && interner().name(sd->name) == "__ftl_f128";
+    bool vec = !vector_lanes(sd).empty();
+    if (ld) {
+        for (u32 w = first; w <= last; ++w) sysv_merge(cls[w], X87);
         return;
     }
-    if (!sd) return sysv_merge(cls[first], Memory);
-    for (const BaseSpec& b : sd->bases)
+    if (vec || f128) {
+        for (u32 w = first; w <= last; ++w) sysv_merge(cls[w], w == first ? Sse : SseUp);
+        return;
+    }
+    if (!sd) {
+        sysv_merge(cls[first], Memory);
+        bad = true;
+        return;
+    }
+    for (const BaseSpec& b : sd->bases) {
         if (!b.ty) continue;
-        else if (b.is_virtual) sysv_merge(cls[first], Memory);
-        else sysv_classify(b.ty, off + b.offset, cls);
-    for (const Field& fd : sd->fields)
+        if (b.is_virtual) {
+            sysv_merge(cls[first], Memory);
+            bad = true;
+        } else {
+            sysv_classify(b.ty, off + b.offset, cls, bad);
+        }
+    }
+    for (const Field& fd : sd->fields) {
         if (!fd.ty || !fd.ty->size) continue;
-        else if (!fd.bit_width && fd.offset % max<u32>(fd.ty->align, 1)) sysv_merge(cls[first], Memory);
-        else sysv_classify(fd.ty, off + fd.offset, cls);
+        if (!fd.bit_width && fd.offset % max<u32>(fd.ty->align, 1)) {
+            sysv_merge(cls[first], Memory);
+            bad = true;
+            continue;
+        }
+        sysv_classify(fd.ty, off + fd.offset, cls, bad);
+    }
 }
-bool sysv_ret_pieces(Type* t, SmallVec<Function::RetPiece, 2>& out) {
+bool sysv_arg_classes(Type* t, SysvClass* cls) {
     using enum SysvClass;
-    if (!t->is_struct() || !t->size || t->size > 16 || !trivially_copyable(t)) return false;
-    SysvClass cls[2] = {None, None};
-    sysv_classify(t, 0, cls);
-    if (cls[0] == SseUp) cls[0] = Sse;
-    if (cls[1] == SseUp && cls[0] == Sse) {
+    if (!t || !t->size || t->size > 16 || !trivially_copyable(t)) return false;
+    cls[0] = cls[1] = None;
+    bool bad = false;
+    sysv_classify(t, 0, cls, bad);
+    if (bad || cls[0] == Memory || cls[1] == Memory || cls[0] == X87 || cls[1] == X87) return false;
+    if (cls[0] == None && cls[1] != None) return false;
+    return true;
+}
+bool sysv_pieces_from_classes(const Type* t, const SysvClass* cls, SmallVec<Function::RetPiece, 2>& out) {
+    using enum SysvClass;
+    if (t->size == 16 && cls[0] == Sse && cls[1] == SseUp) {
         out.push_back({0, Ty::V128, false});
         return true;
     }
@@ -239,7 +280,7 @@ bool sysv_ret_pieces(Type* t, SmallVec<Function::RetPiece, 2>& out) {
         if (cls[w] == Sse || cls[w] == SseUp) {
             if (len != 8 && len != 4) return false;
             out.push_back({static_cast<u8>(at), len == 8 ? Ty::F64 : Ty::F32, false});
-        } else if (cls[w] == Integer) {
+        } else if (cls[w] == Integer || cls[w] == None) {
             for (u32 c = 8; len; c /= 2)
                 for (; len >= c; at += c, len -= c)
                     out.push_back({static_cast<u8>(at), c == 8 ? Ty::I64 : c == 4 ? Ty::I32 : c == 2 ? Ty::I16 : Ty::I8, false});
@@ -248,6 +289,11 @@ bool sysv_ret_pieces(Type* t, SmallVec<Function::RetPiece, 2>& out) {
         }
     }
     return true;
+}
+bool sysv_ret_pieces(Type* t, SmallVec<Function::RetPiece, 2>& out) {
+    SysvClass cls[2];
+    if (!t || !t->is_struct() || !sysv_arg_classes(t, cls)) return false;
+    return sysv_pieces_from_classes(t, cls, out);
 }
 
 bool reg_ret_pieces(Type* t, SmallVec<Function::RetPiece, 2>& out, u32 limit) {
@@ -3521,7 +3567,9 @@ int sysv_words(Type* t, char* w) {
     if (!t->is_struct() || !t->size) return -1;
     if (t->size > 16) return t->align > 16 ? -1 : 0;
     SysvClass cls[2] = {None, None};
-    sysv_classify(t, 0, cls);
+    bool bad = false;
+    sysv_classify(t, 0, cls, bad);
+    if (bad) return 0;
     int n = t->size > 8 ? 2 : 1;
     for (int k = 0; k < n; ++k)
         if (cls[k] == Memory) return 0;
