@@ -744,3 +744,10 @@ At this checkpoint, the source-level integration work completed in sections 6.41
 - **Commit a1fca33:** Made `FuncGen::all_folded_index_uses` accept `const Inst*` and iterate its use list as `const Inst*`. The caller's range predicate receives `const Inst*`; the helper only reads instruction IDs, opcodes and operands, so const-correctness is the appropriate fix without weakening the caller's type.
 - These are the two actionable C++ errors shown in the supplied log. The `-Wno-padding` note is a compiler-option diagnostic, not the cause of the nonzero exit; it is not changed here.
 - **Verification:** source-level edits and GitHub commits only. No local build or CI rerun has been performed; the user should rerun the failing stage-1 workflow to expose any subsequent diagnostics.
+
+
+### 6.48 Correct the GCC padded-warning option in the release workflow (2026-12-31)
+
+- **Commit d504871:** Replaced all seven occurrences of `-Wno-padding` with GCC's actual option `-Wno-padded` in `.github/workflows/release.yml`. GCC names this warning `-Wpadded`; the `-Wno-padding` spelling is unrecognized and therefore had no effect.
+- This accounts for the non-fatal `cc1plus` note in the supplied build log. It was not responsible for the exit status, which came from the two C++ errors fixed in 6.47.
+- **Verification:** confirmed seven replacements in the workflow source. No CI rerun has been performed.
