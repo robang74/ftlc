@@ -506,3 +506,16 @@ Input: maintainer-provided GCC/Clang Stage 1 build log attached in the 2026-12-3
 - Next validation: run a fresh `release.yml` manual dispatch at the current `devel3` head. Do not retry the earlier pre-repair Actions runs. Use the next compiler diagnostics to identify any remaining missing declarations, APIs or semantic integration gaps.
 - After Stage 1, continue to stages 2/3 and their byte-for-byte comparison, then run `ftlc`/`lzcc` personality, runtime, native-object, callback-disabled, and supported-target tests.
 
+
+
+### 6.33 FTL TS project scope and the separate runtime memo process (2026-12-31)
+
+The maintainer clarified that FTL TS is part of the overall FTLC/LZCC project and its release artifacts/build procedure should be retained. This supersedes the open product-scope question in section 6.31: FTL TS is **in scope for the project and release pipeline**, but is **not a dependency of the LZCC compiler-source integration**.
+
+Keep these two upstream release mechanisms distinct:
+
+1. **FTLC runtime memo / training (`src/tools/train/`):** the upstream `release.yml` step named `Runtime memo` uses Stage 1 to compile each runtime training source at `-O0` and `-O3`, records the generated runtime code under `build/rtmemo/`, and runs `mkembed --rtmemo` to generate `build/gen/rtmemo.inc`. This is a build-time code-generation memo for runtime functions. It is not machine-learning training on general source-code idioms or a database teaching the parser to recognize common patterns.
+2. **FTL TS (`ts/`):** this is a standalone TypeScript compiler written in C++ and built by FTLC. Its source, documentation, licenses and notices are part of the project. Its release build is downstream of a working FTLC compiler. For the ARM64 Linux artifact, upstream's release workflow runs the built ARM64 FTL TS executable under QEMU to perform its `--embed-libs` operation; that is an execution step for producing the self-contained TS artifact, not FTLC runtime training.
+
+**Integration consequence:** preserve `ts/` and its licenses/notices and plan a separate FTL TS build/package path in the LZCC release workflow, including the ARM64 QEMU execution needed by `--embed-libs`. Do not mix TS compiler sources into `src/unity.cpp`, the LZCC frontend/IR/backend port, or the runtime memo source list. The TS release path can be wired after the core compiler bootstrap is reliable, but it remains an intended project deliverable—not an optional scope decision.
+
