@@ -68,9 +68,13 @@ void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(cons
             if (narrow_pointer(f->ty->base)) irf->ret_ty = Ty::I32;
         }
         if (f->body && names[2]) {
-            Function* w = host_wrapper(irf, f->ty);
-            mod.funcs.push_back(w);
-            mod.host_exports.push_back({w, text(names[2])});
+            if (irf->c_abi) {
+                mod.host_exports.push_back({irf, text(names[2])});
+            } else {
+                Function* w = host_wrapper(irf, f->ty);
+                mod.funcs.push_back(w);
+                mod.host_exports.push_back({w, text(names[2])});
+            }
         }
     }
 }

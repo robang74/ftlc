@@ -913,3 +913,10 @@ This is a source-level integration checkpoint; the project has not yet been buil
 ### Driver and daemon integration audit
 
 No additional driver source commit was necessary in this pass. The LZCC and `devel2` versions of `src/driver/lzcc.cpp`, `src/api/library.cpp`, `src/driver/daemon.cpp`, and `src/driver/run.cpp` were compared: the daemon/library front-end is already shared, and `devel2` has the newer Windows-aware run paths and command-line handling. The LZCC alternatives would remove or duplicate these behaviors. The two LZCC allocator commits (daemon leak fixes and batched cross-thread frees) are also already represented in `devel2`'s parser exception handling and allocator pending-free implementation.
+
+
+### Checkpoint 4: C-ABI host exports
+
+Updated `src/ir/host_names.cpp` so functions already lowered with the C ABI are exported directly instead of being wrapped in the FTLC-to-host ABI adapter. Non-C-ABI exports retain the existing wrapper path, including AArch64 argument widening/narrowing behavior; host-import pointer narrowing is unchanged. This ports the relevant LZCC export distinction without replacing FTLC's newer host-import and pointer handling.
+
+Commit: pending.
