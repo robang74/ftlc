@@ -535,3 +535,41 @@ Keep these two upstream release mechanisms distinct:
 
 **Integration boundary:** This does not wire `src/ir/carries.cpp`, `form_carries()`, or the x86-64 carry-flag pass. The carry operations remain data-model declarations only; the pass stays disabled until the full x64 code-generation and flag-lifetime implementation is ported as a coherent unit.
 
+
+
+### 6.35 Review of the next Stage 2/3 build diagnostics (2026-12-31)
+
+Input: maintainer's latest build log. It shows the x86-64 Linux compiler and plugin artifacts get through their build stage; the AArch64 compiler stage then fails in the backend, while the x86-64 native-object path emits narrowing warnings. The log contains warnings but no complete final Stage 2/3 result, so no successful end-to-end build is claimed.
+
+#### Fixes committed
+
+- **`ff76b95` — `a64: complete allocator traits and missing NEON fixups`** (`src/arch/a64/codegen.cpp`): added the AArch64 allocator's upstream policy values `frameless_outside = !target_os_macos` and `freq_weights = true`; implemented `NeonForm::ShiftNarrow` and `NeonForm::NarrowFloats` in the `vec_op` switch. These are actual missing consumers for the AArch64 allocator and vector lowering, not warning suppressions.
+- **`ee5ec60` — `elf: make symbol-info narrowing explicit`** (`src/os/linux/native.h`): explicitly converts `ELF64_ST_INFO(...)` to `u8` at the four dynamic symbol-construction sites flagged by GCC/Clang. ELF `st_info` is an 8-bit field; the macro expression is promoted to `int`, so list-initialization diagnosed a narrowing conversion even though the encoded value is intentionally one byte. Other constant `ELF64_ST_INFO` sites did not trigger the diagnostic.
+- **`f138c26` — `ir: restore nested minimum folding in optimization pipeline`** (`src/ir/pipeline.cpp`): restored the call to `fold_nested_minimums(f)` after `merge_select_diamonds()`, followed by DCE when it changes the IR. This pass is present in `ifconvert.cpp` and upstream invokes it at the corresponding stage; in `devel3` it was otherwise unreferenced, so its implementation and its helper functions were compiled but never executed.
+
+#### Warning classification
+
+- `ELF64_ST_INFO` narrowing: fixed as above; genuine type-cleanliness issue in native ELF generation.
+- AArch64 missing `frameless_outside` / `freq_weights`: genuine incomplete allocator integration; fixed.
+- AArch64 missing `NeonForm::ShiftNarrow` / `NeonForm::NarrowFloats`: genuine incomplete backend lowering; fixed.
+- `extremum`, `split_carried_extremum`, `fold_nested_minimums` unused: revealed a missing optimizer pipeline call; fixed by `f138c26`.
+- `vectorize_records()` unused: this is a genuine missing AArch64 optimization integration. Upstream calls it only when the function was fully unrolled (`full`) and the compilation is not optimizing for size (`!small`). `devel3` has a different unrolling path and currently has no equivalent `full` state. Do not call this unconditionally. Add it only after introducing an equivalent, verified full-unroll state or otherwise proving the required preconditions.
+- `BuildCache::discard_program`, `lookup_program`, `discard_results` unused: these are currently compiled inline helper functions in the cache implementation and have no call sites in `devel3`; the same definitions are present upstream. This does not indicate a merge regression by itself. Audit the intended cache integration and build configuration separately before removing or wiring them.
+- The remaining unused-function warning count (17) is an aggregate compiler diagnostic. The named items include passes/branches intentionally compiled into the unity translation unit but not selected by this target/configuration. Do not silence the whole group with `[[maybe_unused]]`: first distinguish genuinely omitted pipeline calls from target-specific dead code. `fold_nested_minimums` is the concrete omission fixed here; `vectorize_records` remains pending with its upstream gating condition.
+- `Plugin::Explain` missing-field initializer and the `Layout` missing-field warning: compare against upstream `master`; these are also present there and are not introduced by the LZCC merge. Leave them alone unless the project chooses a separate warning-cleanup policy.
+
+#### Updated integration plan and remaining work
+
+1. **Re-run Stage 2/3 on the current `devel3` head.** The current log's hard AArch64 failures have source-level repairs, but only the CI build can establish whether the next set of target-specific errors is clear.
+2. **Finish AArch64 backend parity.** The allocator traits and the two reported NEON forms are now present. Continue reviewing the remaining `CodeFix`/`FixKind` handling and compare the entire AArch64 backend delta with upstream, including spill/rematerialization, register allocation, fixup resolution, table-base handling and ABI/frame policy. Avoid bulk replacement of the LZCC AArch64 backend.
+3. **Restore AArch64 record vectorization correctly.** First map `unroll_loops()` return values and the optimization-level/size gates in the LZCC pipeline. Then introduce a precise equivalent of upstream's `full && !small` condition and call `vectorize_records()` only under that condition, with dominance/DCE checks. This is a semantic optimization integration, not required to compile.
+4. **Audit all optimizer declarations that remain unused.** For each, compare call sites in upstream and `devel3`, target/feature gates, and whether LZCC intentionally omitted the feature. Fix actual omissions; do not blanket-annotate or delete functions to silence warnings.
+5. **Complete carry optimization as a separate coherent group:** `carries.cpp`, pipeline declaration/call, x64 `AddC`/`SubB`/`Carry` lowering, condition-code lifetime and clobber analysis, plus tests. It remains disabled.
+6. **Complete `glibc_bridge` / dynamic loading separately:** driver option and target gate, runtime source manifest, callback bridge, TLS/global handling, ELF writer and runtime tests. The declaration/TLS preservation repair does not enable the feature.
+7. **Finish compiler personality and release integration:** verify `ftlc` and `lzcc` names, bootstrap stages and byte identity, static/dynamic link fallback, native object/plugin behavior, runtime memo generation, and FTL TS packaging including ARM64 QEMU `--embed-libs`.
+8. **Run semantic regressions after the build passes:** scalar/vector minnum/maxnum (NaN, signed zero, infinities), lane reductions, AArch64 shift-narrow and float narrowing, ELF weak/global/TLS symbol metadata, plugin fix-it behavior, and LZCC-specific runtime/ABI tests.
+
+#### Current verification boundary
+
+All three fixes above were committed after inspecting the relevant source and comparing the AArch64/optimizer paths with upstream. They have not yet been validated by a fresh CI build or runtime tests. The `vectorize_records` pass remains deliberately unwired until its full-unroll precondition is represented faithfully in the LZCC pipeline.
+
