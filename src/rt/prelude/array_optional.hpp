@@ -24,24 +24,12 @@ template <class C> struct __ftl_contig_iter {
   constexpr __ftl_contig_iter& operator--() noexcept { --p; return *this; }
   constexpr __ftl_contig_iter operator++(int) noexcept { auto i = *this; ++p; return i; }
   constexpr __ftl_contig_iter operator--(int) noexcept { auto i = *this; --p; return i; }
-  constexpr C& operator[](int n) const noexcept { return p[n]; }
-  constexpr __ftl_contig_iter& operator+=(int n) noexcept { p += n; return *this; }
-  constexpr __ftl_contig_iter& operator-=(int n) noexcept { p -= n; return *this; }
-  constexpr __ftl_contig_iter operator+(int n) const noexcept { return __ftl_contig_iter(p + n); }
-  constexpr __ftl_contig_iter operator-(int n) const noexcept { return __ftl_contig_iter(p - n); }
-  friend constexpr __ftl_contig_iter operator+(int n, __ftl_contig_iter i) noexcept { return __ftl_contig_iter(i.p + n); }
   constexpr C& operator[](long n) const noexcept { return p[n]; }
   constexpr __ftl_contig_iter& operator+=(long n) noexcept { p += n; return *this; }
   constexpr __ftl_contig_iter& operator-=(long n) noexcept { p -= n; return *this; }
   constexpr __ftl_contig_iter operator+(long n) const noexcept { return __ftl_contig_iter(p + n); }
   constexpr __ftl_contig_iter operator-(long n) const noexcept { return __ftl_contig_iter(p - n); }
   friend constexpr __ftl_contig_iter operator+(long n, __ftl_contig_iter i) noexcept { return __ftl_contig_iter(i.p + n); }
-  constexpr C& operator[](unsigned long n) const noexcept { return p[n]; }
-  constexpr __ftl_contig_iter& operator+=(unsigned long n) noexcept { p += n; return *this; }
-  constexpr __ftl_contig_iter& operator-=(unsigned long n) noexcept { p -= n; return *this; }
-  constexpr __ftl_contig_iter operator+(unsigned long n) const noexcept { return __ftl_contig_iter(p + n); }
-  constexpr __ftl_contig_iter operator-(unsigned long n) const noexcept { return __ftl_contig_iter(p - n); }
-  friend constexpr __ftl_contig_iter operator+(unsigned long n, __ftl_contig_iter i) noexcept { return __ftl_contig_iter(i.p + n); }
   template <class I> requires(is_same_v<I, __ftl_contig_iter> || is_same_v<I, __ftl_contig_iter<__ftl_flip>>)
   friend constexpr long operator-(I a, __ftl_contig_iter b) noexcept { return a.p - b.p; }
   template <class I> requires(is_same_v<I, __ftl_contig_iter> || is_same_v<I, __ftl_contig_iter<__ftl_flip>>)
