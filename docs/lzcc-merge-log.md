@@ -347,3 +347,11 @@ The helper had exactly one caller on `devel3`, at the same site removed upstream
 - Compared the concept-shadowing helper removal: `parse_decls.cpp`, `sema_templates.cpp`, and `parser_impl.h` no longer contain the helper, while LZCC's function-wrapper template support remains present in `sema_templates.cpp`.
 - The current `devel3` versus `master` comparison is still **diverged**, with common ancestor `b4d0130` (FTLC 0.5.7). GitHub reports 3 commits on the `master` side and 113 commits on the `devel3` side relative to that ancestor. This confirms that the target branch retains its own integration history; it is not a fast-forward from the current upstream line.
 - **Verification:** This is a source/branch metadata audit only. No local checkout, compiler bootstrap, testsuite, or CI run has been completed. The merge remains an integration-in-progress, not a release-ready validation.
+
+
+### 6.25 Guarded BMI2 right-shift lowering (2026-12-31)
+
+- **Commit `0786947`:** Added the upstream `low_bits_read(const Inst*, int)` use-analysis helper to `src/arch/x64/codegen.cpp` and enabled the BMI2 `RORX` lowering for constant logical right shifts when the shifted result's upper bits are not observed.
+- The guard checks consumers of the shift result (`i`), not the source operand. This is correct: `RORX` differs from `SHR` only in the wrapped upper bits; the use analysis proves those bits are unobserved before selecting the rotate instruction.
+- The helper and emitted condition were compared against the exact upstream 0.5.10 implementation and confirmed identical. Existing LZCC-specific shift-count folding, BMI2 variable-shift handling, and flag tracking remain unchanged.
+- **Verification:** Source-level identity and use-def reasoning only. No compiler build, emitted-instruction inspection, or BMI2 runtime differential test has run; test consumers that use only low bits, and negative cases that inspect upper bits.
