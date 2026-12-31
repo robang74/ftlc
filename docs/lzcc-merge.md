@@ -954,7 +954,7 @@ Commit: `2163aabac0b13fef28c4fce946cbbe08fdb3975b`.
 
 Ported `thread_policy_set` into `src/rt/os/macos.c` and added the matching private Darwin symbol declaration in `src/rt/os/macos_sys.h`. This preserves the existing runtime/private-symbol wrapper pattern. The unrelated CoreFoundation time-zone declarations were not ported: the current `chrono.hpp` implementation still intentionally exposes UTC-only time-zone behavior and does not call those functions.
 
-Commit: `2163aabac0b13fef28c4fce946cbbe08fdb3975b`.
+Commit: `7ecd94899d8ea0a9673b6da3a3bba27eaf71006d`.
 
 
 ### Platform integration audit
@@ -986,6 +986,8 @@ The following areas still require a dedicated port/review before declaring the m
 - `2163aabac0b13fef28c4fce946cbbe08fdb3975b` — standard-library quoted overloads.
 - `c42bbb43902870e37823567524d69683cd94edb4` — standard-library checkpoint documentation.
 - `7ecd94899d8ea0a9673b6da3a3bba27eaf71006d` — Darwin thread policy wrapper.
+- `0a538d0909709f782f96d8d99df16d5d4836d01d` — function-wrapper template arguments.
+- `c3b9f798d6e03e315c5fb0f9cca3d884cc3030ff` — deferred function names and native-libc declarations.
 
 No force push was used. The protected branches remain untouched.
 
