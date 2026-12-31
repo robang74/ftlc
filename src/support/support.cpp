@@ -593,18 +593,6 @@ void stack_overflow(SrcLoc loc) {
     fatal(loc, "expressions or statements nested too deeply in this function (they exceed the compiler's stack)");
 }
 namespace {
-struct LargeStackCall {
-    int (*fn)(void*);
-    void* arg;
-    usize bytes;
-    int result;
-};
-void* large_stack_entry(void* p) {
-    LargeStackCall* c = static_cast<LargeStackCall*>(p);
-    set_stack_floor(c->bytes);
-    c->result = c->fn(c->arg);
-    return nullptr;
-}
 }
 void alternate_signal_stack() {
     stack_t ss{};
