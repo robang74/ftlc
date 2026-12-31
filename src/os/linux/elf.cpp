@@ -967,6 +967,8 @@ void write_executable_legacy(const char* path, LinkImage& img, IR::Module& m) {
             case RelocKind::TableRel32:
             case RelocKind::ImageMark:
             case RelocKind::ImageOff32:
+            case RelocKind::A64Adr21:
+            case RelocKind::A64Literal19:
             case RelocKind::A64TpSub12:
                 fatal("internal: relocation kind is unsupported by the legacy executable writer");
             case RelocKind::GotPcRel:
