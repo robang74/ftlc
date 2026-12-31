@@ -3049,6 +3049,25 @@ class FuncGen : public FuncAlloc<FuncGen> {
         return (u->op == Op::Shl || u->op == Op::Shr || u->op == Op::Sar) && u->ops[1] == n && u->ops[0] != n
             && (low & w) == w && (skip_[u->id] == Fold::BtShift || (!skip_[u->id] && bmi2_shift(u)));
     }
+
+    bool low_bits_read(const Inst* v, int bits) const {
+        return !any_of(uses_[v->id], [&](const Inst* u) {
+            Fold::Kind k = skip_[u->id];
+            if (k && k != Fold::TestImm && k != Fold::ShiftCount && k != Fold::LowBits) return true;
+            switch (u->op) {
+                case Op::And: {
+                    if (u->ops[1]->op != Op::Const || u->ops[0] != v) return true;
+                    u64 m = u->ty == Ty::I64 ? u64(u->ops[1]->imm) : u32(u->ops[1]->imm);
+                    return m >> bits != 0;
+                }
+                case Op::ZExt8: case Op::SExt8: return bits < 8;
+                case Op::ZExt16: case Op::SExt16: return bits < 16;
+                case Op::Trunc: return bits < 32;
+                case Op::Store: return u->ops[0] == v || is_fp(u->mem) || int(ty_size(u->mem)) * 8 > bits;
+                default: return true;
+            }
+        });
+    }
     bool masked_count(const Inst* c) const {
         if (skip_[c->id] == Fold::ShiftCount && c->op != Op::And) c = c->ops[0];
         return c->op == Op::And && skip_[c->id] == Fold::ShiftCount;
@@ -7214,6 +7233,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     if (i->op == Op::Rotl && n && bmi2_ && in_reg(x) && reg_of(x) != d) {
                         a_.vex_rr(3, 3, 0xF0, d, 0, reg_of(x), false, w);
                         a_.byte(u8((w ? 64 : 32) - n));
+                        return finish(i, d);
+                    }
+                    if (i->op == Op::Shr && n && bmi2_ && in_reg(x) && reg_of(x) != d
+                        && low_bits_read(i, (w ? 64 : 32) - n)) {
+                        a_.vex_rr(3, 3, 0xF0, d, 0, reg_of(x), false, w);
+                        a_.byte(n);
                         return finish(i, d);
                     }
                     move_to(d, i->ops[0]);
