@@ -876,3 +876,19 @@ The conflicts between `devel` and `lzcc` v0.5.6 are inclusive also of the previo
 - 2. merge-conflicts-devel-in-lzcc-v056.txt (yet to elaborate)
 
 Hence is seems reasonable take n.2 as reference and n.1 when how to resolve a merge is doubt and then it is required to investigate back into the code eveolution.
+
+
+## Integration progress — devel2
+
+### Checkpoint 1: x86-64 backend conflict group
+
+Committed directly to `devel2`:
+
+- `src/arch/x64/att_asm.cpp`: retained the wider FTLC control/debug-register range while validating the `cr`/`dr` register prefix, preventing unrelated identifiers from being interpreted as control registers.
+- `src/arch/x64/codegen.cpp`: retained FTLC's newer lambda-normalized code-cache key version and restored LZCC's target-ISA, optimization, stack-protector, frame-pointer and PIC inputs to the cache fingerprint.
+
+Commit: `a4010befe0722333cc262001117befa325ededf0`.
+
+The two committed file blobs were fetched back from GitHub and their SHA identifiers matched the created blobs. This is a source-level checkpoint; no compiler build or regression test has yet been run in this environment.
+
+The next groups are the AArch64/backend integration, driver, front end, IR, runtime/prelude, and build/documentation integration. The remaining conflict inventory is retained unchanged as a reference.
