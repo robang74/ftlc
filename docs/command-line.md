@@ -4,7 +4,7 @@
 ftlc [options] <file.c|file.cpp|file.o>...   # standalone static compiler
 lzcc [options] <file.c|file.cpp|file.o>...   # GCC/Clang-compatible toolchain driver
 ftlc run [options] <file> [args]...          # several files: ftlc run <files>... -- [args]...
-ftlc upgrade [<version>] [--check] [--force]  # disabled in the fork
+ftlc upgrade [<version>] [--check] [--force]  # upstream command; disabled in this fork
 ftlc help [<topic>]
 ```
 
@@ -126,11 +126,7 @@ See [diagnostics](diagnostics.md).
 
 ## Other commands
 
-```sh
-ftlc upgrade                    # install the newest release (x86-64 or arm64 Linux, macOS on Apple silicon)
-ftlc upgrade --check            # only say whether there is one
-```
-
-`ftlc upgrade <version>` installs that upstream release, newer or older. `--force` reinstalls this version,
-or installs the latest release when it is older than this one. The fork disables self-update; see the
-[fork guide](fork.md#fork-update-policy).
+The upstream FTLC command supports `upgrade` and `install`; this fork deliberately disables self-update.
+Running `ftlc upgrade` in an LZCC build reports that the compiler is maintained from the fork and does not
+replace it with an upstream binary. Install or rebuild fork revisions using the fork's release/build workflow;
+see [install](install.md) and the [fork update policy](fork.md#fork-update-policy).
