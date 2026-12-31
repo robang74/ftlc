@@ -3871,6 +3871,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
             a_.ins(vfsqrt(dbl, d, F(x, FS0)));
         } else if (lanes && (i->op == Op::FNeg || i->op == Op::FAbs)) {
             a_.ins(vfmisc(i->op == Op::FNeg ? vfneg : vfabs, dbl, d, F(x, FS0)));
+        } else if (lanes && (i->op == Op::FMinNum || i->op == Op::FMaxNum)) {
+            u32 a = F(x, FS0), b = F(i->ops[1], FS1);
+            a_.ins((i->op == Op::FMinNum ? 0x4EA0C400u : 0x4E20C400u) | dbl << 22 | b << 16 | a << 5 | d);
         } else if (lanes && (i->op == Op::FMin || i->op == Op::FMax)) {
             u32 a = F(x, FS0), b = F(i->ops[1], FS1);
             a_.ins(i->op == Op::FMin ? vf3(vfcmgt, dbl, FS2, b, a) : vf3(vfcmgt, dbl, FS2, a, b));
@@ -3899,6 +3902,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
         u32 d = D(i, S0);
         if (k == VToIntKind::Low32) a_.ins(fmov_to_gpr(0, d, x));
         else if (k == VToIntKind::Low64) a_.ins(fmov_to_gpr(1, d, x));
+        else if (k == VToIntKind::SumLanes32) a_.ins(0x4EB1B800u | x << 5 | FS0), a_.ins(fmov_to_gpr(0, d, FS0));
+        else if (k == VToIntKind::SumLanes32To64) a_.ins(0x6EB03800u | x << 5 | FS0), a_.ins(fmov_to_gpr(1, d, FS0));
         else if (k == VToIntKind::Extract) a_.ins(vumov(u32(std::countr_zero(bytes)), d, x, lane));
         else fatal("internal: a64: vector to integer kind {} in {}: no NEON form", i->imm & 255, codegen_fn);
         done(i, d);
@@ -3987,6 +3992,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 u32 d = D(i, FS0), a = F(x, FS0), b = F(i->ops[1], FS1);
                 FBin op = i->op == Op::FAdd ? FBin::Add : i->op == Op::FSub ? FBin::Sub : i->op == Op::FMul ? FBin::Mul : FBin::Div;
                 a_.ins(fbin(op, dbl_of(i->ty), d, a, b));
+                return done(i, d);
+            }
+            case Op::FMinNum:
+            case Op::FMaxNum: {
+                u32 d = D(i, FS0), a = F(x, FS0), b = F(i->ops[1], FS1);
+                a_.ins((i->op == Op::FMinNum ? 0x1E207800u : 0x1E206800u) | dbl_of(i->ty) << 22 | b << 16 | a << 5 | d);
                 return done(i, d);
             }
             case Op::FMin:
