@@ -276,7 +276,7 @@ static void plugin_attributes(LexResult& lx, usize from) {
                 continue;
             }
             u32 name = kw ? interner().intern(kw) : t[k + 2].sym;
-            LexResult::PluginAttr pa{pl, name, 0, 0, false, false, at, {}, {}, {}};
+            LexResult::PluginAttr pa{pl, name, 0, 0, false, false, at, {}, {}, {}, {}};
             usize e = k + 3;
             if (e < j && t[e].kind == Tok::LParen) {
                 for (int dd = 0; e < j; ++e) {
@@ -288,7 +288,7 @@ static void plugin_attributes(LexResult& lx, usize from) {
             k = e;
             bool known = false;
             String names;
-            for (const auto* list : {&pl->derives, &pl->attributes, &pl->collects})
+            for (const auto* list : {&pl->derives, &pl->transforms, &pl->attributes, &pl->collects})
                 for (const char* dn : *list)
                     if (dn) {
                         known |= interner().name(name) == dn;
@@ -349,6 +349,9 @@ static void plugin_attributes(LexResult& lx, usize from) {
             }
             for (const Open& o : scopes)
                 if (o.kind == Scope::Class) pa.outer.push_back(o.name);
+            if (!out.empty() && decl_start < out.size()) pa.src_begin = out[decl_start].loc();
+            else if (after < t.size()) pa.src_begin = t[after].loc();
+            if (end > 0 && end <= t.size()) pa.src_end = t[end - 1].loc();
             usize n = lx.plugin_attrs.size();
             lx.plugin_attrs.push_back(std::move(pa));
             auto m = marker(at, n);
