@@ -1375,6 +1375,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     } else if (u->ops[0] == l && u->op == Op::And && zext_mask_bytes(u)) {
                         ok = true;
                     }
+                } else if (is_carry_arith(u->op) && u->ty == l->ty && u->ops[0] != u->ops[1]
+                           && (u->ops.size() < 3 || u->ops[2] != l)) {
+                    if (u->op == Op::AddC && u->ops[0] == l && !skip_[u->ops[1]->id]) swap_operands(u);
+                    ok = u->ops[1] == l && skip_[u->ops[0]->id] != Fold::LoadOperand;
                 } else if ((is_compare(u->op) && u->op < Op::FEq && skip_[u->id] == Fold::Fused && !carry_fused_[u->id]
                             && cmp_user)
                            || cmp_here) {
@@ -1793,7 +1797,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     (b(Op::Add) | b(Op::Sub) | b(Op::Mul) | b(Op::And) | b(Op::Or) | b(Op::Xor) | b(Op::Shl) | b(Op::Sar) \
      | b(Op::Shr) | b(Op::Neg) | b(Op::Not) | b(Op::FAdd) | b(Op::FSub) | b(Op::FMul) | b(Op::FDiv) | b(Op::FMin) \
      | b(Op::FMax) | b(Op::Bswap) | b(Op::FNeg) | b(Op::FAbs) | b(Op::VLane) | b(Op::Copy) | b(Op::SExt) \
-     | b(Op::ZExt) | b(Op::Trunc))
+     | b(Op::ZExt) | b(Op::Trunc) | b(Op::AddC) | b(Op::SubB))
         return op_in(op, FTL_TWO(op_bit_lo), FTL_TWO(op_bit_hi));
 #undef FTL_TWO
     }
@@ -1872,13 +1876,23 @@ class FuncGen : public FuncAlloc<FuncGen> {
             }
             if (iv.fixed_hint >= 0 && y && (i->ty == Ty::I64 || i->ty == Ty::I32)
                 && ((i->op == Op::Add && (is_imm32(y) || !skip_[y->id]))
-                    || (i->op == Op::Sub && is_imm32(y) && y->imm != INT32_MIN)))
+                    || (i->op == Op::Sub && is_imm32(y) && y->imm != INT32_MIN) || (i->op == Op::Mul && is_imm32(y))
+                    || (i->op == Op::Shl && is_imm32(y) && y->imm >= 1 && y->imm <= 3) || bmi2_shift(i)
+                    || (i->op == Op::And
+                        && (zext_mask_bytes(i) || skip_[y->id] == Fold::AndnNot || skip_[y->id] == Fold::BlsOperand
+                            || skip_[y->id] == Fold::BzhiMask))))
                 iv.fixed_first = true;
         }
         if ((i->op == Op::Sub || i->op == Op::FSub || i->op == Op::FDiv || i->op == Op::Shl
              || i->op == Op::Shr || i->op == Op::Sar)
             && i->ops.size() == 2 && !skip_[i->ops[1]->id] && i->ops[0] != i->ops[1])
             iv.avoid = i->ops[1]->id;
+        if (i->op == Op::SubB && !skip_[i->ops[1]->id] && i->ops[0] != i->ops[1]) {
+            iv.avoid = i->ops[1]->id;
+        } else if (is_carry_arith(i->op) && b->insts[k + 1]->op == Op::Carry) {
+            for (const Inst* u : uses_[b->insts[k + 1]->id])
+                if (u->op == Op::Phi && !skip_[u->id]) iv.avoid = u->id, iv.avoid_soft = true;
+        }
         if (opt_ && (is_int_compare(i->op) || i->op == Op::Select)) compare_avoids(i, iv);
         if (i->op == Op::VOp) fma_hints(i, iv);
         if (i->op == Op::VMem && i->ops.size() == 4 && i->ty != Ty::None && !skip_[i->ops[2]->id])
@@ -2076,6 +2090,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     if (counts_only(y, ~0ull)) skip_[y->id] = Fold::ShiftCount;
                     else if (y->op == Op::ZExt && zero_upper(y->ops[0])
                              && std::all_of(uses_[y->id].begin(), uses_[y->id].end(), [&](const Inst* u) {
+                                    if (skip_[u->id] == Fold::ScaledIndex && u->ops[0] == y)
+                                        return all_folded_index_uses(u);
+                                    if (reads_wide_in_place(u, y)) return true;
                                     return u->op == Op::Add && skip_[u->id] == Fold::Address && u->ops[1] == y
                                         && u->ops[0] != y;
                                 }))
@@ -2198,6 +2215,15 @@ class FuncGen : public FuncAlloc<FuncGen> {
         for (Inst* u : uses_[y->id])
             if (u->op != Op::Add || skip_[u->id] != Fold::Address || u->ops[1] != y || u->ops[0] == y) return false;
         return true;
+    }
+    bool reads_wide_in_place(const Inst* u, const Inst* y) const {
+        if (uses_[y->ops[0]->id].size() < 2 || skip_[u->id] || carry_fused_[u->id] || u->ops.size() != 2
+            || u->ops[0] == u->ops[1])
+            return false;
+        if (is_int_compare(u->op)) return true;
+        return (u->op == Op::Add || ((u->op == Op::Sub || u->op == Op::And || u->op == Op::Or || u->op == Op::Xor)
+                                     && u->ops[1] == y && !u->ops[0]->is_const()))
+            && u->ty == Ty::I64;
     }
 
     bool folded(usize id) const { return skip_[id] != Fold::None; }
@@ -5044,7 +5070,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 && (!v->ops[1]->is_const() || !v->ops[2]->is_const() || is_compare(v->ops[0]->op));
         }
         return v->ty == Ty::I32 && skip_[v->id] == Fold::None && !shares_slot_rmw32(v)
-            && (v->op == Op::Load || v->op == Op::And || v->op == Op::Or || v->op == Op::Xor || v->op == Op::Shr
+            && (v->op == Op::Load || is_carry_arith(v->op) || v->op == Op::Carry || v->op == Op::And || v->op == Op::Or || v->op == Op::Xor || v->op == Op::Shr
                 || v->op == Op::Add || v->op == Op::Sub || v->op == Op::Mul || v->op == Op::Shl
                 || v->op == Op::Sar || (v->op == Op::Bitcast && is_xmm_ty(v->ops[0]->ty))
                 || v->op == Op::VToInt || v->op == Op::ZExt8 || v->op == Op::ZExt16 || v->op == Op::SExt8
@@ -5415,6 +5441,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (need.empty() || (def_slots && any_split_))
             need = blocks_needing_frame(true);
         if (!wrap_regions(need, in, roots)) {
+            any_def_slot_ = def_slots;
+            return;
+        }
+        if (any_of(roots, [&](const Block* r) { return carry_in(r); })) {
             any_def_slot_ = def_slots;
             return;
         }
