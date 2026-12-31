@@ -1059,11 +1059,18 @@ Commit: `32aa7e6d0e8980e6a4a9445c994d394b12bfb446`.
 
 Ported the Darwin host-library selection logic while preserving the current Mach-O relocation and object-file layout. The linker now includes explicitly requested dylibs, resolves default host imports against the matching host-prefix module, supports loader-lookup (`*`) and raw-symbol (`*raw`) imports using the special dyld ordinal, and emits the corresponding bind opcodes and symbol ordinals. Non-call relocations that also carry a function pointer are no longer incorrectly treated as global/string references. The implementation uses the existing `macos_dylibs` configuration and does not change other platform linkers.
 
-Commit: pending.
+Commit: `32aa7e6d0e8980e6a4a9445c994d394b12bfb446`.
 
 
 ### Checkpoint 19: Darwin backtrace symbol ownership
 
 Hardened `backtrace_symbols` by validating its inputs, checking allocation-size overflow, copying the system-owned symbol strings into one FTLC-allocated block, and always releasing the Darwin-owned source list. This ensures the returned pointer array and strings can be released with the runtime's normal `free()` without depending on allocator compatibility between libSystem and FTLC. Other Darwin signal and pthread implementations were retained.
+
+Commit: `9c33600927ec5412a78a05432ed0129d27085a47`.
+
+
+### Checkpoint 20: OpenRead aggregate initializer
+
+Fixed the compile error in `src/front/preprocess.cpp`: the `OpenRead` structure in `devel2` includes the additional `unsure` set, so its aggregate initializer now supplies seven empty container initializers before the scalar read metadata. Confirmed this is the only `open_reads.push_back` aggregate initializer in the file. The default-initialized `state_from` and `was` members remain unchanged.
 
 Commit: pending.

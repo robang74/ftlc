@@ -6517,7 +6517,7 @@ struct Preprocessor {
         unit_reads.insert(n);
         if (!open_reads.empty()) read_log.push_back({read_guard_sym[n], n, 3, {}});
         if (!open_reads.empty() && c == 0) read_nested[open_reads.back().n].push_back(n);
-        open_reads.push_back({{}, {}, {}, {}, {}, {}, n, u32(read_log.size()), frames.size() + 1, c, include_ctx, true, next_counter});
+        open_reads.push_back({{}, {}, {}, {}, {}, {}, {}, n, u32(read_log.size()), frames.size() + 1, c, include_ctx, true, next_counter});
         open_reads.back().state_from = file_state_of(file) == 1 ? ~usize{0} : dst->size();
         if (file_state_of(file) == 2
             && none_of(open_reads, [&](const OpenRead& r) { return file_state[read_file[r.n]] == 3; }))
