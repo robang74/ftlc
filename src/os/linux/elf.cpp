@@ -602,6 +602,10 @@ void write_executable_static(const char* path, LinkImage& img, IR::Module& m) {
                 patch_i32(r.at, i64(image_base + text_off + u64(pos)), "text");
                 break;
             }
+            case RelocKind::GotPcRel:
+            case RelocKind::GotTpOff:
+            case RelocKind::TlsGd:
+                fatal("internal: GOT/TLS relocation is unsupported by the static executable writer");
             case RelocKind::Abs32Code:
                 if (img.pie)
                     fatal("an asm block uses the absolute address of a label, which -pie does not allow: make it rip-relative or "
@@ -943,6 +947,12 @@ void write_executable_legacy(const char* path, LinkImage& img, IR::Module& m) {
                 patch_i32(r.at, i64(image_base + text_off + u64(pos)), "text");
                 break;
             }
+            case RelocKind::FuncTable64:
+            case RelocKind::TableRel32:
+            case RelocKind::ImageMark:
+            case RelocKind::ImageOff32:
+            case RelocKind::A64TpSub12:
+                fatal("internal: relocation kind is unsupported by the legacy executable writer");
             case RelocKind::GotPcRel:
             case RelocKind::GotTpOff:
             case RelocKind::TlsGd:

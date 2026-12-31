@@ -1857,7 +1857,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool var_template_decl(TemplateDef* td);
     bool member_var_template_def(TemplateDef* td);
     TemplateDef* extern_var_template(const TemplateDef* td) const;
-    bool earlier_unit_template(const TemplateDef* td);
+    bool earlier_unit_template(const TemplateDef* td) const;
     bool base_pack_pattern(Vec<Type*>& bases);
     Expr* var_template_ref(TemplateDef* td, SrcLoc loc);
     TemplateDef* member_var_template_ooc(TemplateDef* td, usize* init);
