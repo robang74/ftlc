@@ -68,7 +68,7 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
       TAG: ${{ needs.check.outputs.tag }}
-      FLAGS: -std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter -Wno-padded
+      FLAGS: -std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter -Wno-padding
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,20 +99,20 @@ jobs:
       - name: Generated sources
         run: |
           mkdir -p build/gen
-          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 -Wno-padded src/tools/mkembed.cpp -o build/mkembed.new; }; then
-            g++-14 -std=c++23 -O2 -Wno-padded src/tools/mkembed.cpp -o build/mkembed.new
+          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 -Wno-padding src/tools/mkembed.cpp -o build/mkembed.new; }; then
+            g++-14 -std=c++23 -O2 -Wno-padding src/tools/mkembed.cpp -o build/mkembed.new
           fi
           mv build/mkembed.new build/mkembed
           build/mkembed src build/gen
-          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 -Wno-padded -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; }; then
-            g++-14 -std=c++23 -O1 -Wno-padded -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new
+          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 -Wno-padding -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; }; then
+            g++-14 -std=c++23 -O1 -Wno-padding -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new
           fi
           mv build/mkimage.new build/mkimage
           build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
       - name: Stage 1
         run: |
           if ! { test -x seed/ftlc && seed/ftlc $FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; }; then
-            g++-14 -std=c++23 -O0 -w -Wno-padded -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
+            g++-14 -std=c++23 -O0 -w -Wno-padding -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
             build/stage0 $FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
           fi
       # Stage 1 compiles src/tools/train/ at -O0 and -O3 and records the runtime's code; stages 2 and 3 carry it.
@@ -122,7 +122,7 @@ jobs:
           for f in src/tools/train/*.c src/tools/train/*.cpp; do
             for o in -O0 -O3; do
               n=$((n + 1)) && mkdir -p "build/rtmemo/$n"
-              (cd build/rtmemo && FTLC_RTMEMO_RECORD="$PWD/$n" FTLC_NOCACHE=1 ../stage1 $o -Wno-padded "../../$f" -o /dev/null)
+              (cd build/rtmemo && FTLC_RTMEMO_RECORD="$PWD/$n" FTLC_NOCACHE=1 ../stage1 $o -Wno-padding "../../$f" -o /dev/null)
             done
           done
           build/mkembed --rtmemo build/rtmemo build/gen
