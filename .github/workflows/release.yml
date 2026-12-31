@@ -34,10 +34,10 @@ jobs:
         env:
           TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
-          version="${TAG:-$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)}"
+          version="$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)"
           test -n "$version"
           tag="${TAG:-v$version}"
-          if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ]; then
+          if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ] && [ "$tag" != "z$version" ]; then
             echo "::error::tag '$tag' does not match src/version.h ('$version')"
             exit 1
           fi
