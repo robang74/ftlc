@@ -421,6 +421,9 @@ void Parser::index_overloads(Func* head, Func* last) {
 void Parser::set_defaults(Func* f, Vec<Var*>& params) {
     if (params.size() < f->hidden) return;
     usize n = params.size() - f->hidden;
+    if (f->param_names.size() != n) f->param_names.resize(n, 0);
+    for (usize i = 0; i < n; ++i)
+        if (!f->param_names[i] && params[f->hidden + i]) f->param_names[i] = params[f->hidden + i]->name;
     if (f->defaults.empty() && none_of(params.begin() + f->hidden, params.end(), &Var::dflt_pos))
         return;
     if (f->defaults.size() < n) f->defaults.resize(n, 0);
@@ -784,6 +787,8 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                     if (!in_tu_main(loc)) tu_hdr_redeclared_.insert(f);
                     note_fn_view(f, name, loc);
                 }
+                if (!lx_.asm_labels.empty())
+                    if (u32 label = asm_label(name, loc)) prog_.asm_names[f] = label;
                 return f;
             }
         chain = &head->next_overload;
@@ -818,6 +823,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
     f->hides_rt = lib_set;
     if (!lx_.asm_labels.empty() || f->extern_c || (unit_langs_ && f->c_linkage == 1)) [[unlikely]] {
         u32 label = asm_label(name, loc);
+        if (label) prog_.asm_names[f] = label;
         if (u32 sym = label ? label : depth() == 0 && !decl_internal_ && (f->extern_c || !cxx()) ? name : 0) {
             auto [it, fresh] = asm_symbol_funcs_.try_emplace(sym, f);
             if (Func* o = it->second; !fresh && f->extern_c && o->extern_c && o->name == f->name && !same_signature(o->ty, f->ty)
@@ -3196,6 +3202,18 @@ Expr* Parser::call_func(Func* f, Vec<Expr*> args, SrcLoc loc, bool obj_first) {
         && interner().name(f->name) == "__builtin_isinf_sign") {
         if (Type* t = rvalue(args[0])->ty; !is_ld(t)) return sf_call(t, "isinf_sign", std::move(args), loc);
         f = rt(HookId::rt_x87_isinf_sign);
+    }
+    if (StringView fname = interner().name(f->name); fname.contains("define_static_string")) {
+        if (!args.empty()) {
+            String value;
+            if (const_eval_string(args[0], value)) return decay(str_literal(value, loc));
+        }
+    }
+    if (StringView fname = interner().name(f->name); fname.contains("define_static_array")) {
+        Type* elem = nullptr;
+        Vec<u64> elems;
+        if (!args.empty() && meta_static_range(args[0], elem, elems) && elem)
+            return make_static_array(elem, elems, loc);
     }
     if (!decltype_depth_) complete_grown(f->ty->base);
     if (!f->ty->params.empty() && !decltype_depth_) complete_grown(f->ty->params[0]);
@@ -5580,6 +5598,165 @@ Expr* Parser::user_conversion(Expr* e, Type* to, bool direct) {
     Func* best = unambiguous_conversion(e, to, direct);
     if (best) check_func_access(e->ty, best, e->loc);
     return best ? cast(conversion_call(best, e, e->loc), to) : nullptr;
+}
+
+
+bool Parser::meta_static_range(Expr* e, Type*& elem, Vec<u64>& out) {
+    while (e && e->kind == ExprKind::Cast) e = e->a;
+    if (!e) return false;
+    Type* t = e->ty;
+    while (t && t->kind == TypeKind::Ref) t = t->base;
+    if (t) t = Types::unqual(t);
+    if (!t) return false;
+    auto scalar_read = [&](const Type* ft, const Vec<u8>& bytes, usize off, u64* val) -> bool {
+        if (!ft || !(ft->is_integer() || ft->kind == TypeKind::Ptr || ft->is_enum) || off + ft->size > bytes.size()) return false;
+        u64 v = 0;
+        std::memcpy(&v, bytes.data() + off, min<usize>(ft->size, 8));
+        *val = v;
+        return true;
+    };
+    auto decode_scalars = [&](Type* et, const Vec<u8>& bytes, usize base, u64 n) -> bool {
+        if (!et) return false;
+        elem = Types::unqual(et);
+        usize es = elem->size;
+        if (!es || n > 4096 || !(elem->is_integer() || elem->kind == TypeKind::Ptr || elem->is_enum)) return false;
+        for (u64 i = 0; i < n; ++i) {
+            u64 v = 0;
+            if (!scalar_read(elem, bytes, base + i * es, &v)) return false;
+            out.push_back(v);
+        }
+        return true;
+    };
+    auto decode_array = [&](Type* at, const Vec<u8>& bytes, usize base, u64 n) -> bool {
+        if (!at || at->kind != TypeKind::Array || !at->base || at->count < 0) return false;
+        u64 avail = u64(at->count);
+        if (n == u64(-1) || n > avail) n = avail;
+        return decode_scalars(at->base, bytes, base, n);
+    };
+    if (t->kind == TypeKind::Array) {
+        Vec<u8> bytes;
+        if (e->kind == ExprKind::Var && e->var && e->var->const_agg && !e->var->data().empty())
+            bytes.assign(e->var->data().begin(), e->var->data().end());
+        else if (!const_eval_data(e, t, bytes)) return false;
+        return decode_array(t, bytes, 0, u64(-1));
+    }
+    if (t->is_struct() && t->sd) {
+        if (!t->sd->complete && t->sd->lazy) complete_lazy(t);
+        // Plain aggregate ranges (std::array, fixed-capacity lists, structs wrapping an array).
+        Type* dyn_elem = nullptr;
+        for (const auto& [sym, a] : t->sd->bindings)
+            if (a.ty) {
+                Type* bt = Types::unqual(a.ty);
+                if (bt && !is_dependent(bt) && bt->kind != TypeKind::Void && bt != t) { dyn_elem = bt; break; }
+            }
+        if (!dyn_elem)
+            if (Type* vt = t->sd->nested_named(interner().intern("value_type"))) dyn_elem = Types::unqual(vt);
+        Vec<u8> bytes;
+        if (const_eval_data(e, t, bytes)) {
+            Type* arr = nullptr;
+            usize off = 0;
+            auto find_arr = [&](auto& self, Type* st, usize base) -> bool {
+                if (!st) return false;
+                if (st->kind == TypeKind::Array) { arr = st; off = base; return true; }
+                if (st->is_struct() && st->sd) {
+                    if (!st->sd->complete) complete_lazy(st);
+                    for (const Field& f : st->sd->fields)
+                        if (f.ty && self(self, f.ty, base + f.offset)) return true;
+                }
+                return false;
+            };
+            if (find_arr(find_arr, t, 0)) {
+                u64 n = arr->count < 0 ? 0 : u64(arr->count);
+                for (const Field& f : t->sd->fields)
+                    if (f.ty && f.ty->is_integer() && f.ty->size <= 8) {
+                        u64 c = 0;
+                        if (scalar_read(f.ty, bytes, f.offset, &c) && c <= n) { n = c; break; }
+                    }
+                bool ok = decode_array(arr, bytes, off, n);
+                if (ok && dyn_elem) elem = dyn_elem;
+                if (ok) return true;
+            }
+        }
+    }
+    if (t->is_vector()) return meta_vector_range(e, t, elem, out);
+    // Any random-access constexpr range exposing size() and operator[].
+    if (t->is_struct() && t->sd) {
+        u32 ss = interner().intern("size"), os = interner().intern("operator[]");
+        Vec<Func*> m;
+        collect_methods(t, ss, m);
+        bool has_size = !m.empty();
+        m.clear();
+        collect_methods(t, os, m);
+        bool has_sub = !m.empty();
+        if (has_size && has_sub) {
+            Vec<Expr*> no_args;
+            Expr* sz = method_call(e, ss, no_args, e->loc);
+            i64 n = 0;
+            if (sz && const_eval(sz, &n) && n >= 0 && n <= 4096) {
+                Vec<u64> vals;
+                bool ok = true;
+                for (i64 i = 0; i < n && ok; ++i) {
+                    Vec<Expr*> idx{int_lit(i, long_type, e->loc)};
+                    Expr* ex = method_call(e, os, idx, e->loc);
+                    i64 v = 0;
+                    if (!ex || !const_eval(ex, &v)) ok = false;
+                    else vals.push_back(u64(v));
+                }
+                if (ok) {
+                    // Element type comes from the range's value_type or first type template argument.
+                    if (Type* vt = t->sd->nested_named(interner().intern("value_type"))) elem = Types::unqual(vt);
+                    if (!elem)
+                        for (const auto& [sym, a] : t->sd->bindings)
+                            if (a.ty) {
+                                Type* bt = Types::unqual(a.ty);
+                                if (bt && !is_dependent(bt) && bt->kind != TypeKind::Void && bt != t) { elem = bt; break; }
+                            }
+                    if (!elem) elem = Types::unqual(ulong_type);
+                    out.insert(out.end(), vals.begin(), vals.end());
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+Expr* Parser::make_static_array(Type* elem, const Vec<u64>& elems, SrcLoc loc) {
+    if (!elem) fatal(loc, "define_static_array could not determine the element type");
+    const Entry* ae = lookup_q(-2, interner().intern("array"));
+    TemplateDef* td = ae && ae->kind == EntryKind::Template ? static_cast<TemplateDef*>(ae->p) : named_template("array");
+    if (!td) fatal(loc, "std::define_static_array requires <array>");
+    TArg ta;
+    ta.ty = Types::unqual(elem);
+    TArg na;
+    na.vty = Types::unqual(ulong_type);
+    na.value = i64(elems.size());
+    Type* at = instantiate_class(td, {ta, na});
+    if (!at || !at->is_struct()) fatal(loc, "failed to instantiate std::array for define_static_array");
+    complete_lazy(at);
+    Type* arr_ty = nullptr;
+    u32 arr_off = 0;
+    for (const Field& f : at->sd->fields)
+        if (f.ty && f.ty->kind == TypeKind::Array) { arr_ty = f.ty; arr_off = f.offset; break; }
+    if (!arr_ty) fatal(loc, "std::array has no element storage");
+    Var* g = arena().make<Var>();
+    g->name = interner().intern("__ftl_meta_static_array_" + std::to_string(meta_range_seq_++));
+    g->ty = at;
+    g->loc = loc;
+    g->global = true;
+    g->is_const = true;
+    g->has_init = true;
+    g->const_agg = true;
+    g->data().assign(at->size, 0);
+    usize es = Types::unqual(elem)->size;
+    for (usize i = 0; i < elems.size(); ++i) {
+        usize off = arr_off + i * es;
+        if (off + es > g->data().size()) fatal(loc, "define_static_array element storage overflow");
+        u64 v = elems[i];
+        if (es <= 8) std::memcpy(g->data().data() + off, &v, es);
+    }
+    prog_.globals.push_back(g);
+    return var_ref(g, loc);
 }
 
 }

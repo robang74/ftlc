@@ -1052,7 +1052,7 @@ Commit: `b0e90fd080cc0f90df638ee6609c2a7ec1c4ba05`.
 
 Extended `lower_host_names` to accept aggregate/by-value-reference and function-pointer types only when the C ABI is enabled, and to validate nested function-pointer signatures before exposing them across the host boundary. Native-object variadic exports/imports are rejected unless the C variadic ABI path is active. Replaced the previous AArch64 stack-size shortcut with the LZCC Darwin slot/alignment accounting. Preserved `devel2`'s narrower-pointer import/export conversions and its existing wrapper strategy for non-C-ABI exports.
 
-Commit: `32aa7e6d0e8980e6a4a9445c994d394b12bfb446`.
+Commit: `a150373246bc8686eeee237c14b619f8ccb7412b`.
 
 
 ### Checkpoint 18: Mach-O host library and raw-symbol imports
@@ -1072,5 +1072,16 @@ Commit: `9c33600927ec5412a78a05432ed0129d27085a47`.
 ### Checkpoint 20: OpenRead aggregate initializer
 
 Fixed the compile error in `src/front/preprocess.cpp`: the `OpenRead` structure in `devel2` includes the additional `unsure` set, so its aggregate initializer now supplies seven empty container initializers before the scalar read metadata. Confirmed this is the only `open_reads.push_back` aggregate initializer in the file. The default-initialized `state_from` and `was` members remain unchanged.
+
+Commit: `36a49e5a24ec666885515c667edcf7d8be37c434`.
+
+
+### Checkpoint 21: translation-unit and lazy-instantiation audit
+
+The newer `devel2` translation-unit logic was retained instead of replacing it with the older LZCC implementation. It queues both address-evaluated and externally address-used lazy functions, batches lazy draining, revisits newly discovered virtual methods, and reaches a fixed point across static destructors and referenced lazy functions. It also preserves per-translation-unit header-static copies, ODR body comparison, and translation-unit visibility tracking. The LZCC path's immediate per-function draining and narrower `addr_evaluated` checks would regress these cases; no code rollback was made for this area.
+
+### Checkpoint 22: static-range materialization and declaration metadata
+
+Ported the LZCC compile-time `define_static_string` and `define_static_array` call hooks, the scalar/aggregate static-range decoder, and conversion of decoded values into a compiler-owned `std::array` global. The existing `devel2` vector-range decoder and parser declarations were reused. Also populated `Func::param_names` during declaration processing and populated `Program::asm_names` for explicitly labeled functions on both first declaration and compatible redeclaration paths; the Darwin driver already consumes this map for raw-symbol host imports.
 
 Commit: pending.
