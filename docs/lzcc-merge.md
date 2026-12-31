@@ -919,11 +919,11 @@ No additional driver source commit was necessary in this pass. The LZCC and `dev
 
 Updated `src/ir/host_names.cpp` so functions already lowered with the C ABI are exported directly instead of being wrapped in the FTLC-to-host ABI adapter. Non-C-ABI exports retain the existing wrapper path, including AArch64 argument widening/narrowing behavior; host-import pointer narrowing is unchanged. This ports the relevant LZCC export distinction without replacing FTLC's newer host-import and pointer handling.
 
-Commit: pending.
+Commit: `41a7bf957306db2896b5d1a06a89da92a549239f`.
 
 
 ### Checkpoint 5: plugin transform attribute metadata
 
 Updated `src/plugin/derive.cpp` to recognize registered plugin transform names during attribute validation and to populate the declaration source span (`src_begin` / `src_end`) already consumed by `src/plugin/view.cpp`. Retained the newer `devel2` deleted-attribute state and plugin ownership field; no rollback to the older LZCC plugin-attribute layout.
 
-Commit: pending.
+Commit: `06b7d0177ac927c5e68071f60a4140deeecd810d`.
