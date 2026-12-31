@@ -79,13 +79,13 @@ jobs:
         env:
           TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
-          version="${TAG:-$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)}"
+          version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
           test -n "$version"
-          tag="$version"
-          test "$tag" = "$version" -o "$tag" = "v$version" || {
-            echo "::error::tag '$TAG' does not match src/version.h ('$version')"
+          tag="${TAG:-v$version}"
+          if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ]; then
+            echo "::error::tag '$tag' does not match src/version.h ('$version')"
             exit 1
-          }
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Seed (the previous release's compiler)
