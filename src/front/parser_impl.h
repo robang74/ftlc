@@ -2245,7 +2245,6 @@ class Parser : TokenCursor, ParseState, SoftState {
     UnorderedMap<String, u8> concept_cache_;
     void add_concept(u32 sym, ConceptDef* cd);
     ConceptDef* concept_named(u32 sym, usize k) const;
-    bool concept_hides_outer(u32 sym) const;
     int closure_concept(const TemplateDef* td, const Vec<TArg>& args);
     static u8 cv_through(Type* t) { return u8(ref_cv(t) | unref(t)->cv); }
     int closure_accepts(Type* callee, ListRef<Type*> args, bool pred);
