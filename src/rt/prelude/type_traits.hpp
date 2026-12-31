@@ -26,8 +26,14 @@ struct __ftl_quoted {
 struct __ftl_quoted_in : __ftl_quoted {
   string* target;
 };
-inline __ftl_quoted quoted(const string& s, char delim = '"', char esc = '\\') { return __ftl_quoted{s, delim, esc}; }
-inline __ftl_quoted_in quoted(string& s, char delim = '"', char esc = '\\') { return __ftl_quoted_in{{s, delim, esc}, &s}; }
+template <class S> requires is_base_of_v<string, S> __ftl_quoted quoted(const S& s, char delim = '"', char esc = '\\') {
+  return __ftl_quoted{s, delim, esc};
+}
+template <class S> requires(is_base_of_v<string, S> && !is_const_v<S>)
+__ftl_quoted_in quoted(S& s, char delim = '"', char esc = '\\') { return __ftl_quoted_in{{s, delim, esc}, &s}; }
+template <class C> requires(is_same_v<C, char>) __ftl_quoted quoted(const C* s, char delim = '"', char esc = '\\') {
+  return __ftl_quoted{s, delim, esc};
+}
 template <class SV> requires(is_same_v<SV, string_view>) __ftl_quoted quoted(SV s, char delim = '"', char esc = '\\') {
   return __ftl_quoted{string(s.data(), s.size()), delim, esc};
 }
