@@ -402,3 +402,12 @@ The remaining work recorded by this log and the preceding integration checkpoint
 7. **Documentation and release policy:** decide whether upstream FTL TS and source archives are intentionally excluded from LZCC releases, and document only capabilities actually available in both compiler personalities.
 
 This queue is consolidated from the earlier "Remaining Work Before Complete" section and the later per-checkpoint verification notes. It is intentionally not a claim that the items above have been newly tested or completed.
+
+
+### 6.30 Actions status after the header repair (2026-12-31)
+
+- The latest two `release.yml` dispatch runs on `devel3` are runs **#36** (`53007846503`, head `52639eef`) and **#35** (`53002076293`, head `a697fd4f`); both completed with failure before the `glibc_bridge.h` restoration commit.
+- The current branch head is **`853e4d8c`**, after both the source repair and the documentation checkpoints. Neither existing failed run tests this head.
+- This branch's `release.yml` is configured for tag pushes and manual `workflow_dispatch`, not ordinary branch pushes. The source fix therefore needs a fresh manual release-workflow dispatch against the current `devel3` head to verify Stage 1 and continue through the bootstrap.
+- The earlier failed runs must not be rerun as-is: rerunning them would rebuild their original pre-fix commits and reproduce the missing-header failure.
+- **Status:** correction committed and source-verified; post-fix compiler/CI verification remains pending.
