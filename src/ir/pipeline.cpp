@@ -458,7 +458,6 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
             simplify(g);
             fold_constant_branches(g);
         };
-        const bool small = m.optimize_size || (f.attrs & FnAttr::Cold);
         bool full = false;
         if (int unrolled = level < 3 || (loops && (f.attrs & FnAttr::Cold)) ? 0
                 : loops ? unroll_loops(f, fold_copies) : GATED(false, unroll_loops(f, fold_copies))) {
