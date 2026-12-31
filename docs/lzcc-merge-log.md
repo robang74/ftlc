@@ -317,3 +317,11 @@ The LZCC runtime-forwarding profile remains separate: it forwards selected symbo
 - The change is guarded by `bmi_`; it does not affect non-BMI1 targets. LZCC's existing `BlsOperand` representation and emitter were already present and are reused.
 - Runtime manifest audit: every source file still listed in `src/rt/runtime/order.txt` was fetched successfully in batches; the target-specific `src/rt/arch/x64.c`, `src/rt/os/linux_sys.h`, and `src/rt/os/linux.c` also exist. No additional missing runtime source was found after removing the incomplete loader entries.
 - **Verification:** The helper and guard were compared against upstream 0.5.10 and inserted at the corresponding x86-64 codegen point; all manifest file existence checks succeeded. No build, assembly inspection, or BMI1 runtime test has run.
+
+
+### 6.22 Track the opened file identity for `#embed` cache correctness (2026-12-31)
+
+- **Commit `1d0b853`:** Updated the `#embed` reader in `src/front/preprocess.cpp` to call `fstat(fileno(f), &opened)` after opening the file, derive a `Track::read_stamp(opened)`, and pass that stamp to `Track::read(path, bytes, stamp)`.
+- This matches the upstream 0.5.10 cache-tracking fix. It records the identity/metadata of the file actually read, rather than relying only on a pre-open path `stat()` and content digest; this makes cache validation robust to link retargeting and path replacement races during `#embed`.
+- The existing file-reading, `limit()`, and token-emission logic is unchanged.
+- **Verification:** Compared the exact upstream patch and added it at the matching `#embed` call site. No build or cache regression tests have run; validate symlink replacement, hard-link identity changes, and ordinary `#embed` with and without `limit()`.
