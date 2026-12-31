@@ -212,3 +212,12 @@ No code change is implied by this inventory. Each item requires source-level sem
 - Both implementations were compared with upstream 0.5.10 and found byte-identical in their respective source files (`src/ir/memory.cpp` and `src/ir/ifconvert.cpp`). The gap was their declarations/dispatch, not their algorithms.
 - The target guard for conversion clamping is preserved: it runs only when `target_has_neon`, as upstream intends.
 - **Verification:** Source-level identity, declaration and pipeline-order inspection only. No compiler build or architecture regression tests have run. Validate local-allocation widening and AArch64 vector conversion cases, including no-change cases and repeated cleanup.
+
+
+### 6.11 Remove artificial child-interval caps in the allocator (2026-12-31)
+
+- **Commit `103498d`:** Removed the `max_children = 4096` early exits from loop-region and cold-region splitting in `src/backend/funcalloc.h`, and removed the `skip_dormant` shortcut for functions with more than 64 loop headers.
+- This matches the upstream 0.5.10 change. The effect is to allow the allocator to split/promote additional live-range children in large functions instead of silently abandoning region processing at fixed thresholds.
+- The surrounding LZCC changes to per-call clobber masks, kept argument registers, call-frequency weighting, frame splitting and allocation constraints were retained. No upstream allocator file replacement was performed.
+- The change removes heuristic work limits; it does not change the register-class or ABI model. It may increase allocator time/memory on very large or deeply nested functions, so stress testing remains necessary.
+- **Verification:** The remaining allocator diff against upstream was checked; `src/backend/regalloc.cpp` and `src/backend/regalloc.h` are already blob-identical to upstream 0.5.10. No build, compile-time benchmark, or codegen regression test has run yet.
