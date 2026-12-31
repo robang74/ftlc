@@ -675,3 +675,12 @@ Integration is considered complete only when each current upstream code/release 
 - **Commit `3a96934`:** Restored the existing `BlsOperand` AND/XOR code-generation branch in `src/arch/x64/codegen.cpp`. During the EFLAGS-preservation edit, a temporary placeholder had been inserted in place of that original branch. The placeholder is removed and the original BLS instruction selection, `finish()`, and AND zero-flag tracking are restored.
 - This was an editing mistake, not an upstream integration change. The correction is kept as its own commit so the transient broken state remains visible and the repair is explicit.
 - **Verification:** re-fetched the current file and confirmed the placeholder text is absent and the original BLS branch is present. No compiler build has been run.
+
+
+### 6.44 Restore the upstream full-unroll gate for AArch64 record vectorization (2026-12-31)
+
+- **Commit 1:** Declared `vectorize_records(Function&)` in `src/ir/passes.h`; the implementation is in `src/ir/vectorize.cpp`, already included by the unity build.
+- **Commit 2:** In `src/ir/pipeline.cpp`, moved the `full` unroll-result state to the enclosing optimization-function scope and defined `small = m.optimize_size || (f.attrs & FnAttr::Cold)`. The later AArch64 pass now runs only when `target_has_neon && full && !small`, then simplifies, eliminates dead code and checks dominance, matching upstream's feature gate.
+- **Root cause:** `vectorize_records()` and its implementation were present but the pipeline call and pass declaration were missing. The existing LZCC unroller already returns `2` for the full-unroll case, so no change to the unroller itself was needed; only the state lifetime and invocation were missing.
+- This closes the unused `vectorize_records()` warning as an integration omission rather than silencing it. It also brings the AArch64 optimizer sequence closer to upstream while preserving LZCC's own unroll implementation.
+- **Verification:** source-level inspection only; no AArch64 bootstrap, record-vectorized output, or runtime equivalence test has been executed.
