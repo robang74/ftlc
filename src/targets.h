@@ -143,7 +143,8 @@ inline constexpr bool target_aggregates_word_aligned = per_arch(false, true, tru
 // File-scope asm with code, naked functions and .s files.
 inline constexpr bool target_has_assembler = per_arch(true, false, true, false);
 inline constexpr bool target_has_stack_protector = per_arch(true, false, false, false);
-inline constexpr bool target_has_dlopen = target_is_x64 && target_os_linux;
+// Re-enable only after the complete dynamic-loader / callback bridge is integrated.
+inline constexpr bool target_has_dlopen = false;
 inline constexpr bool target_clear_cache_is_noop = per_arch(true, false, false, true);
 inline constexpr bool target_fp_to_unsigned_negative_zero = per_arch(false, true, false, false);
 inline constexpr bool target_default_nan_negative = per_arch(true, false, false, true);
