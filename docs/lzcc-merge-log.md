@@ -248,3 +248,18 @@ No code change is implied by this inventory. Each item requires source-level sem
 - This checkpoint only completes the backend relocation data model. The AArch64 generator on `devel3` does **not yet emit** these relocation kinds; the upstream near-data ADR/literal optimization remains a separate integration task and is not claimed as enabled here.
 - The x86-64 build should also compile the ELF writer's switch with the now-defined enum values; the A64 emitter's use remains guarded by target-specific code paths.
 - **Verification:** Confirmed the two ELF references and their patching logic, and re-fetched the updated enum. No compile, link, AArch64 execution, or macOS test has run.
+
+
+### 6.15 x86-64 constant-division quotient optimization (2026-12-31)
+
+- **Commit `eb9b575`:** Ported the upstream 0.5.10 `divide_by_constant()` changes in `src/arch/x64/codegen.cpp`.
+- The new `quot` path avoids saving/restoring the dividend in a scratch register when the operation is only `SDiv`/`UDiv`; remainder operations retain the original value where required.
+- The change preserves LZCC's surrounding code-generator structure and uses the same helpers/register abstractions already present on the branch.
+- **Verification:** Function body compared against upstream and re-fetched after commit. No arithmetic differential tests or build have run. Validate signed/unsigned quotient and remainder for 32/64-bit values, edge divisors, and optimization levels.
+
+### 6.16 x86-64 spilled-load rematerialization scan (2026-12-31)
+
+- **Commit `be26ea5`:** Ported upstream's writer-indexed `reloadable_load()` algorithm to `src/arch/x64/codegen.cpp`, adding per-block cached `writers_in_` / `writers_` state and resetting it at the start of `remat_spilled_loads()`.
+- The upstream algorithm checks only memory-writing instructions between a spilled load and its last use, rather than rescanning every instruction in that interval for every candidate. Store overlap and alias/call checks are retained; the original reloadability conditions remain in place.
+- The writer list is cached for the current block during one rematerialization pass and rebuilt on block change. It is reset before the pass so stale block pointers cannot leak across invocations.
+- **Verification:** Function body and field/reset wiring were checked against upstream and the updated file was fetched back byte-for-byte. No build, allocator stress test or generated-code equivalence test has run.
