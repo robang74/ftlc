@@ -325,3 +325,16 @@ The LZCC runtime-forwarding profile remains separate: it forwards selected symbo
 - This matches the upstream 0.5.10 cache-tracking fix. It records the identity/metadata of the file actually read, rather than relying only on a pre-open path `stat()` and content digest; this makes cache validation robust to link retargeting and path replacement races during `#embed`.
 - The existing file-reading, `limit()`, and token-emission logic is unchanged.
 - **Verification:** Compared the exact upstream patch and added it at the matching `#embed` call site. No build or cache regression tests have run; validate symlink replacement, hard-link identity changes, and ordinary `#embed` with and without `limit()`.
+
+
+### 6.23 Remove obsolete concept-shadowing lookup helper (2026-12-31)
+
+The upstream 0.5.10 frontend cleanup was ported as a coherent three-file change:
+
+- **Commit `fc200eb`:** Removed the only `concept_hides_outer()` call from `Parser::is_type_start()` in `src/front/parse_decls.cpp`.
+- **Commit `0e215f5`:** Removed the now-unused helper implementation from `src/front/sema_templates.cpp`.
+- **Commit `5e773bc`:** Removed its declaration from `src/front/parser_impl.h`.
+
+The helper had exactly one caller on `devel3), at the same site removed upstream. This does not touch LZCC's function-wrapper template support (`function_wrapper_template`, `__ftl_function_t`, `__ftl_move_only_function_t`) or the associated parser behavior; those remain fork-specific and intentionally retained.
+
+**Verification:** Searched all affected frontend translation units and confirmed that the helper's only call/declaration/definition were removed. The three commits are published separately for review. No parser build or concept/template regression suite has run.
