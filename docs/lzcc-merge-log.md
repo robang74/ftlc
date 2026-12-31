@@ -378,3 +378,27 @@ The implementation deliberately does not import upstream's separate `codegen_aft
 - **Compatibility check:** The restored upstream header exposes the exact `GlibcBridge` members and method signatures consumed by the existing `devel3` ELF writer. The include is not listed separately in `src/unity.cpp` because `elf.cpp` includes it directly.
 - **Verification:** Confirmed the file was absent on `devel3`, present on `master`, and the restored `devel3` blob now matches `master` exactly. Re-inspected the include and all bridge call sites. No compiler bootstrap or CI rerun has been performed in this session; the reported Stage 1 failure should be rerun to verify the compile proceeds beyond this missing-header error.
 
+
+
+### 6.28 Keep the restored ELF helper separate from deferred `dlopen` support (2026-12-31)
+
+The restored header does **not** complete or enable the deferred callback / dynamic-loading subsystem recorded in CP18 and sections 6.17–6.19.
+
+- `src/targets.h` still sets `target_has_dlopen = false`; `src/driver/main.cpp` rejects `-fdlopen` for this target.
+- `src/rt/runtime/order.txt` still contains no `dlopen.c` or `glibc_bridge.c` entries, and the previous fallback implementations in `src/rt/runtime/posix_more.c` remain in place.
+- The restored `GlibcBridge` type is needed because the current `src/os/linux/elf.cpp` static ELF writer references it unconditionally at compile time. Its runtime bridge emission remains conditional on the existing `glibc_bridge` state. Merely providing the type definition does not add the missing callback builtins, runtime entry stubs, or dynamic-loader feature.
+- Therefore no YAML change, `target_has_dlopen` change, runtime-manifest change, or new callback source is part of this fix.
+
+### 6.29 Carried-forward integration and verification queue
+
+The remaining work recorded by this log and the preceding integration checkpoints is still open unless a later checkpoint explicitly closes it:
+
+1. **Build validation (highest priority):** rerun the `release.yml` Stage 1 bootstrap after commit `41d5c41`; then continue through stages 2/3 and compare their output. This header restoration is source-verified but not yet CI-verified.
+2. **Full behavioral validation:** run the `ftlc` and `lzcc` personalities, runtime/native-object/shared-runtime tests, host C-ABI and function-pointer tests, and target CI. This remains the largest confidence gap: most 0.5.10 ports have only source-level checks recorded.
+3. **Callback / dynamic loader subsystem:** callback metadata and frontend conversion, runtime builtins/thread entry, x86-64/AArch64 entry stubs, and Linux ELF interpreter/dynamic-segment support remain deferred as a coherent feature. Keep `-fdlopen` disabled until the entire path is implemented and tested.
+4. **Remaining frontend/preprocessor and stdlib differences:** finish the carried-forward review of parser/sema/preprocessor differences and `format.hpp`, `memory.hpp`, `streambuf.hpp`, preserving LZCC-specific behavior and upstream constraints.
+5. **Architecture-specific validation:** exercise AArch64 near-data relocation estimates and far-range fallback; validate AArch64 SLP/FMA behavior and x86-64 BMI1/BMI2, divide-by-constant, and spilled-load rematerialization changes with generated-code and runtime tests.
+6. **Cache correctness:** validate keyed pack read/write behavior and LZCC-specific cache keys across native-object, runtime-forwarding, plugin, and other driver modes; do not enable upstream's broader cross-command/final-program reuse without separate key audits.
+7. **Documentation and release policy:** decide whether upstream FTL TS and source archives are intentionally excluded from LZCC releases, and document only capabilities actually available in both compiler personalities.
+
+This queue is consolidated from the earlier "Remaining Work Before Complete" section and the later per-checkpoint verification notes. It is intentionally not a claim that the items above have been newly tested or completed.
