@@ -1,9 +1,9 @@
 # Engineering report: Porting LZCC onto FTLC 0.5.7
 
-**Subject:** Integration of LZCC 0.5.5 into FTLC 0.5.7  
-**Source:** `lzcc` branch of `robang74/ftlc`  
-**Integration target:** `devel` branch  
-**Reference WIP commit:** `c2bc2c4` — WIP: port lzcc changes onto FTLC 0.5.7  
+**Subject:** Integration of LZCC 0.5.5 into FTLC 0.5.7
+**Source:** `lzcc` branch of `robang74/ftlc`
+**Integration target:** `devel` branch
+**Reference WIP commit:** `c2bc2c4` — WIP: port lzcc changes onto FTLC 0.5.7
 **Intended maintenance direction:** Keep LZCC aligned with future upstream FTLC releases.
 
 <br>
@@ -857,11 +857,13 @@ The key is to avoid treating the 0.5.8 changes as something to copy wholesale. S
 
 3. `develop` branch, as its name indicates, can be continued, AI should perform `git pull --rebase` before doing a `git push` and avoid (unless human operator asked for and ok-go granted) using the `--force` option.
 
-4. a local off-line repository made by the human operator is providing a back-up for the project in all their branches, so far adding more commits in `devel` branch is not going to destroy information even when `--force` option is granted to be used 
+4. a local off-line repository made by the human operator is providing a back-up for the project in all their branches, so far adding more commits in `devel` branch is not going to destroy information even when `--force` option is granted to be used
 
+### Update
 
+- `lzcc` branch contains now the lzcc v0.5.6 which in minimal part has already been integrated into `devel` branch. Before proceeding with the integration with `ftlc` a porting is necessary
 
+- `master` now contains the realeas 0.5.9 from `ftlc`, therefore more potential changes have been introduced. The suggestion is to bring in `lzcc` v0.5.6 into `devel` and then proceed with `ftlc`
 
-
-
+- `lzcc` is not going to proceed with the integration of `ftlc`, hence the suggestion above. Moreover, now the `release.yml` can support the building check currently broken on `devel`
 
