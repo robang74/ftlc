@@ -668,3 +668,10 @@ Integration is considered complete only when each current upstream code/release 
 - Rewinding an unparked move now resets `Asm::moves_to`; otherwise `flags_held()` could incorrectly treat discarded move bytes as still present and claim EFLAGS survived.
 - The existing `x64_asm.h` move tracking was already identical to upstream, so this change updates only its rollback consumer.
 - **Verification:** source-level parity with upstream for the selected hunks. No emitted instruction/flag-lifetime tests have run.
+
+
+### 6.43 Correct an accidental placeholder in the x64 BLS lowering edit (2026-12-31)
+
+- **Commit `3a96934`:** Restored the existing `BlsOperand` AND/XOR code-generation branch in `src/arch/x64/codegen.cpp`. During the EFLAGS-preservation edit, a temporary placeholder had been inserted in place of that original branch. The placeholder is removed and the original BLS instruction selection, `finish()`, and AND zero-flag tracking are restored.
+- This was an editing mistake, not an upstream integration change. The correction is kept as its own commit so the transient broken state remains visible and the repair is explicit.
+- **Verification:** re-fetched the current file and confirmed the placeholder text is absent and the original BLS branch is present. No compiler build has been run.
