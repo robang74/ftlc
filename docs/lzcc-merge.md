@@ -905,6 +905,11 @@ The AArch64 and Windows-specific additions remain part of the source-level integ
 
 Ported the LZCC PTY helpers (`openpty` and `forkpty`) into the POSIX prelude, retaining FTLC's newer networking structures in the same section. Added `mallinfo` and `mallinfo2` runtime entry points backed by the allocator's current-thread live-byte counter, while preserving the existing FTLC `getlogin_r` implementation. The PTY helper uses the same Linux ioctl request values already used by this prelude's terminal-control implementation.
 
-Commit: pending.
+Commit: `5422a8707e5b3ff872a07b87f0d399adf6119c73`.
 
 This is a source-level integration checkpoint; the project has not yet been built or runtime-tested in this session.
+
+
+### Driver and daemon integration audit
+
+No additional driver source commit was necessary in this pass. The LZCC and `devel2` versions of `src/driver/lzcc.cpp`, `src/api/library.cpp`, `src/driver/daemon.cpp`, and `src/driver/run.cpp` were compared: the daemon/library front-end is already shared, and `devel2` has the newer Windows-aware run paths and command-line handling. The LZCC alternatives would remove or duplicate these behaviors. The two LZCC allocator commits (daemon leak fixes and batched cross-thread frees) are also already represented in `devel2`'s parser exception handling and allocator pending-free implementation.
