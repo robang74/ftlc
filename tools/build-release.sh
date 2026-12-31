@@ -24,7 +24,7 @@ cd "$(dirname "$0")/.."
 test -x "$stage2" || { echo "build-release: stage2 compiler not executable: $stage2" >&2; exit 2; }
 test -x "$mkembed" || { echo "build-release: mkembed not executable: $mkembed" >&2; exit 2; }
 
-flags=(-std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter)
+flags=(-std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter -Wno-padding)
 memo=()
 if [ -n "${MEMO:-}" ]; then
     read -r -a memo <<< "$MEMO"
