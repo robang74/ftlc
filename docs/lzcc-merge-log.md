@@ -230,3 +230,12 @@ No code change is implied by this inventory. Each item requires source-level sem
 - Both read and write now use the same `pack_key` computed by the existing LZCC cache-key logic. The build-result cache remains unchanged in this checkpoint.
 - Upstream's larger cache additions (cross-command pack links, final-program reuse, and full-result verification) have **not** been copied. The current LZCC branch has additional driver modes and cache inputs; those features require separate key/behavior audits before enabling reuse.
 - **Verification:** Call signatures were compared against the exact `cache.cpp` declarations. No build or cache regression tests have run yet.
+
+
+### 6.13 Integrate upstream 0.5.10 SLP improvements while retaining LZCC unary nodes (2026-12-31)
+
+- **Commit `f833197`:** Ported the upstream 0.5.10 `src/ir/slp.cpp` implementation, while retaining LZCC's `Node::Unary` support for `FSqrt` and `FAbs`.
+- The port includes upstream's paired-product formation for NEON, multi-offset accumulator discovery, integer accumulator vectorization, paired store/load grouping refinements, twin-consumer extraction checks, and improved lane forwarding.
+- The LZCC-only `FSqrt`/`FAbs` recognition and `Node::Unary` emission path were reintroduced on top of the upstream file. Upstream's direct `FNeg` shift/mask path is retained, replacing the older LZCC path's attempted `FNeg` handling inside the sign-mask branch.
+- The AArch64 assembler helpers (`a64_asm.h`), NEON form definitions (`neon_form.h`), byte-vectorizer (`vectorize_bytes.h`) and `neon_vops.h` were already byte-identical to upstream 0.5.10, so no copies were needed for this SLP integration.
+- **Verification:** The published file was fetched again and byte-compared with the authored result. No build, SLP tests, or AArch64 runtime tests have run; validate both floating-point and integer SLP, especially the retained unary cases.
