@@ -957,7 +957,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 else if (opt_ && x->op == Op::And && !skip_[x->id] && (x->ty == Ty::I32 || x->ty == Ty::I64)
                          && uses_[x->id].size() == 1 && x->block == i->block && !x->ops[0]->is_const()
                          && !x->ops[1]->is_const() && x->ops[0] != x->ops[1] && !skip_[x->ops[0]->id]
-                         && !skip_[x->ops[1]->id] && test_reg_user(i))
+                         && !skip_[x->ops[1]->id] && test_reg_user(i) && !(bmi_ && bmi_and(x)))
                     skip_[x->id] = Fold::TestReg;
             }
         }
@@ -1379,6 +1379,16 @@ class FuncGen : public FuncAlloc<FuncGen> {
         return std::all_of(uses_[c->id].begin(), uses_[c->id].end(), [&](const Inst* u) {
             return (u->op == Op::Select || u->op == Op::CondBr) && u->block == c->block;
         });
+    }
+    bool bmi_and(const Inst* i) const {
+        for (int k = 0; k < 2; ++k) {
+            const Inst* n = i->ops[k];
+            if (uses_[n->id].size() != 1) continue;
+            if (n->op == Op::Not) return !skip_[n->ops[0]->id];
+            bool less_one = n->op == Op::Add && n->ops[1]->is_const(-1);
+            if ((less_one || n->op == Op::Neg) && n->ops[0] == i->ops[1 - k]) return true;
+        }
+        return false;
     }
     static u64 test_mask(const Inst* a) {
         u64 m = u64(a->ops[1]->imm);
