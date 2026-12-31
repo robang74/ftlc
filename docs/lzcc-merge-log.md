@@ -308,3 +308,12 @@ The LZCC runtime-forwarding profile remains separate: it forwards selected symbo
 - **Commit `ab117ed`:** Updated the two deferred-`strlen` paths in `src/ir/inline.cpp` to check `may_copy_body()`. A runtime `strlen` marked `noinline` is no longer counted as copied inline code or selected for deferred expansion.
 - Other `inline.cpp` differences were deliberately retained: LZCC's `CvaRegs`/varargs frame pinning is required by its variadic lowering, and its runtime-object / external-runtime reachability rules and function-address relocation handling are distinct from upstream's dynamic-loader callback model.
 - **Verification:** The reciprocal predicate and both `strlen` conditions were compared with upstream and applied at their unique call sites. No compiler build, NEON arithmetic tests, or noinline regression test has run.
+
+
+### 6.21 Preserve BMI1 bit-mask idioms in x86-64 test folding (2026-12-31)
+
+- **Commit `fd23c28`:** Added the upstream `bmi_and()` pattern check to `src/arch/x64/codegen.cpp` and excluded those patterns from `Fold::TestReg`.
+- The helper identifies an AND operand that is `~x`, `-x`, or `x - 1` in the forms used by BMI1 bit-manipulation idioms. Leaving the pattern intact allows the later `BLS*` lowering path to emit the intended instruction instead of first consuming it as a generic register test.
+- The change is guarded by `bmi_`; it does not affect non-BMI1 targets. LZCC's existing `BlsOperand` representation and emitter were already present and are reused.
+- Runtime manifest audit: every source file still listed in `src/rt/runtime/order.txt` was fetched successfully in batches; the target-specific `src/rt/arch/x64.c`, `src/rt/os/linux_sys.h`, and `src/rt/os/linux.c` also exist. No additional missing runtime source was found after removing the incomplete loader entries.
+- **Verification:** The helper and guard were compared against upstream 0.5.10 and inserted at the corresponding x86-64 codegen point; all manifest file existence checks succeeded. No build, assembly inspection, or BMI1 runtime test has run.
