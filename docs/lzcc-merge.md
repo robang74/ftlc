@@ -899,3 +899,12 @@ The next groups are the AArch64/backend integration, driver, front end, IR, runt
 The AArch64 `split_loops()` helper and Windows stack-reserve setting are already present on `devel2` and are not present in the corresponding LZCC snapshots. They are FTLC-side functionality, so they are retained without copying or duplicating code. The x86-64 register and code-cache conflicts are resolved in checkpoint 1.
 
 The AArch64 and Windows-specific additions remain part of the source-level integration audit; they have not been independently built or tested here.
+
+
+### Checkpoint 3: POSIX PTY and allocator-statistics compatibility
+
+Ported the LZCC PTY helpers (`openpty` and `forkpty`) into the POSIX prelude, retaining FTLC's newer networking structures in the same section. Added `mallinfo` and `mallinfo2` runtime entry points backed by the allocator's current-thread live-byte counter, while preserving the existing FTLC `getlogin_r` implementation. The PTY helper uses the same Linux ioctl request values already used by this prelude's terminal-control implementation.
+
+Commit: pending.
+
+This is a source-level integration checkpoint; the project has not yet been built or runtime-tested in this session.

@@ -742,6 +742,65 @@ char* ptsname(int fd) {
   static char buf[32];
   return ptsname_r(fd, buf, sizeof buf) ? 0 : buf;
 }
+struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
+int fork(void);
+int setsid(void);
+int dup2(int fd, int to);
+int openpty(int* amaster, int* aslave, char* name, const struct termios* termp, const struct winsize* winp) {
+  int master = posix_openpt(2 | 0400);
+  if (master < 0) return -1;
+  if (grantpt(master) < 0 || unlockpt(master) < 0) {
+    close(master);
+    return -1;
+  }
+  char path[32];
+  if (ptsname_r(master, path, sizeof path) != 0) {
+    close(master);
+    return -1;
+  }
+  int slave = open(path, 2 | 0400);
+  if (slave < 0) {
+    close(master);
+    return -1;
+  }
+  if (termp && tcsetattr(slave, 0, termp) < 0) {
+    close(master);
+    close(slave);
+    return -1;
+  }
+  if (winp && ioctl(slave, 0x5414, (long)winp) < 0) {
+    close(master);
+    close(slave);
+    return -1;
+  }
+  if (name) memcpy(name, path, strlen(path) + 1);
+  *amaster = master;
+  *aslave = slave;
+  return 0;
+}
+int forkpty(int* amaster, char* name, const struct termios* termp, const struct winsize* winp) {
+  int master = -1, slave = -1;
+  if (openpty(&master, &slave, name, termp, winp) < 0) return -1;
+  int pid = fork();
+  if (pid < 0) {
+    close(master);
+    close(slave);
+    return -1;
+  }
+  if (pid == 0) {
+    close(master);
+    setsid();
+    ioctl(slave, 0x540E, 0);
+    dup2(slave, 0);
+    dup2(slave, 1);
+    dup2(slave, 2);
+    if (slave > 2) close(slave);
+    return 0;
+  }
+  close(slave);
+  *amaster = master;
+  return pid;
+}
 //@section-cr netinet/in.h arpa/inet.h net/route.h netdb.h netinet/icmp6.h netinet/igmp.h netinet/ip.h netinet/ip6.h netinet/ip_icmp.h resolv.h
 struct ip_mreqn { struct in_addr imr_multiaddr, imr_address; int imr_ifindex; };
 #if defined(__APPLE__)

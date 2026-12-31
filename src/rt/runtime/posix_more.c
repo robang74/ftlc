@@ -1133,3 +1133,15 @@ int getlogin_r(char* buf, unsigned long len) {
   return r;
 }
 #endif
+struct mallinfo2 { unsigned long arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost; };
+struct mallinfo { int arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost; };
+struct mallinfo2 mallinfo2(void) {   // (the calling thread's live bytes: the one figure the allocator keeps)
+  struct mallinfo2 m = {0};
+  m.arena = m.uordblks = __ftl_mem_live > 0 ? (unsigned long)__ftl_mem_live : 0;
+  return m;
+}
+struct mallinfo mallinfo(void) {
+  struct mallinfo m = {0};
+  m.arena = m.uordblks = (int)mallinfo2().uordblks;
+  return m;
+}
