@@ -239,3 +239,12 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The LZCC-only `FSqrt`/`FAbs` recognition and `Node::Unary` emission path were reintroduced on top of the upstream file. Upstream's direct `FNeg` shift/mask path is retained, replacing the older LZCC path's attempted `FNeg` handling inside the sign-mask branch.
 - The AArch64 assembler helpers (`a64_asm.h`), NEON form definitions (`neon_form.h`), byte-vectorizer (`vectorize_bytes.h`) and `neon_vops.h` were already byte-identical to upstream 0.5.10, so no copies were needed for this SLP integration.
 - **Verification:** The published file was fetched again and byte-compared with the authored result. No build, SLP tests, or AArch64 runtime tests have run; validate both floating-point and integer SLP, especially the retained unary cases.
+
+
+### 6.14 Complete the AArch64 relocation-kind declarations (2026-12-31)
+
+- **Commit `9fccb36`:** Added `A64Adr21` and `A64Literal19` to `Backend::RelocKind` in `src/backend/backend.h`.
+- The existing `src/os/linux/elf.cpp` already contains both relocation kinds in its global-liveness scan and its static executable relocation writer, matching upstream 0.5.10. The shared enum was the missing declaration, so the ELF references otherwise referred to nonexistent enumerators.
+- This checkpoint only completes the backend relocation data model. The AArch64 generator on `devel3` does **not yet emit** these relocation kinds; the upstream near-data ADR/literal optimization remains a separate integration task and is not claimed as enabled here.
+- The x86-64 build should also compile the ELF writer's switch with the now-defined enum values; the A64 emitter's use remains guarded by target-specific code paths.
+- **Verification:** Confirmed the two ELF references and their patching logic, and re-fetched the updated enum. No compile, link, AArch64 execution, or macOS test has run.
