@@ -6006,7 +6006,13 @@ class FuncGen : public FuncAlloc<FuncGen> {
             finish(i, d);
             return zf_from(i);
         }
-unchanged BLS
+        if ((i->op == Op::And || i->op == Op::Xor) && (skip_[x->id] == Fold::BlsOperand || skip_[y->id] == Fold::BlsOperand)) {
+            Inst* n = skip_[x->id] == Fold::BlsOperand ? x : y;
+            a_.vex_rr(2, 0, 0xF3, i->op == Op::Xor ? 2 : n->op == Op::Neg ? 3 : 1, d, get_gpr(n->ops[0], STmp), false, w);
+            finish(i, d);
+            if (i->op == Op::And) zf_from(i);
+            return;
+        }
         if (i->op == Op::And && (skip_[x->id] == Fold::BzhiMask || skip_[y->id] == Fold::BzhiMask)) {
             Inst* n = skip_[x->id] == Fold::BzhiMask ? x : y;
             Reg ro = get_gpr(n == x ? y : x, STmp);
