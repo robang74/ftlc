@@ -355,3 +355,16 @@ The helper had exactly one caller on `devel3`, at the same site removed upstream
 - The guard checks consumers of the shift result (`i`), not the source operand. This is correct: `RORX` differs from `SHR` only in the wrapped upper bits; the use analysis proves those bits are unobserved before selecting the rotate instruction.
 - The helper and emitted condition were compared against the exact upstream 0.5.10 implementation and confirmed identical. Existing LZCC-specific shift-count folding, BMI2 variable-shift handling, and flag tracking remain unchanged.
 - **Verification:** Source-level identity and use-def reasoning only. No compiler build, emitted-instruction inspection, or BMI2 runtime differential test has run; test consumers that use only low bits, and negative cases that inspect upper bits.
+
+
+### 6.26 AArch64 near-data addressing and far-range fallback (2026-12-31)
+
+The upstream 0.5.10 near-data optimization was ported to the existing LZCC AArch64 emitter in three code checkpoints:
+
+- **Commit `c5b4e1f`:** Added the conservative `DataSpan` estimate, string/global placement estimates, per-function `text_after` estimates, the thread-local `code_after` state, and `near_data()`. Non-PIE `mov_addr()` now emits an `A64Adr21` relocation for nearby data; the existing PIE `ADRP+LO12` and absolute MOV-pair paths remain unchanged.
+- **Commit `bd6467c`:** Extended the address descriptor with a `near` form, added literal-load eligibility for suitably aligned globals, and taught memory access emission to use `A64Adr21` or `A64Literal19` for nearby globals. Global-address values used exclusively by eligible loads are folded into that path.
+- **Commit `a697fd4`:** Added the final link-layout safety pass. If the estimated data span indicates that an `A64Adr21` or `A64Literal19` reference may exceed ADR's range, the linker-side code stream is extended with an absolute MOV pair (and, for a literal load, the corresponding register load), and the relocation is changed to `A64MovAbs32`.
+
+The implementation deliberately does not import upstream's separate `codegen_after` / callee-first scheduling or register-retention optimization. Those depend on a wider call-graph scheduling and allocator contract and remain separate work. The LZCC `DataFix::func` field, native-object/function relocation support, macOS PIE behavior, and the freestanding early-return path are retained.
+
+**Verification:** Each code update was re-fetched and byte-compared with the authored content. The existing ELF writer's `A64Adr21`, `A64Literal19`, and `A64MovAbs32` patch cases were inspected. No AArch64 build, generated-code test, large-data stress test, or runtime test has run. The fallback's estimate and the ADR/literal relocation encodings require validation by an actual build and tests before this optimization can be considered verified.
