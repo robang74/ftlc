@@ -635,3 +635,14 @@ Integration is considered complete only when each current upstream code/release 
 - Ported the upstream `is_carry_arith`, `keeps_flags`, `keep_carries_in_flags`, `carry_around`, `load_carry`, and `carry_arith` helpers. These cover local and loop-carried flag lifetimes, carry seeding/reloading and ADC/SBB lowering.
 - This commit deliberately does **not** call `form_carries()` or enable carry operations in the emitter. The next group must wire the pass trigger, folded carry compare detection, instruction-emission flag windows, compare reuse and `AddC`/`SubB`/`Carry` opcode cases together.
 - **Verification:** source comparison and dependency checks only; no x64 compiler build or machine-code execution has been run.
+
+
+### 6.40 Wire carry formation and EFLAGS preservation through x64 code generation (2026-12-31)
+
+- **Commit `955aac1`:** Connected the carry pass to the x64 backend in `src/arch/x64/codegen.cpp`.
+- The pre-codegen transform scan now requests `form_carries(f_)` for unsigned less/greater comparisons and overflow operations, plus 64-bit add/sub followed by shifts by 32 or 63, matching upstream's candidate gate. It runs after the other existing x64 IR transforms and before division pairing.
+- After load/operand folding, the backend detects whether `AddC`/`SubB` operations need flag propagation and computes the per-instruction `FlagKeep`/`FlagUse` windows.
+- Wired carry flag windows into block and instruction emission with `hold_flags()`, including entry carry state, per-instruction EFLAGS preservation, and frame restoration via LEA when flags must survive.
+- Added compare-flag reuse (`compare_held()`), zero-flag hold checks, and the x64 emitter cases for `AddC`, `SubB` and `Carry` (including ADC/SBB and SETC-based materialization).
+- This is the first source-level end-to-end wiring of the feature, but it remains unverified. The next comparison pass must review the entire carry-related upstream diff and ensure all EFLAGS-clobbering paths (especially branches, calls, edge moves, wrapped frames, debug/CFI paths, and split allocation regions) obey the carry window. Then add focused IR-to-machine-code tests before relying on the optimization.
+- **Verification:** no local build, disassembly comparison, runtime arithmetic test or CI run has been performed. The user's stated policy remains to complete the source integration audit before the final compile/test cleanup pass.
