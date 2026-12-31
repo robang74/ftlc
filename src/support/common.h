@@ -32,6 +32,8 @@ using StringSet                      = UnorderedSet<String>;
 
 namespace Ftl {
 
+struct SoftFail {};
+
 inline String real_path(const char* p) {
     char* r = realpath(p, nullptr);
     if (!r) return {};

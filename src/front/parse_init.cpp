@@ -91,6 +91,7 @@ Expr* Parser::owning_ctor(Var* v, Vec<Expr*>& args, SrcLoc loc) {
     return assign(var_ref(v, loc), args[0]);
 }
 
+
 Expr* Parser::initializer() {
     if (!is(Tok::LBrace)) {
         Tok k = peek().kind, after = peek(1).kind;
@@ -113,7 +114,12 @@ Expr* Parser::initializer() {
 
 Expr* Parser::designated_element() {
     bool field = is(Tok::Dot) && peek(1).kind == Tok::Ident;
-    bool idx = !cxx() && is(Tok::LBrack);
+    bool idx = is(Tok::LBrack);
+    if (idx && cxx()) {   // or a lambda, which has none of these after its captures ([[ starts an attribute)
+        usize e = closer(pos_) + 1;
+        Tok after = e < toks_.size() ? toks_[e].kind : Tok::Eof;
+        idx = after == Tok::Assign || after == Tok::Dot || (after == Tok::LBrack && toks_[e + 1].kind != Tok::LBrack);
+    }
     bool gnu = is(Tok::Ident) && peek(1).kind == Tok::Colon;
     if (!field && !idx && !gnu) return initializer();
     SrcLoc loc = peek().loc();
@@ -640,6 +646,13 @@ static void copy_image(Var* g, u32 off, const Var* src, usize size, u32 from = 0
         }
 }
 
+static bool casts_pointer(const Expr* e) {
+    while (e->kind == ExprKind::Add || e->kind == ExprKind::Sub || e->kind == ExprKind::Deref
+           || e->kind == ExprKind::AddrOf || e->kind == ExprKind::Member)
+        e = e->a;
+    return e->kind == ExprKind::Cast;
+}
+
 void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
     if (SfBits b; is_sf(ty) && e->kind != ExprKind::InitList && sf_const_bits(e, &b)) {
         Override fn(fn_, nullptr);
@@ -689,12 +702,15 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
         return;
     }
     if (ty->is_aggregate()) {
-        u32 from = 0;
+        i64 from = 0;
         const Expr* s = e;
-        for (; !cxx() && s->kind == ExprKind::Member && !s->bit_width; s = s->a) from += u32(s->ival);
-        if (s->kind == ExprKind::Var && s->var != g && s->var->global && s->var->const_agg
-            && s->var->cdata().size() >= from + ty->size && same_type(e->ty, ty)) {
-            copy_image(g, off, s->var, ty->size, from);
+        for (; !cxx() && s->kind == ExprKind::Member && !s->bit_width; s = s->a) from += s->ival;
+        const Var* v = s->kind == ExprKind::Var ? s->var : nullptr;
+        if (!cxx() && s->kind == ExprKind::Deref && !casts_pointer(s->a))
+            if (ConstVal c = const_value(s->a); c.kind == ConstVal::Sym) v = c.var, from += c.i;
+        if (v && v != g && v->global && v->const_agg && from >= 0 && i64(v->cdata().size()) >= from + i64(ty->size)
+            && same_type(e->ty, ty)) {
+            copy_image(g, off, v, ty->size, u32(from));
             return;
         }
     }
@@ -721,6 +737,14 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
 
 bool Parser::write_scalar(Var* g, Type* ty, Expr* e, u32 off) {
     u8* at = g->data().data() + off;
+    Expr* raw = e;
+    while (raw->kind == ExprKind::Cast && raw->a) raw = raw->a;
+    if (raw->kind == ExprKind::Int && raw->bit_offset == 0x80 && raw->fn && Ftl::external_runtime && raw->fn->cxx_address_var()) {
+        Var::Reloc r{off, -1};
+        r.func_target = raw->fn;
+        g->relocs().push_back(r);
+        return true;
+    }
     if (e->kind == ExprKind::Int && !ty->is_float()) return std::memcpy(at, &e->ival, ty->size), true;
     if (e->kind == ExprKind::Float) return write_float_const(at, ty->is_float() ? ty : e->ty, e->fval), true;
     ConstVal c = const_value(e);

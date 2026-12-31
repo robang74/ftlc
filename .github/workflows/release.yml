@@ -32,15 +32,15 @@ jobs:
       - name: Version
         id: version
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           version="${TAG:-$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)}"
           test -n "$version"
-          tag="${TAG:-$version}"
-          test "$tag" = "$version" -o "$tag" = "v$version" || {
-            echo "::error::tag '$TAG' does not match src/version.h ('$version')"
+          tag="${TAG:-v$version}"
+          if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ]; then
+            echo "::error::tag '$tag' does not match src/version.h ('$version')"
             exit 1
-          }
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Ensure release tag exists
@@ -66,6 +66,8 @@ jobs:
     permissions:
       contents: write
     env:
+      VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ needs.check.outputs.tag }}
       FLAGS: -std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,16 +75,17 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
       - name: Version
+        id: version
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           version="${TAG:-$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)}"
           test -n "$version"
-          tag="$version"
-          test "$tag" = "$version" -o "$tag" = "v$version" || {
-            echo "::error::tag '$TAG' does not match src/version.h ('$version')"
+          tag="${TAG:-v$version}"
+          if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ]; then
+            echo "::error::tag '$tag' does not match src/version.h ('$version')"
             exit 1
-          }
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Seed (the previous release's compiler)
@@ -181,3 +184,37 @@ jobs:
         with:
           path: seed
           key: ftlc-${{ env.VERSION }}
+      - name: Summary
+        run: |
+          echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      # A leftover draft of this version is deleted first; a published release is never touched. A version with a
+      # "-" is marked pre-release once a stable release exists, so it never becomes the latest over a stable one.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt --clobber
+            draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+            if [ "$draft" = true ]; then gh release edit "$TAG" --draft=false; fi
+            echo "::notice::uploaded release assets to existing $TAG"
+          else
+            pre=
+            if [[ $VERSION == *-* ]]; then
+              stable=$(gh release list --limit 1000 --json isPrerelease,isDraft \
+                --jq '[.[] | select(.isPrerelease == false and .isDraft == false)] | length')
+              if [ "$stable" -gt 0 ]; then pre=--prerelease; fi
+            fi
+            notes=$(printf '%s\n' \
+              "lzcc $VERSION" \
+              "" \
+              "Precompiled binaries for x64-linux, a64-linux, a64-macos, x64-windows, wasm32-wasi and wasm64-wasi." \
+              "" \
+              "- lzcc-<target> / lzcc-<target>-plugins: GCC/Clang-compatible lzcc driver and plugin-enabled variant." \
+              "- ftlc-wasm32-wasi*.wasm / ftlc-wasm64-wasi*.wasm: WASI-hosted compilers." \
+              "- Copy or rename a desktop lzcc-<target> binary to ftlc to select the standalone ftlc personality." \
+              "- checksums.txt contains the SHA-256 of every uploaded binary.")
+            gh release create "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt \
+              --title "lzcc $VERSION" $pre --notes "$notes"
+          fi
