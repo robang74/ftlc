@@ -994,4 +994,4 @@ No force push was used. The protected branches remain untouched.
 
 Ported the LZCC fallback that resolves unqualified `function` and `move_only_function` names as the compiler's internal function-wrapper templates when they occur as template-template arguments. Added the corresponding parser declaration and helper, preserving the existing `hook_template` path and lookup rules in `devel2`.
 
-Commit: pending.
+Commit: `0a538d0909709f782f96d8d99df16d5d4836d01d`.
