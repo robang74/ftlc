@@ -751,3 +751,11 @@ At this checkpoint, the source-level integration work completed in sections 6.41
 - **Commit d504871:** Replaced all seven occurrences of `-Wno-padding` with GCC's actual option `-Wno-padded` in `.github/workflows/release.yml`. GCC names this warning `-Wpadded`; the `-Wno-padding` spelling is unrecognized and therefore had no effect.
 - This accounts for the non-fatal `cc1plus` note in the supplied build log. It was not responsible for the exit status, which came from the two C++ errors fixed in 6.47.
 - **Verification:** confirmed seven replacements in the workflow source. No CI rerun has been performed.
+
+
+### 6.49 Restore FTLC padding-warning suppression and isolate x86 intrinsics on AArch64 (2026-12-31)
+
+- **Commit `8dcc5d4`: Restored the seven `-Wno-padding` occurrences in `.github/workflows/release.yml`. This is FTLC's own warning option (`[-Wpadding]`), not GCC's unrelated `-Wpadded` spelling. The top-level `FLAGS` covers the self-hosted stages; the explicit occurrences cover generated-tool, GCC fallback and runtime-memo commands.
+- **AArch64 root-cause repair:** the x86 intrinsic section of `src/rt/prelude/intrinsics.hpp` was gated only by `__x86_64__`, while the AArch64 section is gated by `__aarch64__`. Make the x86 gate explicitly exclusive: `#if defined(__x86_64__) && !defined(__aarch64__)`. This prevents a mixed host/target predefined-macro environment from exposing x86-only declarations such as `__builtin_ftl_vtoint` while the selected target is AArch64. It does not change x86 builds, where `__aarch64__` is absent.
+- The `free(): double free detected` / signal 6 is downstream of the frontend error during compiler error recovery; it should be re-evaluated after the unsupported intrinsic path is removed. No independent memory-management fix is justified from this log alone.
+- **Verification:** confirmed the release workflow has seven `-Wno-padding` occurrences and the AArch64/x86 intrinsic guards are mutually exclusive. Source-level check only; no AArch64 bootstrap rerun has been performed.
