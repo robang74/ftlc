@@ -892,3 +892,10 @@ Commit: `a4010befe0722333cc262001117befa325ededf0`.
 The two committed file blobs were fetched back from GitHub and their SHA identifiers matched the created blobs. This is a source-level checkpoint; no compiler build or regression test has yet been run in this environment.
 
 The next groups are the AArch64/backend integration, driver, front end, IR, runtime/prelude, and build/documentation integration. The remaining conflict inventory is retained unchanged as a reference.
+
+
+### Checkpoint 2: architecture/backend review
+
+The AArch64 `split_loops()` helper and Windows stack-reserve setting are already present on `devel2` and are not present in the corresponding LZCC snapshots. They are FTLC-side functionality, so they are retained without copying or duplicating code. The x86-64 register and code-cache conflicts are resolved in checkpoint 1.
+
+The AArch64 and Windows-specific additions remain part of the source-level integration audit; they have not been independently built or tested here.
