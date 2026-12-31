@@ -475,7 +475,6 @@ class Pass {
                 break;
             case Op::FSqrt:
             case Op::FAbs:
-            case Op::FNeg:
                 if (!pairs_) return gather(n, l, use);
                 for (int k = 0; k < lanes_; ++k) x[k] = l[k]->ops[0];
                 n.kind = Node::Unary;
@@ -483,6 +482,7 @@ class Pass {
             case Op::Neg:
             case Op::Not:
             case Op::Bswap:
+            case Op::FNeg:
                 for (int k = 0; k < lanes_; ++k) x[k] = l[k]->ops[0];
                 n.kind = op == Op::Bswap ? Node::Rot : Node::Shift;
                 n.imm = 8;
@@ -885,9 +885,9 @@ class Pass {
             case Node::Shift: {
                 Op op = n.lane[0]->op;
                 bool abs = op == Op::FExt || op == Op::Bitcast;
-                if (abs || op == Op::Neg || op == Op::Not) {
+                if (abs || op == Op::Neg || op == Op::Not || op == Op::FNeg) {
                     u8 bytes[32];
-                    for (int j = 0; j < 32; ++j) bytes[j] = abs ? (j % w_ == w_ - 1 ? 0x7F : 0xFF) : op == Op::Not ? 0xFF : false ? 0x80 : 0;
+                    for (int j = 0; j < 32; ++j) bytes[j] = abs ? (j % w_ == w_ - 1 ? 0x7F : 0xFF) : op == Op::Not ? 0xFF : op == Op::FNeg && j % w_ == w_ - 1 ? 0x80 : 0;
                     v = op == Op::Neg ? make(Op::Sub, vt_, {vconst(bytes), a}, n.anchor)
                                       : make(op == Op::Not ? Op::Xor : Op::VOp, vt_, {a, vconst(bytes)}, n.anchor, n.blk);
                     if (abs || op == Op::FNeg) v->imm = x86_vop_logic_xmm(pairs_, abs ? 0 : 3);
@@ -1149,7 +1149,6 @@ class Pass {
             if (n.kind == Node::Gather) ok &= member(n.lane[0]) == 0 && member(n.lane[1]) == 0;
             bool out = (n.blk ? n.blk : b_)->loop_depth < b_->loop_depth;
             gain += n.kind == Node::Bin ? (n.lane[0]->op == Op::FDiv ? 6 : 2)
-                : n.kind == Node::Unary ? (n.lane[0]->op == Op::FSqrt ? 6 : 2)
                 : n.kind == Node::Load || n.kind == Node::Phi ? (target_has_neon && n.kind == Node::Load ? 0 : 2) : 0;
             gain -= n.kind == Node::Perm || n.kind == Node::Alternate;
             gain -= out ? 0 : n.kind == Node::Gather ? 3 : n.kind == Node::Splat && !splat_[n.lane[0]->id] ? (target_has_neon ? 1 : 2) : 0;
