@@ -3086,6 +3086,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
 
     void divide_by_constant(Inst* i, i64 c, bool sign, bool w) {
+        bool quot = i->op == Op::SDiv || i->op == Op::UDiv;
         u64 d = w ? u64(c) : u32(c);
         u64 m = 0;
         int sh = 0;
@@ -3111,7 +3112,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             a_.mov_rr(RCX, t, true);
             a_.shift_i(Shift::Shr, RCX, 63, true);
             a_.alu_rr(Alu::Add, RDX, RCX, true);
-            a_.mov_rr(RAX, t, true);
+            if (!quot) a_.mov_rr(RAX, t, true);
         } else if (!w && unsigned_magic32(u32(d), &m, &sh)) {
             a_.mov_rr(RDX, RAX, false);
             a_.mov_ri(RCX, i64(m), true);
@@ -3122,8 +3123,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             int pre = 0;
             unsigned_magic64(d, w ? 64 : 32, &m, &sh, &add, &pre);
             if (!w) a_.mov_rr(RAX, RAX, false);
-            Reg t = scratch1();
-            a_.mov_rr(t, RAX, true);
+            Reg t = add || !quot ? scratch1() : NoReg;
+            if (t != NoReg) a_.mov_rr(t, RAX, true);
             if (pre) a_.shift_i(Shift::Shr, RAX, u8(pre), true);
             a_.mov_ri(RCX, i64(m), true);
             a_.unary(Unary::Mul, RCX, true);
@@ -3134,11 +3135,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 a_.alu_rr(Alu::Add, RDX, RAX, true);
             }
             if (sh) a_.shift_i(Shift::Shr, RDX, u8(sh), true);
-            a_.mov_rr(RAX, t, true);
+            if (!quot) a_.mov_rr(RAX, t, true);
         }
-        if (i->op == Op::SDiv || i->op == Op::UDiv) {
-            return finish(i, RDX);
-        }
+        if (quot) return finish(i, RDX);
         a_.imul_rri(RDX, RDX, i32(c), w);
         a_.alu_rr(Alu::Sub, RAX, RDX, w);
         finish(i, RAX);
