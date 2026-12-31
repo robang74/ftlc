@@ -144,3 +144,33 @@ The checkpoints below document the earlier integration work. They are not, by th
 ### 6.4 Verification status
 
 No build, bootstrap, runtime/ABI test, or CI result is claimed by this log update. The first documentation checkpoint records branch/state corrections and the integration plan only.
+
+
+### 6.5 First code-overlap inventory (2026-12-31)
+
+A path-level SHA comparison between `devel3` and `master` gives the following initial classification. This is a fingerprint inventory, not a semantic review:
+
+| File | Result | Integration implication |
+|---|---|---|
+| `src/backend/regalloc.cpp` | Identical blob | The 0.5.10 register-allocation implementation is already present verbatim on `devel3`; do not overwrite it. |
+| `src/driver/cache.cpp` | Identical blob | The 0.5.10 cache implementation is already present verbatim; audit its callers and cache-key inputs in the LZCC driver. |
+| `src/arch/a64/codegen.cpp` | Different blobs | High-priority semantic integration: upstream 0.5.10 adds extensive AArch64 allocation, register retention, data placement and vectorization changes, while LZCC has its own codegen modifications. |
+| `src/arch/x64/codegen.cpp` | Different blobs | High-priority semantic integration: upstream 0.5.10 changes x86-64 instruction selection and register allocation; preserve LZCC native-object/ABI/PIC behavior. |
+| `src/backend/funcalloc.h` | Different blobs | Shared allocator interface/algorithm divergence; review together with both architecture backends and `regalloc.cpp`. |
+| `src/driver/main.cpp` | Different blobs | Review upstream cache/rebuild and command behavior against the LZCC driver personality and CLI dispatch. |
+| `src/driver/upgrade.cpp` | Different blobs | Keep LZCC's self-update policy while assessing upstream 0.5.9/0.5.10 tool-install and source-upgrade changes. Do not copy upstream upgrade behavior wholesale. |
+| `src/front/sema_funcptr.cpp` | Different blobs | Review the 0.5.8 callback/function-pointer work against LZCC's existing C-ABI bridge; this is a correctness-sensitive ABI boundary. |
+| `docs/changes/v0.5.10.md` | Missing on `devel3` | Upstream release notes are not yet represented in the fork documentation. Port only applicable claims and distinguish upstream-only behavior. |
+| `docs/shared-libraries.md` | Missing on `devel3` | Upstream `dlopen` documentation is not yet represented. LZCC already has separate native-object/shared-runtime support; document the distinction rather than conflating the two. |
+
+The identical `regalloc.cpp` and `cache.cpp` blobs are evidence that some upstream work has already landed in the partial merge. They do not prove the integration is complete: callers, headers, architecture-specific consumers and build wiring may still differ.
+
+### 6.6 Immediate review priorities
+
+1. **AArch64 codegen + allocator interfaces:** inspect `funcalloc.h`, AArch64 backend changes, register retention across calls, PC-relative data access, stack-argument tail calls and vectorized routines as one connected change.
+2. **x86-64 codegen + allocator interfaces:** inspect the optimizer/codegen correctness fix and instruction-selection changes without regressing SysV C ABI lowering, function-pointer bridges, PIC and native ELF relocation handling.
+3. **Function-pointer semantics:** compare upstream shared-library callback behavior with LZCC's host callback conversion. Keep the two contracts explicit and test nested pointer/aggregate cases within the documented support boundary.
+4. **Driver/cache:** verify that 0.5.10 cache invalidation and incremental reuse remain correct with LZCC-specific options, forwarding profiles, linker choice, runtime cache, plugins and native-object modes.
+5. **Release/build:** upstream now ships FTL TS and source archives. Decide whether those artifacts are intentionally excluded from LZCC releases or should be integrated; do not silently advertise or package them.
+
+No code change is implied by this inventory. Each item requires source-level semantic review before porting or declaring it complete.
