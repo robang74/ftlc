@@ -254,6 +254,7 @@ void count_from_start(Function& f);
 void disjoint_ors_as_adds(Function& f);
 void xors_of_ands_as_andn(Function& f);
 void widen_scaled_int_indexes(Function& f);
+void scale_fields_in_place(Function& f);
 void pair_divisions(Function& f);
 
 u64 function_size(const Function& f);
