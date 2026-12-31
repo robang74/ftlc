@@ -948,3 +948,10 @@ All changes are committed directly to `devel2`; no force update has been used. N
 Ported the LZCC `quoted` overload set into `src/rt/prelude/type_traits.hpp`: string-derived types, mutable string-derived types (retaining the in-place unescape target), and character pointers. Kept the existing `string_view` overload and retained `devel2`'s integral constraints on `byte` conversions and shifts. Newer FTLC smart-pointer and stream-buffer constraints were left untouched.
 
 Commit: `2163aabac0b13fef28c4fce946cbbe08fdb3975b`.
+
+
+### Checkpoint 8: Darwin thread policy wrapper
+
+Ported `thread_policy_set` into `src/rt/os/macos.c` and added the matching private Darwin symbol declaration in `src/rt/os/macos_sys.h`. This preserves the existing runtime/private-symbol wrapper pattern. The unrelated CoreFoundation time-zone declarations were not ported: the current `chrono.hpp` implementation still intentionally exposes UTC-only time-zone behavior and does not call those functions.
+
+Commit: pending.

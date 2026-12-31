@@ -90,7 +90,7 @@ int __darwin_pthread_create(long*, const long*, long, void*); _Noreturn void __d
 long __darwin_pthread_from_mach_thread_np(unsigned); unsigned long __darwin_pthread_get_stacksize_np(long);
 void* __darwin_pthread_get_stackaddr_np(long); int __darwin_pthread_getname_np(long, char*, unsigned long);
 int __darwin_pthread_key_create(unsigned long*, void*); int __darwin_pthread_kill(long, int);
-int __darwin_backtrace(void**, int); char** __darwin_backtrace_symbols(void* const*, int); void __darwin_free(void*);
+int __darwin_backtrace(void**, int); char** __darwin_backtrace_symbols(void* const*, int); void __darwin_free(void*); int __darwin_thread_policy_set(unsigned, unsigned, int*, unsigned);
 unsigned __darwin_pthread_mach_thread_np(long); int __darwin_pthread_main_np(void);
 int __darwin_pthread_threadid_np(long, unsigned long*); int __darwin_kqueue(void);
 int __darwin_pthread_set_qos_class_self_np(unsigned, int); int __darwin_sysctl(int*, unsigned, void*, unsigned long*, void*, unsigned long);

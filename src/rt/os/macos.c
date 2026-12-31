@@ -855,6 +855,9 @@ unsigned pthread_mach_thread_np(pthread_t t) {
   long h = __ftl_mac_pthread(__ftl_thread_tid(t));
   return h ? __darwin_pthread_mach_thread_np(h) : 0;
 }
+int thread_policy_set(unsigned t, unsigned which, int* p, unsigned n) {
+  return __darwin_thread_policy_set(t, which, p, n);
+}
 int backtrace(void** buf, int n) { return __darwin_backtrace(buf, n); }
 char** backtrace_symbols(void* const* buf, int n) {
   char** sys = n > 0 ? __darwin_backtrace_symbols(buf, n) : 0;
