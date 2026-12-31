@@ -891,7 +891,7 @@ Commit: `a4010befe0722333cc262001117befa325ededf0`.
 
 The two committed file blobs were fetched back from GitHub and their SHA identifiers matched the created blobs. This is a source-level checkpoint; no compiler build or regression test has yet been run in this environment.
 
-The next groups are the AArch64/backend integration, driver, front end, IR, runtime/prelude, and build/documentation integration. The remaining conflict inventory is retained unchanged as a reference.
+The next groups are the AArch64/backend integration, driver, front end, IR, runtime/prelude, and build/documentation integration. The original conflict inventory is retained unchanged as a reference; the code-level integration decisions and remaining items are tracked below.
 
 
 ### Checkpoint 2: architecture/backend review
@@ -954,4 +954,37 @@ Commit: `2163aabac0b13fef28c4fce946cbbe08fdb3975b`.
 
 Ported `thread_policy_set` into `src/rt/os/macos.c` and added the matching private Darwin symbol declaration in `src/rt/os/macos_sys.h`. This preserves the existing runtime/private-symbol wrapper pattern. The unrelated CoreFoundation time-zone declarations were not ported: the current `chrono.hpp` implementation still intentionally exposes UTC-only time-zone behavior and does not call those functions.
 
-Commit: pending.
+Commit: `2163aabac0b13fef28c4fce946cbbe08fdb3975b`.
+
+
+### Platform integration audit
+
+The Darwin `thread_policy_set` wrapper and private symbol declaration are now ported (checkpoint 8). The CoreFoundation time-zone declarations from LZCC were intentionally not added because the current `chrono.hpp` still implements UTC-only zones and has no corresponding call sites. The newer FTLC macOS runtime, ELF/Mach-O linkers, and AArch64 codegen changes were retained; no whole-file replacement was made.
+
+### Remaining integration items
+
+The following areas still require a dedicated port/review before declaring the merge complete:
+
+- System V x86-64 variadic argument lowering in `src/ir/lower.cpp` (aggregate register/stack classification and variadic call packing).
+- AArch64 SLP additions in `src/ir/slp.cpp` (unary and FMA vector nodes), coordinated with FTLC's newer SLP user tracking and placement logic.
+- Remaining semantic/parser differences in `src/front/parse_decls.cpp`, `parser.cpp`, `parser_state.cpp`, `sema_classes.cpp`, `sema_exceptions.cpp`, `sema_exprs.cpp`, `sema_overload.cpp`, `sema_templates.cpp`, and `preprocess.cpp`; current FTLC-side fixes were retained where they supersede LZCC behavior.
+- Remaining standard-library differences in `format.hpp`, `memory.hpp`, and `streambuf.hpp`; current FTLC implementations were retained where LZCC would remove constraints or newer formatting behavior.
+- macOS CoreFoundation time-zone integration, if the UTC-only chrono implementation is to be expanded.
+- Final build, compile-time tests, runtime tests, and CI verification on supported targets.
+
+### Published commit sequence
+
+- `a4010befe0722333cc262001117befa325ededf0` — x86-64 register and codegen cache inputs.
+- `37daa9273089792dfade4bbab3ee205df00bf1fe` — x86-64 checkpoint documentation.
+- `2dec0ccdca5b07827cc7629c847df31a2ee53c9a` — architecture/backend audit documentation.
+- `5422a8707e5b3ff872a07b87f0d399adf6119c73` — POSIX PTY and allocator statistics.
+- `bbffc534ea8538873cf1a2ef1f85f43b4e3976fe` — POSIX and driver checkpoint documentation.
+- `41a7bf957306db2896b5d1a06a89da92a549239f` — C-ABI host exports.
+- `06b7d0177ac927c5e68071f60a4140deeecd810d` — plugin transform metadata.
+- `f8cd22f7932de0ec86a25d700ddfa5574622e97b` — host export/plugin checkpoint documentation.
+- `17a08a782aba3e23a2d09af6e81faa6c36109b05` — variadic ABI investigation and remaining-work documentation.
+- `2163aabac0b13fef28c4fce946cbbe08fdb3975b` — standard-library quoted overloads.
+- `c42bbb43902870e37823567524d69683cd94edb4` — standard-library checkpoint documentation.
+- `7ecd94899d8ea0a9673b6da3a3bba27eaf71006d` — Darwin thread policy wrapper.
+
+No force push was used. The protected branches remain untouched.
