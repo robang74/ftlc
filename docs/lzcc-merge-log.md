@@ -465,3 +465,44 @@ This queue is consolidated from the earlier "Remaining Work Before Complete" sec
 Should FTL TS be integrated into LZCC's supported release/install flow, or should its newly restored source tree remain present but explicitly out of scope for LZCC releases for now?
 
 **Scope of this checkpoint:** analysis and plan only. No `unity.cpp`, IR operation list, runtime manifest, target feature gate, release workflow, or TS build target has been changed in this checkpoint.
+
+
+### 6.32 First repair pass against Stage 1 diagnostics (2026-12-31)
+
+Input: maintainer-provided GCC/Clang Stage 1 build log attached in the 2026-12-31 integration session. The failures are cross-file dependency mismatches left by the partial 0.5.10 port, not isolated missing includes.
+
+#### Commits published on `devel3`
+
+- **`c6a4bb3` — `ir: restore missing upstream IR operations and vector flags`** (`src/ir/ir.h`): added `FMinNum`/`FMaxNum`, `AddC`/`SubB`/`Carry`, `carry_looped`/`carry_seed`, `VToIntKind::SumLanes32`/`SumLanes32To64`, and `Block::short_tail`. These declarations satisfy the existing uses in `util.h`, `simplify.cpp`, `builtins.cpp`, `ifconvert.cpp`, `vectorize.cpp`, and `unroll.cpp`. Existing LZCC IR operations and block metadata were preserved.
+- **`ab66b73` — `runtime: add distinct glibc bridge state`** (`src/support/common.h`): declared the upstream global `glibc_bridge` separately from LZCC's existing `dynamic_loading`. This satisfies `parser.cpp` and the ELF writer without conflating the new FTLC bridge mode with the fork's older loader state.
+- **`85f1bfb` — `runtime: preserve TLS globals for glibc bridge mode`** (`src/backend/backend.h`): extended `add_tcb_global()` so TLS globals are not stripped when either LZCC's existing `dynamic_loading` or the new `glibc_bridge` mode is active. The existing external-runtime and clone exceptions remain intact.
+- **`f7f2cc5`, `bf7fa08`, `3e7e12d` — `build: use standard maybe_unused attribute placement`** (`src/ir/host_names.cpp`, `src/ir/jit_names.cpp`, `src/driver/upgrade.cpp`): moved GCC-incompatible trailing GNU attributes to standard C++ `[[maybe_unused]]` declaration placement. This resolves the reported GCC errors while retaining the unused-code intent.
+- **`3fed65b` — `x64: define allocator target policy traits`** (`src/arch/x64/codegen.cpp`): added `FuncGen::frameless_outside` and `FuncGen::freq_weights`, both `false`, matching the upstream x86-64 policy and satisfying the new `FuncAlloc` template requirements. The existing `follow_outer_part = false` is retained.
+- **`7b2f7f8` — `elf: reject AArch64-only relocations in legacy writer`** (`src/os/linux/elf.cpp`): added explicit `A64Adr21` and `A64Literal19` cases to the legacy executable writer's unsupported-relocation group. The static ELF writer already handles both relocation kinds; the legacy writer must reject them deliberately rather than leave switch cases unhandled.
+
+#### Diagnostic-to-fix map
+
+| Reported diagnostic | Repair |
+|---|---|
+| `glibc_bridge` undeclared in `parser.cpp` and `elf.cpp` | Added the distinct global state to `common.h`; adjusted TLS retention in `backend.h`. |
+| `FMinNum` / `FMaxNum` absent from `Op` | Added both operations to `FTL_IR_OPS`. |
+| `Carry` absent from `Op` | Added `AddC`, `SubB`, `Carry` and their carry flags/constants. |
+| `short_tail` absent from `Block` | Added the missing block bitfield. |
+| `SumLanes32` / `SumLanes32To64` absent | Added the missing `VToIntKind` enumerators. |
+| GCC rejects trailing `__attribute__((__unused__))` on definitions | Repositioned as `[[maybe_unused]]` on function/method declarations. |
+| `FuncGen::frameless_outside` / `freq_weights` absent | Added the two static allocator policy constants with upstream x64 values (`false`). |
+| A64 ADR/literal relocation enum cases not handled by legacy switch | Explicitly route these A64-only relocations to the legacy writer's unsupported-relocation fatal path. |
+
+#### Intentionally not activated in this repair pass
+
+- `src/ir/carries.cpp` now exists in the source tree, but `devel3` still does **not** include it from `unity.cpp`, declare/call `form_carries()`, or port the x86-64 carry-flag lowering/flag-preservation implementation. The new IR enum entries resolve the reported compile-time references; they do not enable the optimization. Wiring the pass before its complete backend path is integrated would risk runtime code-generation failures.
+- `glibc_bridge` is declared but is not enabled by the existing LZCC driver. `target_has_dlopen` remains false. The new runtime manifest sources and callback bridge are still a separate feature-integration task; this repair does not turn on `-fdlopen`.
+- `FMinNum`/`FMaxNum` are now valid IR opcodes because existing code already references them. A separate target/backend audit is still required before claiming that every LZCC target emits them correctly; the AArch64 backend has explicit scalar/vector cases, while the current x86-64 code generator has no direct `FMinNum`/`FMaxNum` case. Determine whether x86-64 lowering can produce these operations before deciding whether to add a lowering or backend implementation.
+
+#### Verification status and next action
+
+- All files touched by the repair commits were fetched again from `devel3` during this session. The content changes correspond to the attached diagnostics and preserve LZCC-specific state/behavior.
+- No local compiler build could be run through the GitHub file-editing connection, and the available GitHub integration here can inspect Actions but cannot dispatch `workflow_dispatch`. Therefore it is **not yet claimed** that Stage 1 passes.
+- Next validation: run a fresh `release.yml` manual dispatch at the current `devel3` head. Do not retry the earlier pre-repair Actions runs. Use the next compiler diagnostics to identify any remaining missing declarations, APIs or semantic integration gaps.
+- After Stage 1, continue to stages 2/3 and their byte-for-byte comparison, then run `ftlc`/`lzcc` personality, runtime, native-object, callback-disabled, and supported-target tests.
+
