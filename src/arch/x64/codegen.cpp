@@ -306,9 +306,10 @@ struct Fold {
         MaskTest = 12,    LeaAdd = 13,      FmaNeg = 14,      AndnNot = 15,     BlsOperand = 16,
         SplitCond = 17,   BtTest = 18,      ShiftCount = 19,  LowBits = 20,     ByteSplat = 21,
         Rol16Ext = 22,    TestCond = 23,    LeaScaled = 24,   ByteSwap16 = 25,  BzhiMask = 26,
-        BsrXor = 27,      TestReg = 28,     PTestFlags = 29,
+        BsrXor = 27,      TestReg = 28,     PTestFlags = 29,   Anchored = 30,
+        CarryFlag = 31,
     };
-    static bool reads_operands(Kind k) { return k >= Address; }
+    static bool reads_operands(Kind k) { return k >= Address && k != CarryFlag; }
 };
 
 struct MemRef {
@@ -346,7 +347,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     template <class F>
     void spares(F&& f) {
-        f(skip_, order_, carry_fused_, loc_, pos_, block_from_, block_to_, live_idx_, live_val_,
+        f(skip_, order_, carry_fused_, flag_pass_, loc_, pos_, block_from_, block_to_, live_idx_, live_val_,
           call_positions_, call_insts_, scratch_points_, alloc_scratch_,
           spill_off_, alloca_off_, seg_at_, slot_of_, block_segs_, pre_loads_, loop_slot_, home_loc_,
           uses_.start, uses_.list, block_pos_, jump_fix_, jump_target_, flags_from_prev_, live_in_,
@@ -438,6 +439,13 @@ class FuncGen : public FuncAlloc<FuncGen> {
     bool ordered_ = false;
     enum CarryFuse : u8 { CarryCompare = 1, CarryAdd = 2 };
     Vec<u8> carry_fused_;
+    Vec<u8> flag_pass_;
+    bool flags_pass_ = false;
+    void hold_flags(bool on) { keep_flags_ = a_.keep_flags = on; }
+    enum FlagPass : u8 { FlagKeep = 1, FlagUse = 2 };
+    bool carry_in(const Block* b) const {
+        return flags_pass_ && !b->preds.empty() && flag_pass_[b->preds[0]->insts.back()->id];
+    }
     const Inst* zext_bools_[4] = {};
     bool zext_bool(const Inst* c) const {
         return contains(zext_bools_, c);
@@ -489,6 +497,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     usize of_end_ = SIZE_MAX;
     Vec<u8> ovf_src_;
     void of_from(Inst* i) { of_val_ = i, of_end_ = a_.here(); }
+    bool zf_holds() const { return a_.flags_held(zf_end_); }
     void zf_from(Inst* i, bool dec = false) { zf_val_ = i, zf_end_ = a_.here(), zf_dec_ = dec; }
     bool keep_flags_ = false;
     Cond last_select_cond_ = CE;
@@ -5721,6 +5730,93 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case Op::Xor: return Alu::Xor;
             default: fatal("internal: x64: alu_of {} in {}", op_name(op), codegen_fn);
         }
+    }
+
+    static bool is_carry_arith(Op op) { return op == Op::AddC || op == Op::SubB; }
+    bool keeps_flags(const Inst* i) const {
+        if (skip_[i->id]) return true;
+        switch (i->op) {
+            case Op::Const: case Op::GlobalAddr: return true;
+            case Op::SExt: case Op::ZExt: case Op::Trunc: return !skip_[i->ops[0]->id];
+            case Op::Load: return !is_vec_ty(i->ty) && !is_vec_ty(i->mem);
+            case Op::Store: {
+                Fold::Kind v = skip_[i->ops[1]->id];
+                return !is_vec_ty(i->mem) && (v == Fold::None || v == Fold::Remat || v == Fold::LowBits);
+            }
+            default: return false;
+        }
+    }
+    void keep_carries_in_flags() {
+        flag_pass_.assign(skip_.size(), 0);
+        for (Block* b : f_.blocks) {
+            const Inst* open = nullptr;
+            usize from = 0;
+            for (usize k = 0; k < b->insts.size(); ++k) {
+                Inst* i = b->insts[k];
+                if (i->op == Op::Carry) {
+                    open = k && b->insts[k - 1] == i->ops[0] ? i : nullptr, from = k;
+                    flag_pass_[i->id] = FlagKeep;
+                } else if (is_carry_arith(i->op)) {
+                    if (open && i->ops.back() == open && i->ops.size() == 3) {
+                        if (uses_[open->id].size() == 1) skip_[open->id] = Fold::CarryFlag;
+                        for (; from < k; ++from) flag_pass_[b->insts[from]->id] = FlagKeep;
+                        flag_pass_[i->id] = FlagUse;
+                    } else if (!flag_pass_[i->id]) {
+                        flag_pass_[i->id] = FlagKeep;
+                    }
+                    if (i->op == Op::AddC && i->imm == carry_seed) carry_around(b);
+                    open = nullptr;
+                } else if (open && !keeps_flags(i)) {
+                    open = nullptr;
+                }
+            }
+        }
+    }
+    void carry_around(const Block* p) {
+        const Block* h = p->succs[0];
+        auto pass = [&](const Inst* i) { flag_pass_[i->id] = FlagKeep; };
+        usize first = 0, last = h->insts.size() - 1;
+        for (; !is_carry_arith(h->insts[first]->op); ++first) pass(h->insts[first]);
+        for (; !is_carry_arith(h->insts[last]->op); --last) pass(h->insts[last]);
+        flag_pass_[h->insts[first]->id] = FlagUse;
+        pass(p->insts.back()), pass(h->succs[0]->insts.back());
+        for (const Inst* i : h->succs[1]->insts) {
+            if (i->op != Op::Phi && i->op != Op::Const && i->op != Op::Carry) break;
+            pass(i);
+        }
+    }
+    void load_carry(const Inst* i) {
+        Inst* c = i->ops.back();
+        if (flag_pass_[i->id] == FlagUse) return;
+        u32 held = tmps_taken();
+        if (skip_[c->id] == Fold::Fused) {
+            if (emit_carry_compare(c)) a_.byte(0xF5);
+        } else if (c->is_const()) {
+            a_.byte(c->imm & 1 ? 0xF9 : 0xF8);
+        } else {
+            if (spilled(c)) a_.rm({0x0F, 0xBA}, 4, spill_mem(loc_[c->id]), false);
+            else a_.rr({0x0F, 0xBA}, 4, get_gpr(c, STmp), false);
+            a_.byte(0);
+        }
+        if (tmps_taken() & ~held) release_tmps_taken(held);
+    }
+    void carry_arith(Inst* i) {
+        bool sub = i->op == Op::SubB, in = i->ops.size() != 2 || i->imm == carry_looped, w = i->ty == Ty::I64;
+        if (in) load_carry(i);
+        if (i->imm == carry_seed) return;
+        Inst* x = i->ops[0];
+        Inst* y = i->ops[1];
+        Reg d = dest(i, STmp);
+        if (!held_in(x, d) && (held_in(y, d) || (skip_[y->id] == Fold::LoadOperand && folded_load_uses(y, d)))) {
+            if (!sub && held_in(y, d)) swap(x, y);
+            else d = scratch1();
+        }
+        move_to(d, x);
+        Alu op = sub ? (in ? Alu::Sbb : Alu::Sub) : in ? Alu::Adc : Alu::Add;
+        if (MemRef ym; is_imm32(y)) a_.alu_ri(op, d, i32(y->imm), w);
+        else if (in_memory(y, ym)) with_mem(ym, [&](const Mem& m) { a_.alu_rm(op, d, m, w); });
+        else a_.alu_rr(op, d, get_gpr(y, GTmp), w);
+        finish(i, d);
     }
 
     bool byte_bool_op(const Inst* u) const {
