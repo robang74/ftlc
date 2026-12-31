@@ -1009,3 +1009,12 @@ The nested-template `>>` close case is already handled by `devel2` template pars
 Updated `Parser::func_name()` to use `defer_home(fn_)`, so diagnostics and function-name reporting inside deferred closures identify the enclosing function. Added the LZCC native-libc redeclaration rule: preserve FTLC runtime and builtin symbols plus core memory/math routines, while allowing ordinary C-library declarations to become user entries when native libc is selected. The newer `devel2` overload visibility and translation-unit logic remains intact.
 
 Commit: pending.
+
+
+### Checkpoint 12: duplicate declaration cleanup
+
+Removed the duplicate `function_wrapper_template(bool)` declaration from `src/front/parser_impl.h`. The declaration already existed in the `devel2` baseline, so the template-wrapper integration needed only the implementation and call site; this follow-up keeps the parser interface clean.
+
+Commit: `227c086e774f92043c74a145acc6c513c8352d7f`.
+
+The `sema_funcptr.cpp` comparison did not identify a safe standalone LZCC-only change to port. The `preprocess.cpp` implementation on `devel2` already carries broader architecture and feature-query tables than the LZCC snapshot; it was retained without replacement.
