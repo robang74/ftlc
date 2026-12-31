@@ -4155,10 +4155,12 @@ Expr* Parser::adl_call(u32 name, Vec<Expr*>& args, Vec<TArg>* targs, SrcLoc loc)
 }
 
 Expr* Parser::fn_template_value(TemplateDef* td, Vec<TArg>& targs, bool has_explicit, SrcLoc loc) {
+    while (td->next && template_hidden(td)) td = td->next;
     if (has_explicit) {
         Vec<Func*> alts;
         for (TemplateDef* o = td->next; o; o = o->next) {
-            if (o->is_class || o->is_var || targs.size() > o->params.size() || !pointer_args_fit(o, targs)) continue;
+            if (o->is_class || o->is_var || template_hidden(o) || targs.size() > o->params.size() || !pointer_args_fit(o, targs))
+                continue;
             Func* of = nullptr;
             softly([&] {
                 Vec<TArg> oa = targs.size() < o->params.size() || (!o->params.empty() && o->params.back().is_pack)
@@ -4194,7 +4196,8 @@ Expr* Parser::fn_template_value(TemplateDef* td, Vec<TArg>& targs, bool has_expl
         return r;
     }
     Vec<TemplateDef*> tds;
-    for (TemplateDef* t = td; t; t = t->next) tds.push_back(t);
+    for (TemplateDef* t = td; t; t = t->next)
+        if (t == td || !template_hidden(t)) tds.push_back(t);
     if (!td->plain) return template_ref(tds, loc);
     Expr* r = fn_ref(td->plain, loc);
     mixed_refs_[r] = std::move(tds);

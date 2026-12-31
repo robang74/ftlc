@@ -1346,6 +1346,23 @@ template <class K, class V, class C, class P> unsigned long erase_if(flat_map<K,
 template <class K, class V, class C, class P> unsigned long erase_if(flat_multimap<K, V, C>& m, P pred) { return m.__erase_if(pred); }
 template <class K, class C, class P> unsigned long erase_if(flat_multiset<K, C>& s, P pred) { return s.__erase_if(pred); }
 template <class K, class C, class P> unsigned long erase_if(flat_set<K, C>& s, P pred) { return s.__erase_if(pred); }
+#define __FTL_FLAT_GUIDES(M, S)                                                                                         \
+template <class It> requires(input_iterator<It>) S(It, It) -> S<iter_value_t<It>>;                                      \
+template <class It> requires(input_iterator<It>)                                                                        \
+M(It, It) -> M<remove_const_t<typename iter_value_t<It>::first_type>, typename iter_value_t<It>::second_type>;          \
+template <class It, class C> requires(input_iterator<It> && !__ftl_alloc_like<C>) S(It, It, C) -> S<iter_value_t<It>, C>; \
+template <class It, class C> requires(input_iterator<It> && !__ftl_alloc_like<C>)                                       \
+M(It, It, C) -> M<remove_const_t<typename iter_value_t<It>::first_type>, typename iter_value_t<It>::second_type, C>;    \
+template <class R> S(from_range_t, R&&) -> S<__ftl_rv_t<R>>;                                                            \
+template <class R, class C> requires(!__ftl_alloc_like<C>) S(from_range_t, R&&, C) -> S<__ftl_rv_t<R>, C>;              \
+template <class R> requires requires(R& r) { begin(r); end(r); } M(from_range_t, R&&) -> M<__ftl_rk_t<R>, __ftl_rm_t<R>>; \
+template <class R, class C> requires(!__ftl_alloc_like<C>) M(from_range_t, R&&, C) -> M<__ftl_rk_t<R>, __ftl_rm_t<R>, C>; \
+template <class K, class V> M(initializer_list<pair<K, V>>) -> M<K, V>;                                                 \
+template <class K> S(initializer_list<K>) -> S<K>;                                                                     \
+template <class K, class V, class C> requires(!__ftl_alloc_like<C>) M(initializer_list<pair<K, V>>, C) -> M<K, V, C>;
+__FTL_FLAT_GUIDES(flat_map, flat_set)
+__FTL_FLAT_GUIDES(flat_multimap, flat_multiset)
+#undef __FTL_FLAT_GUIDES
 //@section inplace_vector
 template <class T> void __ftl_iv_reverse(T* a, T* b) {
   while (a < --b) {

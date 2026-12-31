@@ -2550,14 +2550,19 @@ void Parser::template_decl(TemplateDef* pre) {
     }
     if (var_template_spec(td)) return;
     if (member_var_template_def(td)) return;
-    if (var_template_decl(td)) {
+    if (usize start = pos_; var_template_decl(td)) {
         if (lx_.sections && !in_runtime() && attrs_in(td->pos, SIZE_MAX).section)
             fatal(loc, "a section attribute on a variable template is not supported by FTLC yet");
         if (TemplateDef* old = extern_var_template(td)) {
             old->pos = td->pos, old->var_init = td->var_init, old->params = td->params;
             return;
         }
-        if (!earlier_unit_template(td)) declare(td->name, EntryKind::Template, td, 0, loc);
+        if (!earlier_unit_template(td)) {
+            declare(td->name, EntryKind::Template, td, 0, loc);
+            if (tu_main_lines_ && !in_runtime() && !main_line(loc.line)
+                && std::any_of(toks_.begin() + start, toks_.begin() + td->var_init, [](const Token& t) { return t.kind == Tok::KwStatic; }))
+                tu_local_.push_back({td->name, td});
+        }
         return;
     }
     usize invented = pre ? 0 : append_abbreviated(td);

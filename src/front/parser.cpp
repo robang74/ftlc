@@ -117,6 +117,7 @@ Program Parser::run() {
             prog_.roots.push_back(rt(f));
     if (stack_protector)
         for (const char* f : {"__ftl_ssp_init", "__stack_chk_fail"}) prog_.roots.push_back(rt(f));
+    if (glibc_bridge) prog_.roots.push_back(rt("__ftl_glibc_bridge_start"));
     drain_lazy();
     if (parse_setup.for_object) {
         // Other translation units may use a function whose address this one only takes.
