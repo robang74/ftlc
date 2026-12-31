@@ -284,3 +284,18 @@ The 0.5.8 loader integration is present only in fragments on `devel3`:
 - No partial runtime source copy is made in this checkpoint: the new source files call compiler builtins and depend on backend/ELF/runtime state that is not yet present. Adding only the C files would move the failure from embedding to compilation or, worse, leave invalid callback/thread behavior.
 - **Next integration unit:** port callback metadata and frontend conversion; then runtime builtins and thread-entry handling; then x86-64/AArch64 backend entry stubs and Linux ELF interpreter/dynamic-segment support. Preserve the existing `dynamic_loading` and native-object semantics while mapping the Linux path onto upstream's `glibc_bridge` state.
 - **Verification:** Source and tool implementation inspection only. The missing ordered files were confirmed by fetch, and the embedder's explicit missing-file error was inspected. No build was run.
+
+
+### 6.19 Restore a buildable unsupported-loader fallback (2026-12-31)
+
+The follow-up repair was published in small commits:
+
+- **Commit `6f57dec`:** Restored the pre-0.5.8 fallback implementations of `dlopen`, `dlsym`, `dlclose`, `dlerror` and `dladdr` in `src/rt/runtime/posix_more.c`. Their behavior remains explicit: dynamic loading is unsupported and `dlerror()` reports that state.
+- **Commit `28b6236`:** Removed the absent `dlopen.c` and `glibc_bridge.c linux` entries from `src/rt/runtime/order.txt`, so runtime embedding no longer fails on those missing ordered files.
+- **Commit `fe13665`:** Set `target_has_dlopen = false` until the full loader and callback bridge is integrated. The parser therefore rejects `-fdlopen` instead of allowing an unsupported output path.
+- **Commit `cd7fb49`:** Removed the stale `-fdlopen` entry from the target-specific command-line help.
+- **Commit `b3cd90f`:** Updated `docs/targets/x64-linux.md` to state that dynamic loading is currently unavailable in this fork.
+
+The LZCC runtime-forwarding profile remains separate: it forwards selected symbols at the native-object/shared-runtime boundary and does not enable FTLC's standalone `-fdlopen` loader. That profile and its documentation were intentionally left intact.
+
+**Verification:** The old fallback block was copied from the exact FTLC 0.5.7 baseline; the missing runtime manifest entries were removed; the capability flag, CLI help and target documentation were re-fetched from `devel3`. No runtime embedding, compiler build, or tests were run in this session. A clean bootstrap remains necessary to confirm that this removes the original missing-file failure and to reveal any other partially merged runtime source gaps.
