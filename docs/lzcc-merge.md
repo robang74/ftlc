@@ -1000,3 +1000,10 @@ Commit: `0a538d0909709f782f96d8d99df16d5d4836d01d`.
 ### Checkpoint 10: parser and IR no-change audit
 
 The nested-template `>>` close case is already handled by `devel2` template parsing and does not need the older LZCC hunk. The exception-lowering differences were retained: the current implementation preserves wider offset encoding and library-base handling that the LZCC version removes. The AArch64 SLP `Unary`/`Fma` node additions remain a coordinated port item because they affect node construction, dependency traversal, emission and profitability scoring; no partial SLP edit was made. System V variadic argument lowering remains outstanding as recorded in checkpoint 6.
+
+
+### Checkpoint 11: deferred function names and native-libc declarations
+
+Updated `Parser::func_name()` to use `defer_home(fn_)`, so diagnostics and function-name reporting inside deferred closures identify the enclosing function. Added the LZCC native-libc redeclaration rule: preserve FTLC runtime and builtin symbols plus core memory/math routines, while allowing ordinary C-library declarations to become user entries when native libc is selected. The newer `devel2` overload visibility and translation-unit logic remains intact.
+
+Commit: pending.
