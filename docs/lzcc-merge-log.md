@@ -368,3 +368,13 @@ The upstream 0.5.10 near-data optimization was ported to the existing LZCC AArch
 The implementation deliberately does not import upstream's separate `codegen_after` / callee-first scheduling or register-retention optimization. Those depend on a wider call-graph scheduling and allocator contract and remain separate work. The LZCC `DataFix::func` field, native-object/function relocation support, macOS PIE behavior, and the freestanding early-return path are retained.
 
 **Verification:** Each code update was re-fetched and byte-compared with the authored content. The existing ELF writer's `A64Adr21`, `A64Literal19`, and `A64MovAbs32` patch cases were inspected. No AArch64 build, generated-code test, large-data stress test, or runtime test has run. The fallback's estimate and the ADR/literal relocation encodings require validation by an actual build and tests before this optimization can be considered verified.
+
+
+### 6.27 Restore the missing Linux glibc bridge header (2026-12-31)
+
+- **Commit `41d5c41`:** Restored `src/os/linux/glibc_bridge.h` from the upstream `master` branch to `devel3`. The restored file is byte-identical to the upstream FTLC 0.5.10 header (blob `c6de23f09ddbec2407c8b023c97fdd61e8636529`).
+- **Root cause:** `src/os/linux/elf.cpp` on `devel3` unconditionally includes `"os/linux/glibc_bridge.h"` and uses `GlibcBridge` in the static ELF writer: it reserves bridge data, fills the dynamic linker metadata, emits PT_INTERP/PT_DYNAMIC/PT_TLS segments, and chooses the architecture-specific thread-pointer offset. The header was missing from the target branch.
+- **Correct fix:** Restore the missing source header. Do **not** remove the include, suppress the ELF bridge code, or change the workflow's compiler fallback. The workflow invokes `src/unity.cpp`; it does not name this header itself. Both the cached seed compiler and the g++ fallback compile the same translation unit, so changing the YAML would only mask or move the source-tree defect.
+- **Compatibility check:** The restored upstream header exposes the exact `GlibcBridge` members and method signatures consumed by the existing `devel3` ELF writer. The include is not listed separately in `src/unity.cpp` because `elf.cpp` includes it directly.
+- **Verification:** Confirmed the file was absent on `devel3`, present on `master`, and the restored `devel3` blob now matches `master` exactly. Re-inspected the include and all bridge call sites. No compiler bootstrap or CI rerun has been performed in this session; the reported Stage 1 failure should be rerun to verify the compile proceeds beyond this missing-header error.
+
