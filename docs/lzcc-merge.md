@@ -1039,3 +1039,10 @@ Commit: pending.
 Ported the LZCC x86-64 variadic call path into the current `devel2` call lowering while retaining the current branch's call sequencing, exception handling, and raw function-pointer ABI. Fixed arguments are classified first; variadic scalar and aggregate arguments are then placed into the remaining GP/SSE argument slots or the stack area, with the required register-save-area padding and ABI vector-count handling delegated to the existing x64 backend. Native-libc host function references retain their existing address conversion path. The unrelated `other_type_arms` trap branch and LZCC-only `__ftl_fnptr_raw_wide` name were not imported.
 
 Commit: pending.
+
+
+### Checkpoint 16: AArch64 floating-point unary SLP
+
+Added a dedicated SLP `Unary` node for paired floating-point `FSqrt`, `FAbs`, and `FNeg` operations. The node builds the scalar operand dependency once and emits the corresponding vector IR operation, allowing the AArch64 NEON backend to select its native instruction rather than routing `FNeg` through the x86-specific vector bitwise path. Unary operations are gated to paired-vector mode, and the profitability model accounts for the higher scalar cost of square root. Existing `devel2` FMA recognition and its three-input dependency construction were retained unchanged.
+
+Commit: pending.
