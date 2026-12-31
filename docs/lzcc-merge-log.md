@@ -271,3 +271,16 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The earlier integration added `Function::may_hang` and the existing alias/write-summary scan computes it from whether a function with loops can reach a terminal block. A function may therefore have different optimization-relevant facts even when its instruction IDs and the previously fingerprinted properties are unchanged.
 - Upstream 0.5.10 packs this bit alongside `next_id` in the function facts hash. The same encoding is now used on `devel3`, preserving the existing hash layout without adding a separate hash word.
 - **Verification:** Compared the exact upstream `facts_key()` change and updated the sole matching expression. No cache-hit/miss regression test or compile has run.
+
+
+### 6.18 Audit the partially merged dynamic-loader / callback subsystem (2026-12-31)
+
+The 0.5.8 loader integration is present only in fragments on `devel3`:
+
+- `src/rt/runtime/order.txt` already lists `dlopen.c` and Linux-only `glibc_bridge.c`, but neither source file exists on the branch. The runtime embedder (`Embed::library_text` in `src/tools/embed.h`) explicitly fails when a file named in `order.txt` is missing. This is therefore a deterministic runtime-embedding/build blocker, not just an absent optional implementation.
+- The driver still parses `-fdlopen` / `-fno-dlopen` into `LinkFlags::dlopen`, sets the shared `dynamic_loading` state, and exposes `__builtin_ftl_dlopen()`. `threads.c` also has LZCC-specific native-object and dynamic-loading handling.
+- Upstream 0.5.10 has since evolved this path into the Linux `glibc_bridge` mechanism and the general `target_loads_libraries` callback path. The current branch lacks the bridge state/builtins, `Program::callbacks` / `Module::callbacks` metadata, callback-entry generation/reachability, `GlibcBridge` ELF layout, and the two runtime sources.
+- LZCC's existing `raw_callback_thunk`, `fp_to_raw_helper`, variadic trampolines, `lower_host_names` and native C-ABI validation are distinct functionality. They must be preserved and composed with (not replaced by) upstream's callback-entry mechanism, which also enters FTLC runtime state when a host-created thread calls back into the program.
+- No partial runtime source copy is made in this checkpoint: the new source files call compiler builtins and depend on backend/ELF/runtime state that is not yet present. Adding only the C files would move the failure from embedding to compilation or, worse, leave invalid callback/thread behavior.
+- **Next integration unit:** port callback metadata and frontend conversion; then runtime builtins and thread-entry handling; then x86-64/AArch64 backend entry stubs and Linux ELF interpreter/dynamic-segment support. Preserve the existing `dynamic_loading` and native-object semantics while mapping the Linux path onto upstream's `glibc_bridge` state.
+- **Verification:** Source and tool implementation inspection only. The missing ordered files were confirmed by fetch, and the embedder's explicit missing-file error was inspected. No build was run.
