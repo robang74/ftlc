@@ -114,7 +114,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 4. **macOS TZ (Optional):** CoreFoundation time-zone integration only if expanding beyond UTC-only `chrono.hpp`.
 5. **Verification (Critical):** Run full bootstrap build, `ftlc`/`lzcc` personality tests, runtime/ABI tests, and CI (`release.yml`) across supported targets.
 
-
+---
 
 ## 6. Integration of upstream FTLC 0.5.8–0.5.10 into `devel3`
 
@@ -145,7 +145,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 
 No build, bootstrap, runtime/ABI test, or CI result is claimed by this log update. The first documentation checkpoint records branch/state corrections and the integration plan only.
 
-
 ### 6.5 First code-overlap inventory (2026-12-31)
 
 A path-level SHA comparison between `devel3` and `master` gives the following initial classification. This is a fingerprint inventory, not a semantic review:
@@ -175,7 +174,6 @@ The identical `regalloc.cpp` and `cache.cpp` blobs are evidence that some upstre
 
 No code change is implied by this inventory. Each item requires source-level semantic review before porting or declaring it complete.
 
-
 ### 6.7 Build-wiring correction: orphan x86 carry-pass include (2026-12-31)
 
 - **Commit `25fddf6`:** Removed the `#include "ir/carries.cpp"` directive from `src/unity.cpp` on `devel3`.
@@ -183,7 +181,6 @@ No code change is implied by this inventory. Each item requires source-level sem
 - Upstream 0.5.10 adds `src/ir/carries.cpp` as part of a larger optimization path. Copying that file alone would be incomplete and would introduce unresolved IR/API dependencies. Its integration is deferred until the operation definitions, IR verification/printing, code generation, and carry-flag dataflow are ported as a coherent subsystem.
 - This change removes a guaranteed missing-include failure for x86-64 unity builds without disabling any carry-pass functionality that was actually implemented on `devel3`.
 - **Verification:** Repository source inspection only. No compiler build or CI run was available from the GitHub file-editing workflow; a build on the branch is still required to confirm there are no other missing includes.
-
 
 ### 6.8 Reconnect upstream field-scaling optimization (2026-12-31)
 
@@ -193,7 +190,6 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The pass is wired into the x86-64 backend, matching upstream's 0.5.10 location. No AArch64 invocation has been added.
 - **Verification:** Source-level dependency and call-site inspection only. No compiler build or optimization regression tests have been run. In particular, test coverage should compare generated code and results for shifted-and-masked field extraction at `-O0` and optimized levels.
 
-
 ### 6.9 Restore the missing `Function::may_hang` state (2026-12-31)
 
 - **Commit `ea8c992`:** Added `bool may_hang = true;` to `Function` in `src/ir/ir.h`, matching the upstream 0.5.10 data model.
@@ -201,7 +197,6 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The conservative default `true` is intentional: until the write-summary analysis has classified a function, optimizations must not assume it terminates. The analysis subsequently sets the value from the CFG for scanned functions.
 - This is a data-model completion for code already present in the integration branch, not a new algorithmic change.
 - **Verification:** Declaration and all visible analysis assignments were source-inspected. No build or optimizer regression tests have run yet.
-
 
 ### 6.10 Reconnect upstream local-field and NEON conversion passes (2026-12-31)
 
@@ -213,7 +208,6 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The target guard for conversion clamping is preserved: it runs only when `target_has_neon`, as upstream intends.
 - **Verification:** Source-level identity, declaration and pipeline-order inspection only. No compiler build or architecture regression tests have run. Validate local-allocation widening and AArch64 vector conversion cases, including no-change cases and repeated cleanup.
 
-
 ### 6.11 Remove artificial child-interval caps in the allocator (2026-12-31)
 
 - **Commit `103498d`:** Removed the `max_children = 4096` early exits from loop-region and cold-region splitting in `src/backend/funcalloc.h`, and removed the `skip_dormant` shortcut for functions with more than 64 loop headers.
@@ -221,7 +215,6 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The surrounding LZCC changes to per-call clobber masks, kept argument registers, call-frequency weighting, frame splitting and allocation constraints were retained. No upstream allocator file replacement was performed.
 - The change removes heuristic work limits; it does not change the register-class or ABI model. It may increase allocator time/memory on very large or deeply nested functions, so stress testing remains necessary.
 - **Verification:** The remaining allocator diff against upstream was checked; `src/backend/regalloc.cpp` and `src/backend/regalloc.h` are already blob-identical to upstream 0.5.10. No build, compile-time benchmark, or codegen regression test has run yet.
-
 
 ### 6.12 Restore keyed function-pack cache calls (2026-12-31)
 
@@ -231,7 +224,6 @@ No code change is implied by this inventory. Each item requires source-level sem
 - Upstream's larger cache additions (cross-command pack links, final-program reuse, and full-result verification) have **not** been copied. The current LZCC branch has additional driver modes and cache inputs; those features require separate key/behavior audits before enabling reuse.
 - **Verification:** Call signatures were compared against the exact `cache.cpp` declarations. No build or cache regression tests have run yet.
 
-
 ### 6.13 Integrate upstream 0.5.10 SLP improvements while retaining LZCC unary nodes (2026-12-31)
 
 - **Commit `f833197`:** Ported the upstream 0.5.10 `src/ir/slp.cpp` implementation, while retaining LZCC's `Node::Unary` support for `FSqrt` and `FAbs`.
@@ -240,7 +232,6 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The AArch64 assembler helpers (`a64_asm.h`), NEON form definitions (`neon_form.h`), byte-vectorizer (`vectorize_bytes.h`) and `neon_vops.h` were already byte-identical to upstream 0.5.10, so no copies were needed for this SLP integration.
 - **Verification:** The published file was fetched again and byte-compared with the authored result. No build, SLP tests, or AArch64 runtime tests have run; validate both floating-point and integer SLP, especially the retained unary cases.
 
-
 ### 6.14 Complete the AArch64 relocation-kind declarations (2026-12-31)
 
 - **Commit `9fccb36`:** Added `A64Adr21` and `A64Literal19` to `Backend::RelocKind` in `src/backend/backend.h`.
@@ -248,7 +239,6 @@ No code change is implied by this inventory. Each item requires source-level sem
 - This checkpoint only completes the backend relocation data model. The AArch64 generator on `devel3` does **not yet emit** these relocation kinds; the upstream near-data ADR/literal optimization remains a separate integration task and is not claimed as enabled here.
 - The x86-64 build should also compile the ELF writer's switch with the now-defined enum values; the A64 emitter's use remains guarded by target-specific code paths.
 - **Verification:** Confirmed the two ELF references and their patching logic, and re-fetched the updated enum. No compile, link, AArch64 execution, or macOS test has run.
-
 
 ### 6.15 x86-64 constant-division quotient optimization (2026-12-31)
 
@@ -264,14 +254,12 @@ No code change is implied by this inventory. Each item requires source-level sem
 - The writer list is cached for the current block during one rematerialization pass and rebuilt on block change. It is reset before the pass so stale block pointers cannot leak across invocations.
 - **Verification:** Function body and field/reset wiring were checked against upstream and the updated file was fetched back byte-for-byte. No build, allocator stress test or generated-code equivalence test has run.
 
-
 ### 6.17 Include the non-termination summary in function-cache fingerprints (2026-12-31)
 
 - **Commit `75904cc`:** Added `f.may_hang` to `facts_key()` in `src/ir/pipeline.cpp`.
 - The earlier integration added `Function::may_hang` and the existing alias/write-summary scan computes it from whether a function with loops can reach a terminal block. A function may therefore have different optimization-relevant facts even when its instruction IDs and the previously fingerprinted properties are unchanged.
 - Upstream 0.5.10 packs this bit alongside `next_id` in the function facts hash. The same encoding is now used on `devel3`, preserving the existing hash layout without adding a separate hash word.
 - **Verification:** Compared the exact upstream `facts_key()` change and updated the sole matching expression. No cache-hit/miss regression test or compile has run.
-
 
 ### 6.18 Audit the partially merged dynamic-loader / callback subsystem (2026-12-31)
 
@@ -284,7 +272,6 @@ The 0.5.8 loader integration is present only in fragments on `devel3`:
 - No partial runtime source copy is made in this checkpoint: the new source files call compiler builtins and depend on backend/ELF/runtime state that is not yet present. Adding only the C files would move the failure from embedding to compilation or, worse, leave invalid callback/thread behavior.
 - **Next integration unit:** port callback metadata and frontend conversion; then runtime builtins and thread-entry handling; then x86-64/AArch64 backend entry stubs and Linux ELF interpreter/dynamic-segment support. Preserve the existing `dynamic_loading` and native-object semantics while mapping the Linux path onto upstream's `glibc_bridge` state.
 - **Verification:** Source and tool implementation inspection only. The missing ordered files were confirmed by fetch, and the embedder's explicit missing-file error was inspected. No build was run.
-
 
 ### 6.19 Restore a buildable unsupported-loader fallback (2026-12-31)
 
@@ -300,7 +287,6 @@ The LZCC runtime-forwarding profile remains separate: it forwards selected symbo
 
 **Verification:** The old fallback block was copied from the exact FTLC 0.5.7 baseline; the missing runtime manifest entries were removed; the capability flag, CLI help and target documentation were re-fetched from `devel3`. No runtime embedding, compiler build, or tests were run in this session. A clean bootstrap remains necessary to confirm that this removes the original missing-file failure and to reveal any other partially merged runtime source gaps.
 
-
 ### 6.20 NEON reciprocal-division safety and deferred strlen inlining (2026-12-31)
 
 - **Commit `bbb3aaa`:** Updated the candidate predicate in `src/ir/constants.cpp::reciprocal_invariant_divisions()` to skip signed division/remainder (`SDiv` / `SRem`) on NEON targets, matching upstream 0.5.10. Unsigned operations remain eligible.
@@ -309,7 +295,6 @@ The LZCC runtime-forwarding profile remains separate: it forwards selected symbo
 - Other `inline.cpp` differences were deliberately retained: LZCC's `CvaRegs`/varargs frame pinning is required by its variadic lowering, and its runtime-object / external-runtime reachability rules and function-address relocation handling are distinct from upstream's dynamic-loader callback model.
 - **Verification:** The reciprocal predicate and both `strlen` conditions were compared with upstream and applied at their unique call sites. No compiler build, NEON arithmetic tests, or noinline regression test has run.
 
-
 ### 6.21 Preserve BMI1 bit-mask idioms in x86-64 test folding (2026-12-31)
 
 - **Commit `fd23c28`:** Added the upstream `bmi_and()` pattern check to `src/arch/x64/codegen.cpp` and excluded those patterns from `Fold::TestReg`.
@@ -317,7 +302,6 @@ The LZCC runtime-forwarding profile remains separate: it forwards selected symbo
 - The change is guarded by `bmi_`; it does not affect non-BMI1 targets. LZCC's existing `BlsOperand` representation and emitter were already present and are reused.
 - Runtime manifest audit: every source file still listed in `src/rt/runtime/order.txt` was fetched successfully in batches; the target-specific `src/rt/arch/x64.c`, `src/rt/os/linux_sys.h`, and `src/rt/os/linux.c` also exist. No additional missing runtime source was found after removing the incomplete loader entries.
 - **Verification:** The helper and guard were compared against upstream 0.5.10 and inserted at the corresponding x86-64 codegen point; all manifest file existence checks succeeded. No build, assembly inspection, or BMI1 runtime test has run.
-
 
 ### 6.22 Track the opened file identity for `#embed` cache correctness (2026-12-31)
 
@@ -339,7 +323,6 @@ The helper had exactly one caller on `devel3`, at the same site removed upstream
 
 **Verification:** Searched all affected frontend translation units and confirmed that the helper's only call/declaration/definition were removed. The three commits are published separately for review. No parser build or concept/template regression suite has run.
 
-
 ### 6.24 Post-change source cross-check and branch relation (2026-12-31)
 
 - Re-fetched the current `devel3` versions of `src/ir/passes.h`, `src/ir/pipeline.cpp`, `src/ir/ir.h`, `src/targets.h`, `src/arch/x64/codegen.cpp`, `src/rt/runtime/posix_more.c` and `src/rt/runtime/order.txt`. The expected declarations, pass call sites, `may_hang` fingerprint bit, BMI1 guard, keyed writer cache, fallback `dlopen` stubs, and loader-free runtime manifest are present.
@@ -348,14 +331,12 @@ The helper had exactly one caller on `devel3`, at the same site removed upstream
 - The current `devel3` versus `master` comparison is still **diverged**, with common ancestor `b4d0130` (FTLC 0.5.7). GitHub reports 3 commits on the `master` side and 113 commits on the `devel3` side relative to that ancestor. This confirms that the target branch retains its own integration history; it is not a fast-forward from the current upstream line.
 - **Verification:** This is a source/branch metadata audit only. No local checkout, compiler bootstrap, testsuite, or CI run has been completed. The merge remains an integration-in-progress, not a release-ready validation.
 
-
 ### 6.25 Guarded BMI2 right-shift lowering (2026-12-31)
 
 - **Commit `0786947`:** Added the upstream `low_bits_read(const Inst*, int)` use-analysis helper to `src/arch/x64/codegen.cpp` and enabled the BMI2 `RORX` lowering for constant logical right shifts when the shifted result's upper bits are not observed.
 - The guard checks consumers of the shift result (`i`), not the source operand. This is correct: `RORX` differs from `SHR` only in the wrapped upper bits; the use analysis proves those bits are unobserved before selecting the rotate instruction.
 - The helper and emitted condition were compared against the exact upstream 0.5.10 implementation and confirmed identical. Existing LZCC-specific shift-count folding, BMI2 variable-shift handling, and flag tracking remain unchanged.
 - **Verification:** Source-level identity and use-def reasoning only. No compiler build, emitted-instruction inspection, or BMI2 runtime differential test has run; test consumers that use only low bits, and negative cases that inspect upper bits.
-
 
 ### 6.26 AArch64 near-data addressing and far-range fallback (2026-12-31)
 
@@ -369,7 +350,6 @@ The implementation deliberately does not import upstream's separate `codegen_aft
 
 **Verification:** Each code update was re-fetched and byte-compared with the authored content. The existing ELF writer's `A64Adr21`, `A64Literal19`, and `A64MovAbs32` patch cases were inspected. No AArch64 build, generated-code test, large-data stress test, or runtime test has run. The fallback's estimate and the ADR/literal relocation encodings require validation by an actual build and tests before this optimization can be considered verified.
 
-
 ### 6.27 Restore the missing Linux glibc bridge header (2026-12-31)
 
 - **Commit `41d5c41`:** Restored `src/os/linux/glibc_bridge.h` from the upstream `master` branch to `devel3`. The restored file is byte-identical to the upstream FTLC 0.5.10 header (blob `c6de23f09ddbec2407c8b023c97fdd61e8636529`).
@@ -377,8 +357,6 @@ The implementation deliberately does not import upstream's separate `codegen_aft
 - **Correct fix:** Restore the missing source header. Do **not** remove the include, suppress the ELF bridge code, or change the workflow's compiler fallback. The workflow invokes `src/unity.cpp`; it does not name this header itself. Both the cached seed compiler and the g++ fallback compile the same translation unit, so changing the YAML would only mask or move the source-tree defect.
 - **Compatibility check:** The restored upstream header exposes the exact `GlibcBridge` members and method signatures consumed by the existing `devel3` ELF writer. The include is not listed separately in `src/unity.cpp` because `elf.cpp` includes it directly.
 - **Verification:** Confirmed the file was absent on `devel3`, present on `master`, and the restored `devel3` blob now matches `master` exactly. Re-inspected the include and all bridge call sites. No compiler bootstrap or CI rerun has been performed in this session; the reported Stage 1 failure should be rerun to verify the compile proceeds beyond this missing-header error.
-
-
 
 ### 6.28 Keep the restored ELF helper separate from deferred `dlopen` support (2026-12-31)
 
@@ -402,7 +380,6 @@ The remaining work recorded by this log and the preceding integration checkpoint
 7. **Documentation and release policy:** decide whether upstream FTL TS and source archives are intentionally excluded from LZCC releases, and document only capabilities actually available in both compiler personalities.
 
 This queue is consolidated from the earlier "Remaining Work Before Complete" section and the later per-checkpoint verification notes. It is intentionally not a claim that the items above have been newly tested or completed.
-
 
 ### 6.30 Actions status after the header repair (2026-12-31)
 
@@ -466,7 +443,6 @@ Should FTL TS be integrated into LZCC's supported release/install flow, or shoul
 
 **Scope of this checkpoint:** analysis and plan only. No `unity.cpp`, IR operation list, runtime manifest, target feature gate, release workflow, or TS build target has been changed in this checkpoint.
 
-
 ### 6.32 First repair pass against Stage 1 diagnostics (2026-12-31)
 
 Input: maintainer-provided GCC/Clang Stage 1 build log attached in the 2026-12-31 integration session. The failures are cross-file dependency mismatches left by the partial 0.5.10 port, not isolated missing includes.
@@ -506,8 +482,6 @@ Input: maintainer-provided GCC/Clang Stage 1 build log attached in the 2026-12-3
 - Next validation: run a fresh `release.yml` manual dispatch at the current `devel3` head. Do not retry the earlier pre-repair Actions runs. Use the next compiler diagnostics to identify any remaining missing declarations, APIs or semantic integration gaps.
 - After Stage 1, continue to stages 2/3 and their byte-for-byte comparison, then run `ftlc`/`lzcc` personality, runtime, native-object, callback-disabled, and supported-target tests.
 
-
-
 ### 6.33 FTL TS project scope and the separate runtime memo process (2026-12-31)
 
 The maintainer clarified that FTL TS is part of the overall FTLC/LZCC project and its release artifacts/build procedure should be retained. This supersedes the open product-scope question in section 6.31: FTL TS is **in scope for the project and release pipeline**, but is **not a dependency of the LZCC compiler-source integration**.
@@ -518,8 +492,6 @@ Keep these two upstream release mechanisms distinct:
 2. **FTL TS (`ts/`):** this is a standalone TypeScript compiler written in C++ and built by FTLC. Its source, documentation, licenses and notices are part of the project. Its release build is downstream of a working FTLC compiler. For the ARM64 Linux artifact, upstream's release workflow runs the built ARM64 FTL TS executable under QEMU to perform its `--embed-libs` operation; that is an execution step for producing the self-contained TS artifact, not FTLC runtime training.
 
 **Integration consequence:** preserve `ts/` and its licenses/notices and plan a separate FTL TS build/package path in the LZCC release workflow, including the ARM64 QEMU execution needed by `--embed-libs`. Do not mix TS compiler sources into `src/unity.cpp`, the LZCC frontend/IR/backend port, or the runtime memo source list. The TS release path can be wired after the core compiler bootstrap is reliable, but it remains an intended project deliverable—not an optional scope decision.
-
-
 
 ### 6.34 AArch64 lowering for restored minnum and integer lane reductions (2026-12-31)
 
@@ -534,8 +506,6 @@ Keep these two upstream release mechanisms distinct:
 **Remaining target audit:** Upstream x86-64 codegen also has no direct `FMinNum`/`FMaxNum` switch case, and the loop vectorizer's min-number path is target-feature-sensitive. Keep the LZCC x64 backend unchanged for now; before claiming all targets support the builtin, audit the exact declarations/call sites that can lower `__builtin_ftl_fminnum` / `__builtin_ftl_fmaxnum` on x86-64. Do not copy AArch64 instruction semantics into the x64 backend.
 
 **Integration boundary:** This does not wire `src/ir/carries.cpp`, `form_carries()`, or the x86-64 carry-flag pass. The carry operations remain data-model declarations only; the pass stays disabled until the full x64 code-generation and flag-lifetime implementation is ported as a coherent unit.
-
-
 
 ### 6.35 Review of the next Stage 2/3 build diagnostics (2026-12-31)
 
@@ -573,8 +543,6 @@ Input: maintainer's latest build log. It shows the x86-64 Linux compiler and plu
 
 All three fixes above were committed after inspecting the relevant source and comparing the AArch64/optimizer paths with upstream. They have not yet been validated by a fresh CI build or runtime tests. The `vectorize_records` pass remains deliberately unwired until its full-unroll precondition is represented faithfully in the LZCC pipeline.
 
-
-
 ### 6.36 Declare restored nested-minimum pass in the shared IR interface (2026-12-31)
 
 - **Commit `da9ddecb`:** Added `bool fold_nested_minimums(Function& f);` to `src/ir/passes.h`, immediately after `merge_select_diamonds()`.
@@ -582,8 +550,6 @@ All three fixes above were committed after inspecting the relevant source and co
 - **Upstream parity:** `master` declares `fold_nested_minimums(Function&)` beside `merge_select_diamonds(Function&)`; `devel3` was missing only this declaration. The implementation and unity inclusion were already present.
 - **Fix boundary:** no build-script or compiler-flag change is warranted. The `-Wno-padding` note is a GCC option-recognition message after the compile failure, not the cause of the failure. Keep the existing warning policy unchanged for this repair.
 - **Verification:** confirmed the declaration is now present on `devel3` and matches the upstream interface. A fresh Stage 1 build is still required; no local bootstrap was executed here.
-
-
 
 ### 6.37 Full recursive source-tree comparison: current `devel3` versus upstream `master` (2026-12-31)
 
@@ -616,15 +582,12 @@ Do not aim for byte-identical source trees: LZCC has intentional compiler-driver
 
 Integration is considered complete only when each current upstream code/release change is accounted for in the classification above, LZCC-only behavior has been preserved, and all intentionally deferred capabilities remain explicitly gated/documented. Only then should the final compile/test cleanup pass be treated as the remaining task. The current work is still in the comparison/integration phase.
 
-
-
 ### 6.38 Carry optimizer source wiring (2026-12-31)
 
 - **Commit 1:** Declared `form_carries(Function&)` in `src/ir/passes.h`, alongside the related x64 IR transformation declarations.
 - **Commit 2:** Added `#include "ir/carries.cpp"` inside the existing `#if defined(FTL_ARCH_X64)` unity-build branch, immediately before `arch/x64/codegen.cpp`, matching upstream's architecture gate and declaration/definition order.
 - This makes the already-restored `src/ir/carries.cpp` a real x64 build component while keeping it out of AArch64/WASM/other targets. It is not yet invoked: x64 codegen's carry-flag tracking and `AddC`/`SubB`/`Carry` lowering must be ported before calling `form_carries()`.
 - The next homogeneous change group is the x64 backend carry contract: IR-forming invocation, flag-liveness analysis, carry reload/seed handling, carry arithmetic emission, and flag-preserving instruction selection. Do not enable the pass until those pieces land together.
-
 
 ### 6.39 Port x64 carry flag tracking and arithmetic helpers (2026-12-31)
 
@@ -636,7 +599,6 @@ Integration is considered complete only when each current upstream code/release 
 - This commit deliberately does **not** call `form_carries()` or enable carry operations in the emitter. The next group must wire the pass trigger, folded carry compare detection, instruction-emission flag windows, compare reuse and `AddC`/`SubB`/`Carry` opcode cases together.
 - **Verification:** source comparison and dependency checks only; no x64 compiler build or machine-code execution has been run.
 
-
 ### 6.40 Wire carry formation and EFLAGS preservation through x64 code generation (2026-12-31)
 
 - **Commit `955aac1`:** Connected the carry pass to the x64 backend in `src/arch/x64/codegen.cpp`.
@@ -646,7 +608,6 @@ Integration is considered complete only when each current upstream code/release 
 - Added compare-flag reuse (`compare_held()`), zero-flag hold checks, and the x64 emitter cases for `AddC`, `SubB` and `Carry` (including ADC/SBB and SETC-based materialization).
 - This is the first source-level end-to-end wiring of the feature, but it remains unverified. The next comparison pass must review the entire carry-related upstream diff and ensure all EFLAGS-clobbering paths (especially branches, calls, edge moves, wrapped frames, debug/CFI paths, and split allocation regions) obey the carry window. Then add focused IR-to-machine-code tests before relying on the optimization.
 - **Verification:** no local build, disassembly comparison, runtime arithmetic test or CI run has been performed. The user's stated policy remains to complete the source integration audit before the final compile/test cleanup pass.
-
 
 ### 6.41 Complete carry-aware operand folding, allocation and frame policy (2026-12-31)
 
@@ -658,7 +619,6 @@ Integration is considered complete only when each current upstream code/release 
 - Frame wrapping now refuses to create a wrapper whose entry carries live EFLAGS state. This prevents a generated prologue from silently clobbering a carry chain.
 - **Verification:** source-level comparison only. The remaining EFLAGS-sensitive scalar operations and assembler rewind bookkeeping are the next emitter review group; no build or runtime tests have been run.
 
-
 ### 6.42 Preserve EFLAGS across ordinary x64 instruction selection and assembler rollback (2026-12-31)
 
 - **Commit `c2fedd5`:** Completed additional flag-preserving scalar lowering paths in `src/arch/x64/codegen.cpp` and assembler state maintenance.
@@ -669,13 +629,11 @@ Integration is considered complete only when each current upstream code/release 
 - The existing `x64_asm.h` move tracking was already identical to upstream, so this change updates only its rollback consumer.
 - **Verification:** source-level parity with upstream for the selected hunks. No emitted instruction/flag-lifetime tests have run.
 
-
 ### 6.43 Correct an accidental placeholder in the x64 BLS lowering edit (2026-12-31)
 
 - **Commit `3a96934`:** Restored the existing `BlsOperand` AND/XOR code-generation branch in `src/arch/x64/codegen.cpp`. During the EFLAGS-preservation edit, a temporary placeholder had been inserted in place of that original branch. The placeholder is removed and the original BLS instruction selection, `finish()`, and AND zero-flag tracking are restored.
 - This was an editing mistake, not an upstream integration change. The correction is kept as its own commit so the transient broken state remains visible and the repair is explicit.
 - **Verification:** re-fetched the current file and confirmed the placeholder text is absent and the original BLS branch is present. No compiler build has been run.
-
 
 ### 6.44 Restore the upstream full-unroll gate for AArch64 record vectorization (2026-12-31)
 
@@ -684,7 +642,6 @@ Integration is considered complete only when each current upstream code/release 
 - **Root cause:** `vectorize_records()` and its implementation were present but the pipeline call and pass declaration were missing. The existing LZCC unroller already returns `2` for the full-unroll case, so no change to the unroller itself was needed; only the state lifetime and invocation were missing.
 - This closes the unused `vectorize_records()` warning as an integration omission rather than silencing it. It also brings the AArch64 optimizer sequence closer to upstream while preserving LZCC's own unroll implementation.
 - **Verification:** source-level inspection only; no AArch64 bootstrap, record-vectorized output, or runtime equivalence test has been executed.
-
 
 ### 6.45 Correction to the path-level classification in section 6.37 (2026-12-31)
 
@@ -704,7 +661,6 @@ Other directly confirmed divergent paths include `src/front/preprocess.cpp`, `sr
 Warning interpretation update: the unused `BuildCache::discard_program`, `lookup_program`, and `discard_results` functions in `cache.cpp` are present identically upstream. Their absence from current driver call sites is not a missing upstream code port. Keep them pending only as a decision about whether LZCC should adopt the corresponding whole-program cache path; do not label them merge omissions.
 
 This correction supersedes the inaccurate file-level classifications in section 6.37. The high-level subsystem plan remains valid, but future work will prioritize only verified, semantically relevant deltas.
-
 
 ### 6.46 Session hand-off: remaining integration work and review boundary (2026-12-31)
 
@@ -736,8 +692,6 @@ At this checkpoint, the source-level integration work completed in sections 6.41
 - Next code group should be **AArch64 call-preservation/codegen ordering**, kept separate from x64 BMI2 and driver/glibc bridge work. It spans IR scheduling metadata, AArch64 emitted-code analysis, and ABI-aware argument-register allocation; do not cherry-pick only the allocator call-mask fields.
 - No changes were made to `master` or any branch other than `devel3`. No build/test result is claimed in this entry.
 
-
-
 ### 6.47 Fix two bootstrap compile errors (2026-12-31)
 
 - **Commit 4cf1c6b:** Removed the second declaration of `small` in `src/ir/pipeline.cpp`. The earlier declaration already covers the vectorization and unroll gates, so the duplicate local was unnecessary and caused the stage-1 bootstrap compilation failure.
@@ -760,7 +714,6 @@ At this checkpoint, the source-level integration work completed in sections 6.41
 - The `free(): double free detected` / signal 6 is downstream of the frontend error during compiler error recovery; it should be re-evaluated after the unsupported intrinsic path is removed. No independent memory-management fix is justified from this log alone.
 - **Verification:** confirmed the release workflow has seven `-Wno-padding` occurrences and the AArch64/x86 intrinsic guards are mutually exclusive. Source-level check only; no AArch64 bootstrap rerun has been performed.
 
-
 ### 6.50 Correct release-asset warning flags and cross-target intrinsic gating (2026-12-31)
 
 - **Commit `a2e953a`:** Added `-Wno-padding` to the `flags` array in `tools/build-release.sh`. The seven occurrences in `.github/workflows/release.yml` covered the bootstrap and helper commands, but the release-asset builder has its own independent flags array. Its x64, AArch64, macOS, Windows and WASI target compilations therefore still emitted FTLC's `[-Wpadding]` diagnostic. This closes the missing propagation path rather than changing the structure of `LzccOpts`.
@@ -768,3 +721,4 @@ At this checkpoint, the source-level integration work completed in sections 6.41
 - **Correction to 6.49:** Its explanation that `__aarch64__` would exclude the x86 section in the mixed host/target case was incomplete. The observed failure confirms that FTLC's target macro, not the host compiler's architecture macro, must control this exclusion.
 - The reported double-free / signal 6 remains unclassified. It may be a secondary failure during diagnostic recovery, but only a successful rerun after the intrinsic fix can establish whether it persists independently.
 - **Verification:** source-level checks confirm the release-asset flags now include `-Wno-padding` and the x86 prelude condition excludes `FTL_ARCH_A64`. No release workflow or AArch64 build has been executed in this session.
+
