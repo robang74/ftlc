@@ -657,3 +657,14 @@ Integration is considered complete only when each current upstream code/release 
 - Restored the upstream `reads_wide_in_place()` analysis and used it, together with the existing folded-index proof, when allowing zero-extended 32-bit values to remain in a 64-bit register. Carry-fused compares are excluded from this shortcut.
 - Frame wrapping now refuses to create a wrapper whose entry carries live EFLAGS state. This prevents a generated prologue from silently clobbering a carry chain.
 - **Verification:** source-level comparison only. The remaining EFLAGS-sensitive scalar operations and assembler rewind bookkeeping are the next emitter review group; no build or runtime tests have been run.
+
+
+### 6.42 Preserve EFLAGS across ordinary x64 instruction selection and assembler rollback (2026-12-31)
+
+- **Commit `c2fedd5`:** Completed additional flag-preserving scalar lowering paths in `src/arch/x64/codegen.cpp` and assembler state maintenance.
+- While `hold_flags()` is active, integer addition now prefers LEA forms (including `add -1` via INC) so it does not overwrite the carry chain. Low-bit zero-extension operands are simplified before selecting the LEA operands.
+- ANDN lowering now handles a folded memory operand and marks the result's zero flag for later reuse; BLS AND likewise records its ZF-producing operation.
+- Small left shifts by 1–3 can use LEA even when the source needs to be copied into the destination, allowing the operation to preserve EFLAGS during a carry window.
+- Rewinding an unparked move now resets `Asm::moves_to`; otherwise `flags_held()` could incorrectly treat discarded move bytes as still present and claim EFLAGS survived.
+- The existing `x64_asm.h` move tracking was already identical to upstream, so this change updates only its rollback consumer.
+- **Verification:** source-level parity with upstream for the selected hunks. No emitted instruction/flag-lifetime tests have run.
