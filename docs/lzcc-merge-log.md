@@ -183,3 +183,12 @@ No code change is implied by this inventory. Each item requires source-level sem
 - Upstream 0.5.10 adds `src/ir/carries.cpp` as part of a larger optimization path. Copying that file alone would be incomplete and would introduce unresolved IR/API dependencies. Its integration is deferred until the operation definitions, IR verification/printing, code generation, and carry-flag dataflow are ported as a coherent subsystem.
 - This change removes a guaranteed missing-include failure for x86-64 unity builds without disabling any carry-pass functionality that was actually implemented on `devel3`.
 - **Verification:** Repository source inspection only. No compiler build or CI run was available from the GitHub file-editing workflow; a build on the branch is still required to confirm there are no other missing includes.
+
+
+### 6.8 Reconnect upstream field-scaling optimization (2026-12-31)
+
+- **Commit `a5c52d4`:** Added the missing `scale_fields_in_place(Function&)` declaration to `src/ir/passes.h`.
+- **Commit `cbe4920`:** Added the x86-64 optimizer's `g_field` feature detection for `Shl` over `And` / `ZExt` and invoked `scale_fields_in_place(f_)` when such patterns occur.
+- The implementation itself was already present in `src/ir/prepare_codegen.cpp` on `devel3` and is byte-identical to upstream 0.5.10. This was therefore a missing declaration/dispatch integration, not a missing algorithm.
+- The pass is wired into the x86-64 backend, matching upstream's 0.5.10 location. No AArch64 invocation has been added.
+- **Verification:** Source-level dependency and call-site inspection only. No compiler build or optimization regression tests have been run. In particular, test coverage should compare generated code and results for shifted-and-masked field extraction at `-O0` and optimized levels.
