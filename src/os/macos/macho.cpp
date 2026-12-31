@@ -86,10 +86,11 @@ struct Import {
 String bind_opcodes(const Vec<Import>& imports, usize seg, u64 off) {
     String o = "\x51";
     o += char(0x70 | seg), put_uleb(o, off);
-    for (const Import& i : imports)
+    for (const Import& i : imports) {
         if (i.library == 0) o += '\x3e';
         else o += '\x20', put_uleb(o, i.library);
         o += '\x40', o += i.symbol, o += '\0', o += '\x90';
+    }
     return o += '\0';
 }
 void put_export_node(String& o, Span<const Pair<String, u64>> names, usize depth) {
