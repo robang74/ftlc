@@ -704,3 +704,35 @@ Other directly confirmed divergent paths include `src/front/preprocess.cpp`, `sr
 Warning interpretation update: the unused `BuildCache::discard_program`, `lookup_program`, and `discard_results` functions in `cache.cpp` are present identically upstream. Their absence from current driver call sites is not a missing upstream code port. Keep them pending only as a decision about whether LZCC should adopt the corresponding whole-program cache path; do not label them merge omissions.
 
 This correction supersedes the inaccurate file-level classifications in section 6.37. The high-level subsystem plan remains valid, but future work will prioritize only verified, semantically relevant deltas.
+
+
+### 6.46 Session hand-off: remaining integration work and review boundary (2026-12-31)
+
+At this checkpoint, the source-level integration work completed in sections 6.41–6.44 is committed, and the path-level corrections in 6.45 have been applied. I am stopping before making further speculative code changes so the current state can be reviewed as a coherent checkpoint.
+
+#### Completed in this session
+
+- x64 carry-aware allocation/folding and EFLAGS-preserving instruction selection are recorded in 6.41–6.43. The accidental BLS placeholder was corrected in its own commit; the current file was re-fetched and checked for the restored branch.
+- AArch64 record vectorization is now connected to the optimization pipeline under the upstream-equivalent `full && !small` gate (6.44).
+- The allocator/cache path classification was corrected using blob-SHA comparison (6.45): `regalloc.cpp/.h`, `cache.cpp`, and `run.cpp` are identical to upstream; the remaining `funcalloc.h` textual difference is whitespace only. The earlier claims that these were substantive pending ports are withdrawn.
+
+#### Still pending — do not treat as completed
+
+1. **AArch64 call-preservation and codegen ordering.** Upstream 0.5.10's `src/ir/pipeline.cpp` adds a callee-first scheduling helper and records per-function codegen ordering; `src/arch/a64/codegen.cpp` adds `FuncCode::clobbers`, `tables`, and literal-pool boundary metadata, decodes generated instructions to derive clobber masks, and uses the known callee masks plus ABI argument-register allocation to preserve values across calls. The current LZCC tree does not yet have the complete dependency chain. The `vectorize_records()` gate fixed in 6.44 is only one independent AArch64 optimizer omission; it does **not** complete the 0.5.10 AArch64 integration. This is the highest-priority remaining performance/correctness group.
+
+2. **x64 0.5.10 optimizer/codegen delta.** The current `src/arch/x64/codegen.cpp` still differs materially from upstream (the compare reports 448 additions and 106 deletions on the upstream side). The carry/EFLAGS work in 6.41–6.43 covers only a subset. In particular, the upstream low-bit-read analysis and BMI2 shift-selection changes previously inspected have not been ported in this session. They need a focused review and tests for variable and constant shifts, flags liveness, and low-bit consumers before being considered complete.
+
+3. **Driver and glibc bridge integration.** `src/driver/main.cpp` still has a substantial delta (152 additions, 33 deletions), including the `glibc_bridge` option path. `src/os/linux/elf.cpp` and `src/rt/runtime/order.txt` contain related bridge/runtime changes. The missing `glibc_bridge.h` was part of the earlier missing-file repair, but the complete option → frontend/sema → linker/runtime behavior still needs end-to-end review, including the intended glibc loader restrictions.
+
+4. **Frontend/plugin and platform deltas.** `src/front/sema_funcptr.cpp` and `src/front/sema_library.cpp` carry variadic function-pointer and dynamic-library bridge behavior. `src/front/preprocess.cpp` includes a file-open/stat race check. `src/targets.h` differs for target feature selection. These must be checked against LZCC's own language and target behavior rather than copied mechanically. Recheck the current tree before relying on earlier tentative classifications of `libimage.cpp` and plugin files; the latest compare response did not list them as changed paths.
+
+5. **Release and FTL TS wiring.** FTL TS remains a project component/tool, not part of the GCC-like C/C++ compiler core. Its source/build/release workflow should be reviewed as a separate feature group. Confirm the `release.yml` artifact names, QEMU ARM execution, source archive/checksum reproducibility, and install/upgrade semantics against the current branch before changing release behavior.
+
+6. **Integration-wide validation.** After the above code groups are integrated, run the full x64 bootstrap/self-hosting checks, AArch64 QEMU bootstrap and runtime tests, dynamic-library/glibc bridge tests, cache tests, and release workflow checks. The present commits are source-level integration only; they do not establish successful compilation or runtime correctness.
+
+#### Review notes / safe next sequence
+
+- Review commits `ea3c995`, `c2fedd5`, `3a96934`, and the two 6.44 code commits first. The log-only corrections are `6.45` and this hand-off entry.
+- Next code group should be **AArch64 call-preservation/codegen ordering**, kept separate from x64 BMI2 and driver/glibc bridge work. It spans IR scheduling metadata, AArch64 emitted-code analysis, and ABI-aware argument-register allocation; do not cherry-pick only the allocator call-mask fields.
+- No changes were made to `master` or any branch other than `devel3`. No build/test result is claimed in this entry.
+
