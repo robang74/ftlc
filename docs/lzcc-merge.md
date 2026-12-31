@@ -1031,18 +1031,25 @@ Commit: `ddbcfae93712a497ec2cb917f811e26627ddee0a`.
 
 Connected the validated classifier to `make_ir_function`: functions now carry the correct C-ABI/C-variadic flags, aggregate return pieces, aggregate parameter register pieces or stack-aggregate descriptors, and native-libc variadic metadata. Preserved FTLC's existing non-C++ aggregate-copy-in path and added the weak-definition metadata used by the current IR/link pipeline. The backend and `pass_in_registers_c` already consume these structures, so no duplicate backend implementation was introduced.
 
-Commit: pending.
+Commit: `79c09622c7369cf36c3c7562997ffdbe65549054`.
 
 
 ### Checkpoint 15: System V variadic call lowering
 
 Ported the LZCC x86-64 variadic call path into the current `devel2` call lowering while retaining the current branch's call sequencing, exception handling, and raw function-pointer ABI. Fixed arguments are classified first; variadic scalar and aggregate arguments are then placed into the remaining GP/SSE argument slots or the stack area, with the required register-save-area padding and ABI vector-count handling delegated to the existing x64 backend. Native-libc host function references retain their existing address conversion path. The unrelated `other_type_arms` trap branch and LZCC-only `__ftl_fnptr_raw_wide` name were not imported.
 
-Commit: pending.
+Commit: `94a1d8a5d66c5a92b40f6e95a5f941ac3e768925`.
 
 
 ### Checkpoint 16: AArch64 floating-point unary SLP
 
 Added a dedicated SLP `Unary` node for paired floating-point `FSqrt`, `FAbs`, and `FNeg` operations. The node builds the scalar operand dependency once and emits the corresponding vector IR operation, allowing the AArch64 NEON backend to select its native instruction rather than routing `FNeg` through the x86-specific vector bitwise path. Unary operations are gated to paired-vector mode, and the profitability model accounts for the higher scalar cost of square root. Existing `devel2` FMA recognition and its three-input dependency construction were retained unchanged.
+
+Commit: pending.
+
+
+### Checkpoint 17: host C-ABI type validation
+
+Extended `lower_host_names` to accept aggregate/by-value-reference and function-pointer types only when the C ABI is enabled, and to validate nested function-pointer signatures before exposing them across the host boundary. Native-object variadic exports/imports are rejected unless the C variadic ABI path is active. Replaced the previous AArch64 stack-size shortcut with the LZCC Darwin slot/alignment accounting. Preserved `devel2`'s narrower-pointer import/export conversions and its existing wrapper strategy for non-C-ABI exports.
 
 Commit: pending.
