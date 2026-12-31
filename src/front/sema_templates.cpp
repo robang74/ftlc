@@ -7733,15 +7733,6 @@ ConceptDef* Parser::concept_named(u32 sym, usize k) const {
     return best;
 }
 
-bool Parser::concept_hides_outer(u32 sym) const {
-    if (!is_concept_sym(sym)) return false;
-    const ConceptDef* cd = concept_named(sym, pos_);
-    int concept_rank = cd ? ns_rank(cd->ns) : -1;
-    if (concept_rank < 0) return false;
-    const Entry* e = lookup(sym);
-    return e && e->depth == 0 && e->kind != EntryKind::Namespace && ns_rank(e->ns) > concept_rank;
-}
-
 int Parser::closure_accepts(Type* callee, ListRef<Type*> args, bool pred) {
     constexpr u8 vol = Type::cv_volatile;
     Type* f = unref(callee);
