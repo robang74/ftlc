@@ -867,3 +867,57 @@ The key is to avoid treating the 0.5.8 changes as something to copy wholesale. S
 
 - `lzcc` is not going to proceed with the integration of `ftlc`, hence the suggestion above. Moreover, now the `release.yml` can support the building check currently broken on `devel`
 
+
+
+---
+
+## LZCC 0.5.6 port checkpoint (2026-12-31)
+
+**Source baseline:** LZCC 0.5.6, tag `825858951bcc5445ef3fbf75196cb153b28b83dc`  
+**Previous LZCC baseline:** LZCC 0.5.5, tag `04df8fc49ed89a7cdd3d308a9ba25953f9fbec10`  
+**Integration branch:** `devel`  
+**Purpose:** Record the file-by-file 0.5.6 port audit before starting FTLC 0.5.9 integration.
+
+### Scope and method
+
+The 0.5.5-to-0.5.6 comparison contains 71 changed paths. The current `devel` tree was compared against the 0.5.6 result, with particular attention to whether each 0.5.6 change remained present, had been adapted to later code, or had been superseded. This was a source/history audit through the GitHub repository interface; it was not a local checkout, compilation, or runtime test.
+
+Nine files were found byte-for-byte identical between LZCC 0.5.6 and the audited `devel` tree:
+
+- `plugins/regex/re.cpp`
+- `plugins/sql/sql.cpp`
+- `src/arch/x64/x64_asm.h`
+- `src/front/explain_overload.cpp`
+- `src/front/hooks.h`
+- `src/ir/dse.cpp`
+- `src/rt/prelude/coroutine.hpp`
+- `src/rt/prelude/map_set.hpp`
+- `src/rt/runtime/string.c`
+
+For the remaining relevant paths, the 0.5.6 functionality was checked against the later `devel` implementation. The result is not necessarily a byte-for-byte port: where `devel` had evolved, the release behavior was checked for retention or adaptation in the newer implementation.
+
+### Representative adaptations verified in source
+
+- `src/front/parse_decls.cpp`: static-assert warning behavior is refined to exclude pattern contexts.
+- `src/front/parser_impl.h`: constructor visibility is further refined for deduction-guide handling.
+- `src/front/sema_library.cpp`: vector copy-assignment handling uses the correct destination expression.
+- `src/rt/prelude/alloc_containers.hpp` and `array_optional.hpp`: iterator operations are adapted to wrapper-iterator and conversion rules.
+- `src/rt/prelude/regex.hpp` and `streambuf.hpp`: operations are adapted to wrapper iterators and underlying data/offset helpers.
+- `src/rt/prelude/type_traits.hpp`: the owning-container semantic interface remains, with class iterator types and reverse-iterator definitions.
+- `src/front/sema_owning.cpp`: the `owning_member_call()` body matches the 0.5.6 implementation.
+- The `wcwidth()` implementation and `__ftl_x87_cbrtl()` implementation match the 0.5.6 bodies.
+
+### Functional areas covered
+
+The source audit included ordinary overloaded members for `std::string` and `std::vector`; class-type string/vector iterators and `std::reverse_iterator<iterator>`; static-assert failure handling; deleted inherited container members; range-based string/container construction and `from_range`; `-MF -` with the build cache; `wcwidth`/`wcswidth`; and long-double `cbrt`.
+
+### Superseded release artefacts
+
+- `checksums.txt` from the 0.5.6 release is not present in `devel`; it described release binaries and is not source functionality to carry forward.
+- `src/version.h` in `devel` identifies the later 0.5.7 baseline, rather than reporting 0.5.6.
+
+### Checkpoint conclusion and remaining work
+
+The audited `devel` source already contains the 0.5.6 changes either unchanged or adapted to the later source state. This checkpoint therefore records and makes reviewable the port audit; it does **not** claim that this audit created new source edits, that all 71 changed paths were independently modified, or that the compiler has passed a build or runtime test. No local build was available during this audit.
+
+The next engineering step is to make the port independently reviewable file by file: compare each 0.5.6-touched path with the current `devel` counterpart, record its disposition (identical, adapted, superseded, or still requiring a change), and commit any actual missing adaptation separately. Only after that checkpoint should FTLC 0.5.9 changes be integrated. The `master` and `lzcc` reference branches remain out of scope and must not be modified.
