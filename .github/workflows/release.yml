@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -29,20 +29,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
       - name: Version
         id: version
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
           test -n "$version"
-          test "$TAG" = "$version" -o "$TAG" = "v$version" || {
-            echo "::error::tag '$TAG' does not match src/version.h ('$version')"
+          tag="${TAG:-v$version}"
+          if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ]; then
+            echo "::error::tag '$tag' does not match src/version.h ('$version')"
             exit 1
-          }
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Ensure release tag exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git check-ref-format "refs/tags/$TAG"
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::notice::Tag $TAG already exists"
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f "ref=refs/tags/$TAG" \
+              -f "sha=$GITHUB_SHA"
+            echo "::notice::Created missing tag $TAG at $GITHUB_SHA"
+          fi
   release:
     needs: check
     # A larger runner shows the compiler's own parallelism: set the repository variable RELEASE_RUNNER to its label.
@@ -51,24 +67,28 @@ jobs:
     permissions:
       contents: write
     env:
+      VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ needs.check.outputs.tag }}
       FLAGS: -std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
       - name: Version
+        id: version
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
           test -n "$version"
-          test "$TAG" = "$version" -o "$TAG" = "v$version" || {
-            echo "::error::tag '$TAG' does not match src/version.h ('$version')"
+          tag="${TAG:-v$version}"
+          if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ]; then
+            echo "::error::tag '$tag' does not match src/version.h ('$version')"
             exit 1
-          }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Seed (the previous release's compiler)
         id: seed
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -121,7 +141,7 @@ jobs:
       - name: Verify release assets
         run: |
           test "$(cat dist/latest.txt)" = "$VERSION"
-          (cd dist && sha256sum -c checksums.txt >/dev/null)
+          (cd dist && sha256sum -c checksums.txt)
       - name: Summary
         run: |
           echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
