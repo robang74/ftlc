@@ -921,3 +921,84 @@ The source audit included ordinary overloaded members for `std::string` and `std
 The audited `devel` source already contains the 0.5.6 changes either unchanged or adapted to the later source state. This checkpoint therefore records and makes reviewable the port audit; it does **not** claim that this audit created new source edits, that all 71 changed paths were independently modified, or that the compiler has passed a build or runtime test. No local build was available during this audit.
 
 The next engineering step is to make the port independently reviewable file by file: compare each 0.5.6-touched path with the current `devel` counterpart, record its disposition (identical, adapted, superseded, or still requiring a change), and commit any actual missing adaptation separately. Only after that checkpoint should FTLC 0.5.9 changes be integrated. The `master` and `lzcc` reference branches remain out of scope and must not be modified.
+
+
+### File-by-file comparison inventory
+
+The following inventory compares each path in the 0.5.5-to-0.5.6 release diff against the current `devel` tree at checkpoint commit `66789bc`. “Identical” means the complete fetched file contents match byte-for-byte. “Evolved” means the file differs from the 0.5.6 snapshot; that fact alone does not establish whether the 0.5.6 behavior was retained, adapted, or accidentally regressed. Those cases require semantic review of the relevant hunks and tests.
+
+| Path | Comparison |
+|---|---|
+| `checksums.txt` | Removed — release artefact |
+| `docs/changes.md` | Evolved |
+| `docs/differences.md` | Evolved |
+| `plugins/regex/re.cpp` | Identical |
+| `plugins/sql/sql.cpp` | Identical |
+| `src/arch/x64/x64_asm.h` | Identical |
+| `src/driver/main.cpp` | Evolved |
+| `src/front/ast.h` | Evolved |
+| `src/front/diagnose.cpp` | Evolved |
+| `src/front/explain_overload.cpp` | Identical |
+| `src/front/hooks.h` | Identical |
+| `src/front/lexer_raw.cpp` | Evolved |
+| `src/front/lifetime.cpp` | Evolved |
+| `src/front/lint.cpp` | Evolved |
+| `src/front/parse_decls.cpp` | Evolved |
+| `src/front/parse_exprs.cpp` | Evolved |
+| `src/front/parse_init.cpp` | Evolved |
+| `src/front/parse_stmts.cpp` | Evolved |
+| `src/front/parser_impl.h` | Evolved |
+| `src/front/parser_state.cpp` | Evolved |
+| `src/front/preprocess.cpp` | Evolved |
+| `src/front/sema_arith_ext.cpp` | Evolved |
+| `src/front/sema_classes.cpp` | Evolved |
+| `src/front/sema_consteval.cpp` | Evolved |
+| `src/front/sema_deduce.cpp` | Evolved |
+| `src/front/sema_exceptions.cpp` | Evolved |
+| `src/front/sema_exprs.cpp` | Evolved |
+| `src/front/sema_funcptr.cpp` | Evolved |
+| `src/front/sema_library.cpp` | Evolved |
+| `src/front/sema_overload.cpp` | Evolved |
+| `src/front/sema_owning.cpp` | Evolved |
+| `src/front/sema_templates.cpp` | Evolved |
+| `src/front/type_display.cpp` | Evolved |
+| `src/front/warnings.cpp` | Evolved |
+| `src/ir/builtins.cpp` | Evolved |
+| `src/ir/constants.cpp` | Evolved |
+| `src/ir/dse.cpp` | Identical |
+| `src/ir/inline.cpp` | Evolved |
+| `src/ir/lower.cpp` | Evolved |
+| `src/ir/mem2reg.cpp` | Evolved |
+| `src/ir/simplify.cpp` | Evolved |
+| `src/rt/prelude/algorithm.hpp` | Evolved |
+| `src/rt/prelude/algorithm_more.hpp` | Evolved |
+| `src/rt/prelude/alloc_containers.hpp` | Evolved |
+| `src/rt/prelude/array_optional.hpp` | Evolved |
+| `src/rt/prelude/chrono.hpp` | Evolved |
+| `src/rt/prelude/coroutine.hpp` | Identical |
+| `src/rt/prelude/exceptions.hpp` | Evolved |
+| `src/rt/prelude/filesystem.hpp` | Evolved |
+| `src/rt/prelude/format.hpp` | Evolved |
+| `src/rt/prelude/iostream.hpp` | Evolved |
+| `src/rt/prelude/map_set.hpp` | Identical |
+| `src/rt/prelude/mdspan_flat.hpp` | Evolved |
+| `src/rt/prelude/memory.hpp` | Evolved |
+| `src/rt/prelude/random.hpp` | Evolved |
+| `src/rt/prelude/ranges.hpp` | Evolved |
+| `src/rt/prelude/regex.hpp` | Evolved |
+| `src/rt/prelude/regex_wide.hpp` | Evolved |
+| `src/rt/prelude/sequences.hpp` | Evolved |
+| `src/rt/prelude/streambuf.hpp` | Evolved |
+| `src/rt/prelude/threads.hpp` | Evolved |
+| `src/rt/prelude/type_traits.hpp` | Evolved |
+| `src/rt/prelude/unordered.hpp` | Evolved |
+| `src/rt/prelude/utility.hpp` | Evolved |
+| `src/rt/runtime/core.c` | Evolved |
+| `src/rt/runtime/math.c` | Evolved |
+| `src/rt/runtime/string.c` | Identical |
+| `src/rt/runtime/wchar.c` | Evolved |
+| `src/rt/runtime/x87_bits.c` | Evolved |
+| `src/unity.cpp` | Evolved |
+| `src/version.h` | Evolved |
+
+This inventory establishes the exact file-level comparison state, not semantic acceptance of every evolved file. The next review pass should prioritize the large compiler-semantic files (`sema_library.cpp`, `sema_funcptr.cpp`, `parse_decls.cpp`, `parser_impl.h`, `sema_owning.cpp`) and runtime/library changes, then commit any concrete corrections separately.
