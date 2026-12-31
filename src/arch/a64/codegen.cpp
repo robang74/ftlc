@@ -1507,6 +1507,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     page_only_[g->id] = std::ranges::all_of(uses_[g->id], [&](const Inst* u) {
                         return mem_user(u, g) && access_bytes(u) <= mod_.globals[g->imm].align;
                     });
+        if (optimized_)
+            for (Inst* g : insts_of(f_))
+                if (g->op == Op::GlobalAddr && !g->dead && g->imm >= 0 && !tls_global(g)
+                    && skip_[g->id] == Fold::None && !uses_[g->id].empty()
+                    && std::ranges::all_of(uses_[g->id], [&](const Inst* u) { return literal_load(u, g); }))
+                    skip_[g->id] = Fold::Remat, page_only_[g->id] = false;
         auto value_reader = [&](const Inst* u, const Inst* t) {
             return is_int_compare(u->op) || (u->op >= Op::Add && u->op <= Op::MulHU) || u->op == Op::SIToF || u->op == Op::UIToF
                 || (u->op == Op::Select && !is_fp(u->ty) && u->ops[0] != t);
@@ -2512,12 +2518,22 @@ class FuncGen : public FuncAlloc<FuncGen> {
         u32 shift = 0;
         u32 extend = 3;
         i32 global = -1;
+        bool near = false;
     };
+    bool literal_load(const Inst* u, const Inst* g) const {
+        return u->op == Op::Load && u->ops[0] == g && access_log2(u) >= 2 && mod_.globals[g->imm].align >= 4
+               && near_data(i32(g->imm), false);
+    }
     bool paged(const Inst* g) const {
         return g->op == Op::GlobalAddr && g->imm >= 0 && !tls_global(g)
             && (skip_[g->id] == Fold::Remat || skip_[g->id] == Fold::Page);
     }
     Addr page(const Inst* g, i64 k) {
+        if (near_data(i32(g->imm), false) && u64(k) <= mod_.globals[g->imm].size) {
+            Addr r{S1};
+            r.near = true, r.off = k, r.global = i32(g->imm);
+            return r;
+        }
         out_.data.push_back({u32(a_.pos()), i32(g->imm), k, false, RelocKind::A64AdrPage21});
         a_.ins(0x90000000u | S1);
         Addr r{S1};
@@ -2578,6 +2594,16 @@ class FuncGen : public FuncAlloc<FuncGen> {
         return r;
     }
     void access(u32 size, u32 opc, bool fp, u32 rt, const Addr& m) {
+        if (m.near) {
+            bool literal = (opc & 1 || (opc == 2 && size == 2 && !fp)) && size >= 2 && opc != 3
+                           && mod_.globals[m.global].align >= 4 && !(m.off & 3);
+            out_.data.push_back({u32(a_.pos()), m.global, m.off, false,
+                                 literal ? RelocKind::A64Literal19 : RelocKind::A64Adr21});
+            if (literal)
+                return a_.ins((opc == 2 ? 0x98000000u : 0x18000000u | (size - 2) << 30 | u32{fp} << 26) | rt);
+            a_.ins(adr(m.base, 0));
+            return a_.ins(ldst_uimm(size, opc, fp, rt, m.base, 0));
+        }
         if (m.global >= 0) {
             bool aligned = mod_.globals[m.global].align >= (1u << size) && !(m.off & ((i64{1} << size) - 1));
             out_.data.push_back({u32(a_.pos()), m.global, m.off, false, RelocKind::A64Lo12});
