@@ -573,3 +573,13 @@ Input: maintainer's latest build log. It shows the x86-64 Linux compiler and plu
 
 All three fixes above were committed after inspecting the relevant source and comparing the AArch64/optimizer paths with upstream. They have not yet been validated by a fresh CI build or runtime tests. The `vectorize_records` pass remains deliberately unwired until its full-unroll precondition is represented faithfully in the LZCC pipeline.
 
+
+
+### 6.36 Declare restored nested-minimum pass in the shared IR interface (2026-12-31)
+
+- **Commit `da9ddecb`:** Added `bool fold_nested_minimums(Function& f);` to `src/ir/passes.h`, immediately after `merge_select_diamonds()`.
+- **Root cause of the follow-up Stage 1 error:** section 6.35 restored the call in `src/ir/pipeline.cpp` and the implementation already existed in `src/ir/ifconvert.cpp`, but the common pass declaration had not been ported from upstream. Since unity includes `pipeline.cpp` before `ifconvert.cpp`, the later definition is not visible at the call site without the header declaration.
+- **Upstream parity:** `master` declares `fold_nested_minimums(Function&)` beside `merge_select_diamonds(Function&)`; `devel3` was missing only this declaration. The implementation and unity inclusion were already present.
+- **Fix boundary:** no build-script or compiler-flag change is warranted. The `-Wno-padding` note is a GCC option-recognition message after the compile failure, not the cause of the failure. Keep the existing warning policy unchanged for this repair.
+- **Verification:** confirmed the declaration is now present on `devel3` and matches the upstream interface. A fresh Stage 1 build is still required; no local bootstrap was executed here.
+
