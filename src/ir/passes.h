@@ -259,6 +259,7 @@ void xors_of_ands_as_andn(Function& f);
 void widen_scaled_int_indexes(Function& f);
 void scale_fields_in_place(Function& f);
 void pair_divisions(Function& f);
+void form_carries(Function& f);
 
 u64 function_size(const Function& f);
 Vec<u32> function_order(Module& m, const Vec<Function*>& funcs, FunctionSizes*& last, u64& work);
