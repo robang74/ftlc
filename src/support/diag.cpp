@@ -827,7 +827,7 @@ void bail() {
     DiagState& d = diag_state();
     if (soft_depth > 0) {
         d.pend = Pending{};
-        longjmp(*soft_jmp, 1);
+        throw SoftFail{};
     }
     if (recover_jmp && user_context()) {
         finish_at_limit();

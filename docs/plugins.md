@@ -274,6 +274,38 @@ Use `[[my::transform]]` on a function or declaration. The declaration itself rem
 companion is placed after it. Transform attributes currently require a non-template declaration, matching the
 restriction on derive attributes.
 
+### Source transforms and companion generation
+
+A plugin can claim attributes with `.transforms = {"name"}` and `.transform`. The hook receives the declaration
+view plus its original source spelling and, for functions, the balanced body text:
+
+```cpp
+struct TransformIn {
+    const Decl& decl;
+    const Attr& attr;
+    StringView source;  // complete declaration source, including the body
+    StringView body;    // function body including braces, when present
+};
+```
+
+The `Out` pieces are inserted immediately after the marked declaration, like a derive. This is a general
+source-aware code-generation hook: a plugin can parse or copy the declaration spelling and emit a companion
+function, specialization, trait, or wrapper without changing the compiler's AST representation. Because
+emitted pieces are parsed as ordinary C++ at the declaration's location, they participate in normal lookup,
+overload resolution, diagnostics, and ODR checking.
+
+```cpp
+void transform(const Ftl::Plugin::TransformIn& in, Ftl::Plugin::Out& out) {
+    if (!in.decl.has_body) return;
+    out.code(generate_companion(in.decl, in.source, in.body), 0);
+}
+FTLC_PLUGIN({.name = "my", .transforms = {"transform"}, .transform = transform});
+```
+
+Use `[[my::transform]]` on a function or declaration. The declaration itself remains unchanged; the generated
+companion is placed after it. Transform attributes currently require a non-template declaration, matching the
+restriction on derive attributes.
+
 Full examples: `plugins/regex/re.cpp` (a literal), `plugins/sql/sql.cpp` (an import), `plugins/data/json.cpp` (a
 loader), `plugins/si/si.cpp` (a literal with support code and an explainer), `plugins/soa/soa.cpp` (a derive),
 `plugins/layout/layout.cpp` (a check and an emitter) and `plugins/interp/interp.cpp` (string interpolation).

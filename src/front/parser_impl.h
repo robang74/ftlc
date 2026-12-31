@@ -1828,16 +1828,12 @@ class Parser : TokenCursor, ParseState, SoftState {
     void build_instance(TemplateDef* td, const Vec<TArg>& args, const String& key, Type* st, F build) {
         if (soft_depth == 0) return build();
         Type before = *st;
-        jmp_buf here, *saved = soft_jmp;
-        soft_jmp = &here;
-        if (setjmp(here) == 0) {
+        try {
             build();
-            soft_jmp = saved;
-            return;
+        } catch (const SoftFail&) {
+            unbuild_instance(td, args, key, st, before);
+            throw;
         }
-        soft_jmp = saved;
-        unbuild_instance(td, args, key, st, before);
-        longjmp(*soft_jmp, 1);
     }
     void unbuild_instance(TemplateDef* td, const Vec<TArg>& args, const String& key, Type* st, const Type& before);
     usize defining_index(const Type* t, int depth = 0) const;
@@ -2484,7 +2480,9 @@ class Parser : TokenCursor, ParseState, SoftState {
         SoftMark mark;
         soft_enter(mark);
         bool ok = false;
-        if (setjmp(mark.jmp) == 0) ok = f() && !sfinae_fail_;
+        try {
+            ok = f() && !sfinae_fail_;
+        } catch (const SoftFail&) {}
         return soft_leave(mark, ok, keep);
     }
     struct Elided {
