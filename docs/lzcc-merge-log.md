@@ -736,3 +736,11 @@ At this checkpoint, the source-level integration work completed in sections 6.41
 - Next code group should be **AArch64 call-preservation/codegen ordering**, kept separate from x64 BMI2 and driver/glibc bridge work. It spans IR scheduling metadata, AArch64 emitted-code analysis, and ABI-aware argument-register allocation; do not cherry-pick only the allocator call-mask fields.
 - No changes were made to `master` or any branch other than `devel3`. No build/test result is claimed in this entry.
 
+
+
+### 6.47 Fix two bootstrap compile errors (2026-12-31)
+
+- **Commit 4cf1c6b:** Removed the second declaration of `small` in `src/ir/pipeline.cpp`. The earlier declaration already covers the vectorization and unroll gates, so the duplicate local was unnecessary and caused the stage-1 bootstrap compilation failure.
+- **Commit a1fca33:** Made `FuncGen::all_folded_index_uses` accept `const Inst*` and iterate its use list as `const Inst*`. The caller's range predicate receives `const Inst*`; the helper only reads instruction IDs, opcodes and operands, so const-correctness is the appropriate fix without weakening the caller's type.
+- These are the two actionable C++ errors shown in the supplied log. The `-Wno-padding` note is a compiler-option diagnostic, not the cause of the nonzero exit; it is not changed here.
+- **Verification:** source-level edits and GitHub commits only. No local build or CI rerun has been performed; the user should rerun the failing stage-1 workflow to expose any subsequent diagnostics.
