@@ -3061,7 +3061,7 @@ struct ConstEval {
                 const Parser::MetaInfo* mi = p->meta_info(info_arg(0));
                 Type* rt = f->ty->base;
                 if (mi && mi->kind == Parser::MetaInfo::Value) {
-                    if (mi->bytes.size() && rt && rt->is_aggregate()) {
+                    if (!mi->bytes.empty() && rt && rt->is_aggregate()) {
                         i64 slot = f->hidden ? argstack[base] : 0;
                         if (u8* dst = slot ? at(slot, rt->size, true) : nullptr) {
                             std::memset(dst, 0, rt->size);
