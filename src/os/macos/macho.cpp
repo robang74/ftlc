@@ -87,7 +87,9 @@ String bind_opcodes(const Vec<Import>& imports, usize seg, u64 off) {
     String o = "\x51";
     o += char(0x70 | seg), put_uleb(o, off);
     for (const Import& i : imports)
-        o += '\x20', put_uleb(o, i.library), o += '\x40', o += i.symbol, o += '\0', o += '\x90';
+        if (i.library == 0) o += '\x3e';
+        else o += '\x20', put_uleb(o, i.library);
+        o += '\x40', o += i.symbol, o += '\0', o += '\x90';
     return o += '\0';
 }
 void put_export_node(String& o, Span<const Pair<String, u64>> names, usize depth) {
@@ -149,23 +151,34 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         l = 1;
     };
     Vec<StringView> libraries{target_host_prefixes[0].module};
+    for (const String& d : macos_dylibs)
+        if (!contains(libraries, StringView(d))) libraries.push_back(d);
     Vec<Import> imports;
     UnorderedMap<const Function*, usize> import_index;
     for (const Reloc& r : img.relocs) {
-        if (r.kind != RelocKind::A64Call26) live(r.is_string, r.index);
-        else if (auto it = m.host_imports.find(r.func); r.func->text_pos < 0
-                 && (it != m.host_imports.end() || target_host_function(r.func->name))
-                 && import_index.try_emplace(r.func, imports.size()).second) {
+        if (r.kind != RelocKind::A64Call26) {
+            if (!r.func) live(r.is_string, r.index);
+        } else if (auto it = m.host_imports.find(r.func); r.func->text_pos < 0
+                   && (it != m.host_imports.end() || target_host_function(r.func->name))
+                   && import_index.try_emplace(r.func, imports.size()).second) {
+            StringView library;
+            String symbol;
             if (it == m.host_imports.end()) {
-                String name = "_" + r.func->name.substr(target_host_prefixes[0].prefix.size());
-                if (name == "_realpath") name += "$DARWIN_EXTSN";
-                imports.push_back({std::move(name), 1});
+                const auto& host = *std::ranges::find_if(target_host_prefixes, [&](const HostPrefix& h) {
+                    return r.func->name.starts_with(h.prefix);
+                });
+                library = host.module;
+                symbol = r.func->name.substr(host.prefix.size());
+            } else {
+                library = it->second.first == "env" ? libraries[0] : StringView(it->second.first);
+                symbol = it->second.second;
+            }
+            if (library == "*" || library == "*raw") {
+                imports.push_back({library == "*raw" ? symbol : "_" + symbol, 0});
                 continue;
             }
-            StringView library =
-                it->second.first == "env" ? libraries[0] : StringView(it->second.first);
             auto at = find(libraries, library);
-            imports.push_back({"_" + it->second.second, usize(at - libraries.begin()) + 1});
+            imports.push_back({"_" + symbol, usize(at - libraries.begin()) + 1});
             if (at == libraries.end()) libraries.push_back(library);
         }
     }
@@ -395,7 +408,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 glob_addr[i]
             );
         }
-    for (const Import& i : imports) symbol(i.symbol, 1, 0, u16(i.library << 8), 0);
+    for (const Import& i : imports) symbol(i.symbol, 1, 0, u16((i.library ? i.library : 0xfe) << 8), 0);
     Vec<Pair<String, u64>> exported;
     for (const auto& [f, name] : m.host_exports)
         exported.push_back({"_" + name, text_off + u64(f->text_pos)});
