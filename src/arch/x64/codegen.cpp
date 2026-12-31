@@ -4087,6 +4087,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case AsmOp::ConstantP:
             case AsmOp::AsmStmt:
             case AsmOp::AsmImpossible: fatal("internal: AsmOp %d reached code generation", int(k));
+            case AsmOp::A64Word: fatal("internal: AArch64 instruction word reached x86-64 code generation");
+            case AsmOp::ClearCache:
+                // x86 instruction and data caches are coherent with stores.
+                return;
             case AsmOp::CpuidAB:
             case AsmOp::CpuidCD:
                 a_.mov_rr(RCX, RDI, true);
