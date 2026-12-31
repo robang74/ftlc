@@ -299,3 +299,12 @@ The follow-up repair was published in small commits:
 The LZCC runtime-forwarding profile remains separate: it forwards selected symbols at the native-object/shared-runtime boundary and does not enable FTLC's standalone `-fdlopen` loader. That profile and its documentation were intentionally left intact.
 
 **Verification:** The old fallback block was copied from the exact FTLC 0.5.7 baseline; the missing runtime manifest entries were removed; the capability flag, CLI help and target documentation were re-fetched from `devel3`. No runtime embedding, compiler build, or tests were run in this session. A clean bootstrap remains necessary to confirm that this removes the original missing-file failure and to reveal any other partially merged runtime source gaps.
+
+
+### 6.20 NEON reciprocal-division safety and deferred strlen inlining (2026-12-31)
+
+- **Commit `bbb3aaa`:** Updated the candidate predicate in `src/ir/constants.cpp::reciprocal_invariant_divisions()` to skip signed division/remainder (`SDiv` / `SRem`) on NEON targets, matching upstream 0.5.10. Unsigned operations remain eligible.
+- This is a target-specific safety guard around the existing reciprocal transform; the transform's arithmetic and loop analysis were not changed.
+- **Commit `ab117ed`:** Updated the two deferred-`strlen` paths in `src/ir/inline.cpp` to check `may_copy_body()`. A runtime `strlen` marked `noinline` is no longer counted as copied inline code or selected for deferred expansion.
+- Other `inline.cpp` differences were deliberately retained: LZCC's `CvaRegs`/varargs frame pinning is required by its variadic lowering, and its runtime-object / external-runtime reachability rules and function-address relocation handling are distinct from upstream's dynamic-loader callback model.
+- **Verification:** The reciprocal predicate and both `strlen` conditions were compared with upstream and applied at their unique call sites. No compiler build, NEON arithmetic tests, or noinline regression test has run.
