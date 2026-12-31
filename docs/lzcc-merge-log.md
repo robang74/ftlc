@@ -583,3 +583,36 @@ All three fixes above were committed after inspecting the relevant source and co
 - **Fix boundary:** no build-script or compiler-flag change is warranted. The `-Wno-padding` note is a GCC option-recognition message after the compile failure, not the cause of the failure. Keep the existing warning policy unchanged for this repair.
 - **Verification:** confirmed the declaration is now present on `devel3` and matches the upstream interface. A fresh Stage 1 build is still required; no local bootstrap was executed here.
 
+
+
+### 6.37 Full recursive source-tree comparison: current `devel3` versus upstream `master` (2026-12-31)
+
+After the nested-minimum declaration repair, a recursive Git tree/blob comparison was performed against the current branch heads:
+
+- Upstream `master`: `7233e2ee3a1d51f7301efe9fee13c26480c48b9e`.
+- Integration branch `devel3`: `75ea534ea991335895b8044d88a730890506d422` at the time of this comparison (the subsequent log/source commits are on the same line).
+- Tree inventory: 576 upstream blobs, 608 `devel3` blobs; 446 identical paths/blobs; 129 paths with differing presence/content; 1 upstream-only path (`docs/apache-2.0.txt`); 33 LZCC-only paths.
+- The 129 differing paths include documentation/release material as well as compiler code. The source-code divergence is concentrated in AArch64/x86-64 code generation, backend allocation, driver/cache, frontend semantic analysis, IR/optimizer, Linux ELF, plugin code, runtime/prelude and shared target metadata. The 33 LZCC-only paths are fork-specific API, driver, runtime, plugin, tooling and documentation content and must be retained.
+- This full recursive comparison supersedes the earlier limited path fingerprint inventory in section 6.5. In particular, `src/backend/regalloc.cpp` and `src/driver/cache.cpp` are divergent from current `master`; the earlier note that these blobs were identical is not a valid current completion claim. Both need semantic comparison, not wholesale replacement.
+
+#### Integration policy
+
+Do not aim for byte-identical source trees: LZCC has intentional compiler-driver, API, runtime, plugin, native-object, freestanding and release differences. The goal is to account for every upstream 0.5.8–0.5.10 change as one of: (a) already integrated; (b) ported with an explicit LZCC adaptation; (c) intentionally deferred/unsupported with its gate and docs; or (d) still missing and scheduled. No upstream change should remain unclassified.
+
+#### Remaining comparison and port sequence
+
+1. **IR/optimizer contract:** audit `ir.h`, `passes.h`, `pipeline.cpp`, `ifconvert.cpp`, `vectorize.cpp`, `slp.cpp`, `unroll.cpp`, `unroll_jam.cpp`, `memory.cpp`, `target_ops.cpp`, `prepare_codegen.cpp`, `simplify.cpp`, and supporting alias/range/CFG files. Close missing declarations and pipeline call sites only after checking pass preconditions, target gates and dominance invariants. `fold_nested_minimums` is now declared and wired. `vectorize_records` remains missing from the pipeline because LZCC has not yet mapped upstream's `full && !small` precondition. Carry conversion (`carries.cpp`) remains a source-only feature until the complete x64 backend contract is ported.
+2. **x86-64 backend and carry flags:** compare `arch/x64/codegen.cpp` and `x64_asm.h` against upstream for carry flag preservation (`AddC`/`SubB`/`Carry`), the `form_carries` invocation, flags-held tracking, BMI2/field scaling, AVX lane folds and register constraints. Integrate `carries.cpp`, its public pass declaration and unity inclusion together with these consumers. Include all required allocator interfaces and condition-code clobber reasoning; do not activate the pass in isolation.
+3. **AArch64 backend:** complete a semantic review of `a64/codegen.cpp`, `a64_asm.h`, `neon_form.h`, `vectorize_bytes.h`, and `rt/arch/a64.c`. The reported allocator traits and missing `ShiftNarrow`/`NarrowFloats` forms have source repairs. Still audit upstream additions for spill/rematerialization, table-base retention, code-fix kinds, far-address fallbacks, register lifetimes, ABI/frame policy, and runtime assembly. Keep LZCC-specific changes.
+4. **Shared allocator/regalloc:** reconcile `backend/funcalloc.h`, `regalloc.cpp`, and `regalloc.h` as one contract. Upstream adds per-call clobber masks, kept argument registers, frame joins, target frequency weighting and interval-following constraints. Check every architecture's `FuncGen` implementation (`call_clobbers`, policy constants, kept args) before deciding which pieces are portable and which are target-specific. The current x64/A64 policy constants are not proof that the full allocator contract is integrated.
+5. **Driver/cache/build:** compare `driver/main.cpp`, `cache.cpp`, `run.cpp`, `upgrade.cpp`, `xmake.lua`, `tools/build-release.sh` and `release.yml`. Retain the LZCC executable naming, forwarding and no-self-update policy while accounting for upstream cache invalidation/reuse, seed/bootstrap requirements, source archive, runtime memo and FTL TS package steps. FTL TS remains part of the project and its own release build, including ARM64 QEMU `--embed-libs`, but is downstream of the core compiler integration.
+6. **Frontend/function pointers/shared libraries:** audit the 0.5.8 `sema_funcptr.cpp`, `sema_library.cpp`, `parser.cpp`, `parser_impl.h`, `predef.cpp`, and `targets.h` changes. Separate ordinary function-pointer/C-ABI improvements from the experimental glibc callback/dlopen bridge. The latter remains intentionally deferred and `target_has_dlopen` remains false until frontend conversion, runtime bridge, thread lifecycle, ELF loader and tests are coherent.
+7. **Runtime, prelude and target metadata:** compare all changed `rt/runtime/*.c`, `rt/prelude/*.hpp`, `rt/os/*`, `targets.h`, `support/common.h`, containers/parallel/track code and platform files. Preserve LZCC's freestanding/static-runtime constraints and verify the external-runtime and glibc bridge modes do not alter default binaries.
+8. **Plugin and host interoperability:** compare plugin load/derive/collect/view code, host/JIT symbol lowering, native ELF object metadata, WASI/macOS/Windows paths and plugin ABI. Preserve the existing LZCC plugin set and public library API.
+9. **Release/docs/licenses:** reconcile all upstream release notes, supported target docs, shared-library docs, Apache attribution, checksums and FTL TS license/notice files. Update the release workflow only after the compiler bootstrap and artifacts are stable.
+10. **Final validation pass (after integration audit closes):** build stages 1–3; compare bootstrap artifacts; test `ftlc` and `lzcc`; run native-object/shared-runtime, C ABI, plugins, freestanding, runtime memo, FTL TS (including QEMU ARM64), and the x64/AArch64/WASM/macOS/Windows target matrix. Then fix residual compiler warnings/errors and run semantic regression suites.
+
+#### Completion criterion
+
+Integration is considered complete only when each current upstream code/release change is accounted for in the classification above, LZCC-only behavior has been preserved, and all intentionally deferred capabilities remain explicitly gated/documented. Only then should the final compile/test cleanup pass be treated as the remaining task. The current work is still in the comparison/integration phase.
+
