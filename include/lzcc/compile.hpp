@@ -48,6 +48,19 @@ struct CompileRequest {
     bool preprocess = false;
     bool assembly = false;
     bool capture_output = false;
+    std::string source_text;
+    std::string source_name;
+    std::string emit_function;
+
+    CompileRequest& set_source_text(std::string text, std::string name = "<memory>") {
+        source_text = std::move(text);
+        source_name = std::move(name);
+        return *this;
+    }
+    CompileRequest& set_emit_function(std::string name) {
+        emit_function = std::move(name);
+        return *this;
+    }
 
     CompileRequest& add_source(std::string source) {
         sources.push_back(std::move(source));
@@ -157,7 +170,17 @@ inline CompileResult compile(const CompileRequest& request) {
     raw.capture_output = request.capture_output;
 
     lzcc_compile_callbacks callbacks = detail::make_callbacks(&result);
-    result.status = lzcc_compile(&raw, &callbacks);
+    if (lzcc_compile_v3_abi_version() != LZCC_COMPILE_V3_ABI_VERSION) {
+        result.status = 4;
+        result.diagnostics = "incompatible lzcc compiler-library ABI v3\n";
+        return result;
+    }
+    lzcc_compile_request_v3 extended{};
+    extended.base = raw;
+    extended.source_text = request.source_text.empty() ? nullptr : request.source_text.c_str();
+    extended.source_name = request.source_name.empty() ? nullptr : request.source_name.c_str();
+    extended.emit_function = request.emit_function.empty() ? nullptr : request.emit_function.c_str();
+    result.status = lzcc_compile_v3(&extended, &callbacks);
     return result;
 }
 

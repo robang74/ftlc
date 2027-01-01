@@ -86,7 +86,15 @@ usize bom_size(const char* p, usize n) {
 }
 
 String read_source(const char* path, StringView head = {}) {
-    String s = read_file(path, head);
+    String s;
+    if (!Ftl::memory_source_path.empty() && StringView(path) == Ftl::memory_source_path) {
+        s.reserve(head.size() + Ftl::memory_source_text.size());
+        s.append(head.data(), head.size());
+        s.append(Ftl::memory_source_text.data(), Ftl::memory_source_text.size());
+        Ftl::Track::uncacheable("the input is in memory");
+    } else {
+        s = read_file(path, head);
+    }
     const usize h = head.size();
     if (usize b = bom_size(s.data() + h, s.size() - h)) s.erase(h, b);
     if (s.size() >= h + 2 && s[h] == '#' && s[h + 1] == '!')

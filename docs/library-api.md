@@ -43,7 +43,15 @@ The call does not call `exit` or terminate the host. Diagnostics that would go t
 `callbacks->output`. A `NULL` callback writes to the corresponding standard stream. `callbacks` itself
 may be `NULL`.
 
-`lzcc_compile_abi_version()` returns `LZCC_COMPILE_ABI_VERSION`.
+`lzcc_compile_abi_version()` returns `LZCC_COMPILE_ABI_VERSION` (ABI v2). That request layout is frozen: the
+original `lzcc_compile()` entry point continues to read only the v2 structure, preserving existing
+binary callers.
+
+The extended structured API uses a distinct `lzcc_compile_request_v3` and `lzcc_compile_v3()`.
+Check `lzcc_compile_v3_abi_version() == LZCC_COMPILE_V3_ABI_VERSION` before using it. Keeping the
+v3 extension in a separate structure and entry point avoids reading beyond an older application's
+v2 request allocation. The C++ wrapper in `compile.hpp` uses ABI v3 and therefore requires a
+library that exports the v3 entry points.
 
 C++ callers can include `<lzcc/compile.hpp>`, which provides `lzcc::compile(argv)` and returns a
 `CompileResult` containing the status, captured diagnostics and captured stdout:
@@ -94,6 +102,30 @@ auto result = lzcc::compile(request);
 
 For WebAssembly or other targets that take linker exports, use `request.exports` and
 `request.max_memory`; they become `-Wl,--export=...` and `-Wl,--max-memory=...`.
+
+### ABI v3: generated source and raw function output
+
+The v3 request embeds the original v2 request as `base`, then adds optional in-memory source and
+raw-function output fields:
+
+```c
+lzcc_compile_request_v3 request = {0};
+request.base.optimization = "-O3";
+request.base.capture_output = 1;
+request.source_text = "double square(double x) { return x * x; }";
+request.source_name = "generated.c";
+request.emit_function = "square";
+
+if (lzcc_compile_v3_abi_version() != LZCC_COMPILE_V3_ABI_VERSION)
+    return 4; /* incompatible compiler-library ABI */
+int status = lzcc_compile_v3(&request, &callbacks);
+```
+
+`source_text` is compiled in addition to any paths in `base.sources`; `source_name` is a virtual
+path used for diagnostics and include resolution (default `<memory>`). In-memory inputs bypass
+source-file reads and are marked uncacheable. `emit_function` asks the backend to emit one
+self-contained function into the captured artifact; the architecture-specific relocation limits
+are documented with the backend feature and tests.
 
 ## Building a library module
 

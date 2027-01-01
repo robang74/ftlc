@@ -13,7 +13,9 @@
 extern "C" {
 #endif
 
+// ABI v2 remains frozen for existing callers. Extensions use a size-distinct v3 request.
 #define LZCC_COMPILE_ABI_VERSION 2u
+#define LZCC_COMPILE_V3_ABI_VERSION 3u
 
 // Receives a chunk of text or output bytes. `data` is only valid for the
 // duration of the call.
@@ -83,6 +85,18 @@ int lzcc_compile_args(int argc, const char* const* argv, const lzcc_compile_call
 // capture_output is nonzero, the main output is not written to disk and is
 // passed to callbacks->artifact instead.
 int lzcc_compile(const lzcc_compile_request* request, const lzcc_compile_callbacks* callbacks);
+
+// ABI v3 extends the request without changing the layout read by lzcc_compile().
+// Applications must check lzcc_compile_v3_abi_version() before using this API.
+typedef struct lzcc_compile_request_v3 {
+    lzcc_compile_request base;
+    const char* source_text;    // optional in-memory source
+    const char* source_name;    // optional virtual path; defaults to "<memory>"
+    const char* emit_function;  // optional self-contained function output
+} lzcc_compile_request_v3;
+
+unsigned int lzcc_compile_v3_abi_version(void);
+int lzcc_compile_v3(const lzcc_compile_request_v3* request, const lzcc_compile_callbacks* callbacks);
 
 #ifdef __cplusplus
 }

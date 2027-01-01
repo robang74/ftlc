@@ -99,6 +99,8 @@ inline constexpr bool skip_teardown = true;
 inline bool repl_worker = false;
 inline bool c_cell = false;
 inline bool library_mode = false;
+inline StringView memory_source_path;
+inline StringView memory_source_text;
 struct CellError {};
 struct LibraryExit { int code; };
 [[noreturn]] inline void compiler_exit(int code) {
