@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate AArch64/x64/IR/preprocessor/lowerer source ports (§7.7–7.12, §7.16–7.17); (2) continue remaining backend/IR diffs only where direct source inspection confirms missing behavior; (3) reconcile callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and extend eligibility/keying for fn_entries, host imports/exports, and native-object/runtime output if enabled; (5) finish parser/runtime/driver residuals; (6) validate LZCC release workflow fixes (§7.15) without publishing; (7) decide FTL TS packaging; (8) run staged bootstrap, native-object/shared-runtime, ABI, cache, parser and target validation.
+- Review next in dependency order: (1) validate AArch64/x64/IR/preprocessor/lowerer and runtime-prelude source ports (§7.7–7.12, §7.16–7.17, §7.21); (2) continue remaining backend/IR diffs only where direct source inspection confirms missing behavior; (3) reconcile callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and extend eligibility/keying for fn_entries, host imports/exports, and native-object/runtime output if enabled; (5) finish parser/runtime/driver residuals; (6) validate LZCC release workflow fixes (§7.15) without publishing; (7) decide FTL TS packaging; (8) run staged bootstrap, native-object/shared-runtime, ABI, cache, parser and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -1057,3 +1057,28 @@ A direct comparison of current `devel4` and upstream `master` confirms that the 
 **Decision:** keep `target_has_dlopen` disabled during this integration. Do not enable it or add the two runtime files to the default order as a narrow patch. A safe activation requires one end-to-end feature group: frontend/IR callback and host-entry metadata, function-entry layout, AArch64/x64 bridge call ABI, Linux ELF dynamic sections and symbol/relocation behavior, runtime order and startup/exit/thread hooks, driver option constraints, and explicit tests for system-loader and LZCC native-object/shared-runtime combinations. The upstream `Module::callbacks` model is absent in LZCC; `host_imports`, `host_exports`, and `fn_entries` are the corresponding fork surfaces and must be reconciled, not ignored.
 
 **Verification boundary:** fetched both complete branch copies of the three bridge files and the current `targets.h`, `order.txt`, `main.cpp`, and `elf.cpp`; confirmed the byte identities, disabled target flag, driver rejection, runtime omission, and ELF writer bridge path. No `-fdlopen` build or system-library runtime test was run.
+
+
+### 7.21 Contiguous prelude iterator arithmetic overloads (2027-01-01)
+
+**Code commit:** `fce896c00f2b5d49b8fb0df195e19a8ddc1dd65a`.
+
+**File:** `src/rt/prelude/array_optional.hpp`.
+
+The upstream 0.5.10 contiguous iterator change adds the missing integral offset overloads to `__ftl_contig_iter`. The LZCC version already had the `long` overload set, so this port adds the corresponding `int` and `unsigned long` overloads without replacing or duplicating the existing declarations.
+
+For each of `int` and `unsigned long`, the iterator now provides:
+- indexed access `operator[]`;
+- compound offset operations `operator+=` and `operator-=`;
+- offset results `operator+` and `operator-`;
+- the symmetric friend `n + iterator`.
+
+The existing `long` operations remain unchanged. The iterator's const-conversion constructor and mixed const/non-const comparison/difference templates are also retained.
+
+**Integration rationale:** `__ftl_contig_iter` is the lightweight contiguous iterator used by the fork's prelude string/array views. Providing the common signed and unsigned offset types avoids forcing callers through a narrower conversion and keeps iterator arithmetic pointer-like for algorithms instantiated with different integral difference/size expressions. This is a prelude/API completeness fix, not a backend optimization.
+
+**Related runtime differences deliberately preserved:** `src/rt/runtime/core.c` retains LZCC's expanded `__ftl_va_view` to support the fork's dual C/C++ ABI needs; `malloc.c` retains the LZCC deferred-free allocator strategy; `posix_more.c` retains the explicit unsupported dynamic-loading stubs while `target_has_dlopen` is disabled. The inspected `math.c` difference is only the use of `__FTL_FE_INVALID` instead of the upstream literal `1` / `0x01` exception constant. Keep the symbolic macro so target-specific floating-point exception definitions remain centralized.
+
+**Verification boundary:** re-fetched the committed file and checked that all six `int` operators, all six `unsigned long` operators, the six existing `long` operators, and the const conversion/comparison support are present. No C++ prelude build, iterator concept test, ranges algorithm test, or cross-target runtime test has been executed.
+
+**Required validation:** instantiate mutable and const contiguous iterators; test all three offset types in both addition orders, subtraction and indexing; test mixed const/non-const comparisons and differences; compile representative string-view and array-view range algorithms under the supported C++ language mode. Include boundary tests for signed and unsigned offsets within valid pointer ranges.
