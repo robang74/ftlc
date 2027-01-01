@@ -1,6 +1,5 @@
 # On-demand Linux regression and integration tests for the pinned tests submodule.
-name: tests
-run-name: Compiler tests (${{ github.ref_name }})
+name: dotests
 on:
   workflow_dispatch:
 
@@ -20,6 +19,9 @@ jobs:
     env:
       WARN_FLAGS: "-Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field"
       FLAGS: "-std=c++23 -O3 -Wall -Wextra"
+      FTLC_CACHE: "1"
+      FTLC_CACHE_DIR: ${{ github.workspace }}/.cache/ftlc
+      FTLC_CACHE_SIZE: "1G"
     steps:
       - name: Checkout compiler source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,22 +43,61 @@ jobs:
           test "$actual" = "$expected"
           git -C tests status --short
 
+      - name: Restore compiler seed and incremental function cache
+        id: build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            seed/ftlc
+            .cache/ftlc
+          key: dotests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            dotests-ubuntu-24.04-${{ runner.arch }}-
+
       - name: Build the self-hosted x86-64 Linux test compiler
         shell: bash
         run: |
           set -euo pipefail
           read -r -a warn_flags <<< "$WARN_FLAGS"
           read -r -a flags <<< "$FLAGS"
-          mkdir -p build/gen build/rtmemo
+          mkdir -p build/gen build/rtmemo build/release seed "$FTLC_CACHE_DIR"
 
-          g++-14 -std=c++23 -O2 "${warn_flags[@]}" src/tools/mkembed.cpp -o build/mkembed
+          # Prefer the last successful stage-2 compiler. Fall back to GCC only
+          # when there is no usable cached seed or it cannot build the current tree.
+          if test -x seed/ftlc && seed/ftlc -std=c++23 -O3 "${warn_flags[@]}" \
+              src/tools/mkembed.cpp -o build/mkembed.new; then
+            :
+          else
+            rm -f build/mkembed.new
+            g++-14 -std=c++23 -O2 "${warn_flags[@]}" src/tools/mkembed.cpp -o build/mkembed.new
+          fi
+          mv build/mkembed.new build/mkembed
           build/mkembed src build/gen
-          g++-14 -std=c++23 -O1 "${warn_flags[@]}" -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage
+
+          if test -x seed/ftlc && seed/ftlc -std=c++23 -O3 "${warn_flags[@]}" \
+              -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; then
+            :
+          else
+            rm -f build/mkimage.new
+            g++-14 -std=c++23 -O1 "${warn_flags[@]}" -Isrc -Ibuild/gen \
+              src/tools/mkimage.cpp -o build/mkimage.new
+          fi
+          mv build/mkimage.new build/mkimage
           build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
 
-          g++-14 -std=c++23 -O0 -w "${warn_flags[@]}" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
-          build/stage0 "${flags[@]}" "${warn_flags[@]}" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
+          if test -x seed/ftlc && seed/ftlc "${flags[@]}" "${warn_flags[@]}" \
+              -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; then
+            :
+          else
+            rm -f build/stage1
+            g++-14 -std=c++23 -O0 -w "${warn_flags[@]}" \
+              -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
+            build/stage0 "${flags[@]}" "${warn_flags[@]}" \
+              -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
+          fi
 
+          # Runtime memo recording must be fresh. It is deliberately excluded
+          # from the ordinary function-code cache.
           n=0
           for source in src/tools/train/*.c src/tools/train/*.cpp; do
             for opt in -O0 -O3; do
@@ -72,9 +113,15 @@ jobs:
 
           build/mkembed --rtmemo build/rtmemo build/gen
           memo="-DFTLC_RTMEMO_IMAGE=$(sha256sum build/gen/rtmemo.inc | cut -c1-64)"
-          build/stage1 "${flags[@]}" "${warn_flags[@]}" "$memo" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
-          build/stage2 "${flags[@]}" "${warn_flags[@]}" "$memo" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
+          build/stage1 "${flags[@]}" "${warn_flags[@]}" "$memo" \
+            -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
+          build/stage2 "${flags[@]}" "${warn_flags[@]}" "$memo" \
+            -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
           cmp build/stage2 build/stage3
+
+          # Keep the successful compiler as the next run's bootstrap seed.
+          cp build/stage2 seed/ftlc
+          chmod +x seed/ftlc
 
           # main.cpp selects the GCC-compatible driver personality from argv[0].
           # Copy rather than symlink: test scripts that call realpath must retain "lzcc".
@@ -83,20 +130,42 @@ jobs:
           file build/lzcc
           sha256sum build/lzcc
 
+          echo "Incremental compiler cache statistics:"
+          build/stage2 --cache=stats
+
+      - name: Save compiler seed and incremental function cache
+        if: steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            seed/ftlc
+            .cache/ftlc
+          key: dotests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
+
       - name: Language, issue, multi-file and reject tests
+        env:
+          FTLC_NOCACHE: "1"
         run: tests/run.sh "$PWD/build/lzcc"
 
       - name: GCC-compatible driver tests
+        env:
+          FTLC_NOCACHE: "1"
         run: tests/driver.sh "$PWD/build/lzcc"
 
       - name: C ABI and compatibility tests
+        env:
+          FTLC_NOCACHE: "1"
         run: tests/compat/check.sh "$PWD/build/lzcc"
 
       - name: C++ multi-translation-unit object tests
+        env:
+          FTLC_NOCACHE: "1"
         run: tests/cpp_object/check.sh "$PWD/build/lzcc"
 
       - name: glibc dynamic-loading tests
         shell: bash
+        env:
+          FTLC_NOCACHE: "1"
         run: |
           set -euo pipefail
           mkdir -p build/dlopen
@@ -110,6 +179,8 @@ jobs:
           done
 
       - name: Daemon bounded-memory tests
+        env:
+          FTLC_NOCACHE: "1"
         run: tests/daemon/check.sh "$PWD/build/lzcc"
 
       - name: Test scope summary
@@ -117,8 +188,10 @@ jobs:
         run: |
           {
             echo "### Test scope"
-            echo "- Built the x86-64 Linux compiler through stage0, stage1, stage2 and the stage2/stage3 reproducibility check."
-            echo "- Ran the language/issue/multi-file/reject, driver, compatibility, C++ object, glibc dynamic-loading and daemon suites."
+            echo "- Built the x86-64 Linux compiler through stage0/1/2/3 (using a cached compiler seed when available)."
+            echo "- Persisted the seed compiler and FTLC per-function cache; changed compiler functions are regenerated while unchanged function code can be reused."
+            echo "- Stage 2 and stage 3 must still be byte-identical."
+            echo "- Ran the language/issue/multi-file/reject, driver, compatibility, C++ object, glibc dynamic-loading and daemon suites with compiler caching disabled for test invocations."
             echo "- Benchmarks, live native-code REPL/game, JIT experiment, Apple-Silicon-only checks and SDK/driver-sensitive native-object checks are not part of this workflow."
             echo "- Test binaries run as the GitHub-hosted runner user; this workflow grants only repository contents read access and does not persist checkout credentials."
           } >> "$GITHUB_STEP_SUMMARY"
