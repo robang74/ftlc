@@ -89,8 +89,9 @@ String read_source(const char* path, StringView head = {}) {
     String s;
     if (!Ftl::memory_source_path.empty() && StringView(path) == Ftl::memory_source_path) {
         s.reserve(head.size() + Ftl::memory_source_text.size());
-        s.append(head.data(), head.size());
-        s.append(Ftl::memory_source_text.data(), Ftl::memory_source_text.size());
+        if (!head.empty()) s.append(head.data(), head.size());
+        if (!Ftl::memory_source_text.empty())
+            s.append(Ftl::memory_source_text.data(), Ftl::memory_source_text.size());
         Ftl::Track::uncacheable("the input is in memory");
     } else {
         s = read_file(path, head);

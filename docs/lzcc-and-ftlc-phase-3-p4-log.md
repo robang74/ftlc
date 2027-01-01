@@ -257,7 +257,7 @@ A recursive Git-tree comparison of the captured branch heads found:
 
 - Original-author commit **`3b35cfd21b2708914747adb46e252a425a71e7c8`**, authored by KaruroChori, adds an explicit compiler-library JIT path. Its commit touches the API headers and wrappers, `src/api/jit.cpp`, `src/api/library.cpp`, x64/AArch64 code generation, driver/frontend/native-object integration, `unity.cpp`, and JIT documentation.
 - The added implementation includes in-memory ELF module loading, relocation handling, runtime/host symbol resolution, and x86-64/AArch64 Linux support. The commit also adds source-text and raw-function-emission inputs to the compiler-library request API.
-- `devel5` currently has neither `src/api/jit.cpp` nor the corresponding new request fields and JIT declarations in `include/lzcc/compile.h`; its `compile.hpp` wrapper and `src/api/library.cpp` also differ from the original-author versions.
+- At the captured baseline, `devel5` had neither `src/api/jit.cpp` nor the corresponding request fields and JIT declarations; those feature gaps have since been ported in checkpoints 8.6–8.10, with the public structured API deliberately adapted to a size-safe v3 request.
 - **ABI compatibility decision (implemented on devel5):** do not enlarge the existing `lzcc_compile_request` while keeping the same entry point. The original layout and `lzcc_compile()` remain ABI v2; extensions use a distinct `lzcc_compile_request_v3`, `lzcc_compile_v3()`, and `lzcc_compile_v3_abi_version()` (version macro `LZCC_COMPILE_V3_ABI_VERSION`). This lets old v2 callers continue to pass the original-sized request without the new library reading beyond it. Clients must check the version-3 entry point before calling it. This intentionally differs from original-author commit 3b35cfd, which appends fields to the v2 request without a size discriminator.
 - Do not copy only `src/api/jit.cpp` or cherry-pick the entire original-author commit without reviewing its dependencies and compatibility contract. Treat the feature as a dependency-complete unit.
 
@@ -270,7 +270,7 @@ A recursive Git-tree comparison of the captured branch heads found:
 5. **Frontend and language integration:** Review parser, preprocessor, semantic analysis, templates, reflection, source inclusion, and function-pointer/C-ABI behavior. Retain the newer upstream 0.5.10 algorithms where applicable while preserving LZCC language capabilities.
 6. **Runtime and interoperability:** Reconcile ELF/Mach-O handling, `dlopen`, `glibc_bridge`, runtime symbol forwarding, shared/PIC behavior, and documented ABI limitations.
 7. **Build, release, and documentation:** Compare the original `xmake` and release integration with the existing `devel5` Makefile, `tools/build-release.sh`, `release.yml`, and `dotests.yml`. Retain the additive build/test/release capabilities already present on `devel5`.
-8. **Verification:** Add or adapt focused tests for every adopted feature, then run bootstrap/self-hosting, standalone FTLC, LZCC driver, API, native-object/shared-library, JIT (x64 and AArch64 Linux), runtime/ABI, cache, and CI checks as supported. The pinned `robang74/lzcc-tests` submodule already contains `tests/jit/check.sh` (currently x86-64 Linux) and `tests/emit-function.sh` (currently ARM64-oriented); the current `devel5` `dotests.yml` and Makefile do not invoke either. Wire the available tests into the appropriate CI/test entry points and add AArch64 module-object/JIT coverage when an execution environment is available. A source comparison or static inspection must not be reported as a successful build or test.
+8. **Verification:** Add or adapt focused tests for every adopted feature, then run bootstrap/self-hosting, standalone FTLC, LZCC driver, API, native-object/shared-library, JIT (x64 and AArch64 Linux), runtime/ABI, cache, and CI checks as supported. The pinned `robang74/lzcc-tests` submodule contains `tests/jit/check.sh` (currently x86-64 Linux) and `tests/emit-function.sh` (ARM64-oriented). The former is now wired into both `dotests.yml` and the Makefile alongside the new native-module smoke test. Add dedicated AArch64 module-object/JIT execution coverage when an arm64 runner or QEMU environment is available. A source comparison or static inspection must not be reported as a successful build or test.
 
 ### 8.5 Commit and Review Discipline
 
@@ -278,7 +278,7 @@ A recursive Git-tree comparison of the captured branch heads found:
 - Re-fetch the `devel5` head before every write and use ordinary fast-forward commits; do not force-push.
 - Make small, dependency-complete, reviewable commits and push each completed change promptly. Update this log in the same commit or immediately after each meaningful checkpoint, recording the commit SHA, changed files, validation performed, and any remaining uncertainty.
 - The current comparison is source/tree inspection only. No build, JIT execution, ABI compatibility test, QEMU run, or CI result is claimed by this checkpoint.
-- **Additional CI finding:** the pinned test submodule has dedicated JIT and raw-function test scripts, but neither the current `.github/workflows/dotests.yml` nor the current Makefile references them. Treat wiring and executing these scripts as part of feature integration, not as optional documentation.
+- **Baseline CI finding (addressed):** at the captured baseline, neither `.github/workflows/dotests.yml` nor the Makefile invoked the pinned JIT/raw-function tests. They are now wired into both paths by checkpoint 8.10; actual execution remains pending.
 
 
 ### 8.6 Implementation Checkpoint 1 — Size-Safe Compiler API v3 (2027-01-01)
@@ -303,7 +303,7 @@ A recursive Git-tree comparison of the captured branch heads found:
 
 ### 8.8 Implementation Checkpoint 3 — AArch64 Native Object Support and Cross-Arch Driver Alignment (2027-01-01)
 
-- **Commit:** pending in this checkpoint; the following changes are being committed together to `devel5`.
+- **Commit:** `d079e4c6db6ce7859cd5e6fcf2c00c29c186a945` (pushed to `devel5`).
 - **Files:** `src/targets.h`, `src/os/linux/native.h`, `src/os/linux/elf.cpp`, `src/driver/main.cpp`, `src/ir/lower.cpp`, `src/arch/a64/codegen.cpp`.
 - **Ported from original-author commit `3b35cfd`:**
   - Added `target_native_object` for x86-64/AArch64 Linux.
@@ -318,7 +318,7 @@ A recursive Git-tree comparison of the captured branch heads found:
 
 ### 8.9 Implementation Checkpoint 4 — Native JIT Loader and C++ RAII API (2027-01-01)
 
-- **Commit:** pending; implementation and log will be committed together.
+- **Commit:** `403b1711eef3cedc80aa8ce444f60ce3d6e37b33` (pushed to `devel5`).
 - **Files:** `src/api/jit.cpp`, `src/unity.cpp`, `include/lzcc/compile.h`, `include/lzcc/compile.hpp`, `docs/library-api.md`.
 - **Implemented:** ported the original-author ELF JIT loader for x86-64/AArch64 Linux; adapted `lzcc_jit_compile()` to accept the size-safe v3 request; JIT subcompilation now calls `lzcc_compile_v3()`, forces module-object/PIC/captured-output mode, and preserves optional in-memory source; rejects conflicting compile-only/preprocess/assembly/raw-function modes; exposed lookup/destroy; added C++ `JitImage` RAII and `jit_compile()`.
 - **ABI policy:** JIT consumes the distinct v3 request and never reads beyond the frozen v2 structure. Existing v2 `lzcc_compile()` callers remain unaffected.
@@ -328,8 +328,17 @@ A recursive Git-tree comparison of the captured branch heads found:
 
 ### 8.10 Implementation Checkpoint 5 — JIT Regression and CI Wiring (2027-01-01)
 
-- **Commit:** pending; CI/test integration is committed together with this checkpoint.
+- **Commit:** `ad21ff5771eb776903914ff12693b486f0c19bf4` (pushed to `devel5`; Makefile/workflow follow-up corrections are recorded in §8.11).
 - **Files:** `tools/jit-api-smoke.cpp`, `tools/jit-api-check.sh`, `.github/workflows/dotests.yml`, `Makefile`, and `include/lzcc/compile.hpp` (explicit `<utility>` include).
 - **Tests wired:** existing pinned `tests/jit/check.sh` exercises generated in-memory source plus x86-64 raw-function emission; the new native-module smoke test builds `liblzcc.so`, calls `lzcc_jit_compile()`, looks up an exported function, invokes it, and destroys the image. One aggregate suite case is added to the test pass floor (414 → 415).
 - **Architecture:** the existing raw-function shell test is x86-64-only. The native-module check recognizes x86-64/AArch64 Linux; AArch64 execution is not exercised by the current x86-64 GitHub runner and needs a dedicated arm64 runner/QEMU environment.
 - **Not yet verified:** no CI workflow has run after these changes. The test scripts and workflow wiring are committed for the next manual `workflow_dispatch`; no pass is claimed by this log entry.
+
+
+### 8.11 Test-Infrastructure Corrections and Static Recheck (2027-01-01)
+
+- **Commits:** `dd28dda331cd4a505b9c2ef97a7c9ee6a9b1bd35` restored the Makefile from its clean pre-JIT revision and reapplied the test hooks, and `2fa4b594b89a58c68a4090859d9f5d2136c1dfa1` removed shell-variable escaping from the newly inserted recipe by using make-expanded compiler paths and status files for daemon/JIT outcomes.
+- The same first follow-up corrected the JIT preflight continuation lines in `.github/workflows/dotests.yml` to single shell continuation characters.
+- **Static checks:** the current Makefile has one default-goal/header block, the JIT runner calls both `tests/jit/check.sh` and `tools/jit-api-check.sh`, and the workflow contains the matching test step, outcome accounting, and summary entry. The CI preflight checks the new script/source paths.
+- **Small robustness adjustment:** in-memory source reading now avoids calling `String::append` with an empty view; the native JIT smoke test explicitly includes `<cstddef>`.
+- **Not verified:** no local Makefile parse, build, shell-script execution, workflow run, ABI binary-compatibility check, x86-64 JIT execution, or AArch64/QEMU test has been performed. These commits address static issues found during review; they are not validation results.

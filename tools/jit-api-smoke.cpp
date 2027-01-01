@@ -1,5 +1,6 @@
 #include "lzcc/compile.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <string>
 
