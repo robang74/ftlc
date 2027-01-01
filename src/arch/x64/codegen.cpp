@@ -9605,7 +9605,7 @@ static void key_reached_globals(KeyWords& h, const Module& m, CodeRefs& refs) {
             } else if (r.string_index >= 0) strings.push_back(r.string_index);
     }
     for (i32 g : reached) refs.globals.ordinal(g);
-    for (i32 s : strings) refs.strings.ordinal(s);
+    for (i32 s : strings) key_u64(h, u64(refs.strings.ordinal(s)));
 }
 
 static void key_reached_callees(KeyWords& h, CodeRefs& refs, const Vec<const Function*>& runtime) {
