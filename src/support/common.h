@@ -351,7 +351,7 @@ inline constexpr i64 first_fn = 16, native_fns = 0x10000, native_fns_end = 0x200
 [[nodiscard]] inline i64 fn_pointer(i64 n) { return native_fn_slots() ? native_fns + 8 * n : n; }
 [[nodiscard]] inline i64 fn_number(i64 p) { return !native_fn_slots() ? p : p % 8 ? -1 : (p - native_fns) / 8; }
 // Values that are no function ids are addresses of the host's functions.
-[[nodiscard]] inline bool raw_function_pointers() { return dynamic_loading || native_fn_slots(); }
+[[nodiscard]] inline bool raw_function_pointers() { return dynamic_loading || glibc_bridge || native_fn_slots(); }
 inline bool rounding_math = false;
 struct FastMathOptions {
     bool finite = false;
