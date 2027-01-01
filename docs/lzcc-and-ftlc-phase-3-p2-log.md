@@ -371,7 +371,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **File:** src/rt/prelude/array_optional.hpp.
 - Added the int and unsigned long overload sets to __ftl_contig_iter: operator[], +=, -=, +, -, and symmetric friend n + iterator. The existing long overloads remain.
 - Preserved const conversion and mixed const/non-const comparison/difference support.
-- Other runtime differences remain deliberate: dual-ABI __ftl_va_view, deferred-free allocator, dynamic-loading stubs while dlopen is disabled, and symbolic __FTL_FE_INVALID exception code.
+- Other runtime differences remain deliberate: dual-ABI __ftl_va_view, deferred-free allocator, and symbolic __FTL_FE_INVALID exception code. The old disabled-dlopen stubs were superseded by the bridge runtime integration in §7.18.
 - **Not yet verified:** C++ prelude build, iterator concepts, string/array view ranges algorithms, or target execution. See detailed §7.21.
 
 
@@ -379,7 +379,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 
 - `core.c` already has `__FTL_WIDE_MEM`; `malloc.c` already declares `__ftl_find_u64`; `a64.c` already contains the AArch64 string/memory fast paths. These were rechecked and not changed.
 - Preserve LZCC's expanded `__ftl_va_view`, deferred-free allocator strategy, and symbolic `__FTL_FE_INVALID` exception code.
-- Bridge-only runtime/startup/exit/thread changes in `posix_more.c`, `stdio_out.c`, `threads.c`, `order.txt`, and `os/linux.c` remain deferred while `target_has_dlopen` is false.
+- Bridge runtime/startup/exit/thread changes in `posix_more.c`, `stdio_out.c`, `threads.c`, `order.txt`, and `os/linux.c` are now source-wired as recorded in §7.18. They are not yet build- or runtime-validated.
 - The only confirmed missing runtime-prelude item in this area was the contiguous iterator overload set recorded in §7.21.
 - This is source-only verification; no ABI, allocator, FP exception or AArch64 runtime tests have run. See detailed §7.22.
 
@@ -391,3 +391,11 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Backends/ELF:** x64 and A64 emit bridge call/entry/main-entry/start-main stubs and call `__ftl_glibc_bridge_start`; bridge startup keeps the loader finalizer argument, avoids overriding the glibc thread pointer, and uses bridge TLS layout. Existing Linux ELF bridge interpreter/dynamic/TLS segments and relocations remain in use.
 - **Preserved:** old native `dynamic_loading` path, native-object and external-runtime behavior, LZCC function IDs/host imports/exports, callback thunk ABI adaptation, freestanding checks, CPU gates, environment setup and architecture-specific relocation logic.
 - **Not yet verified:** option conflict matrix, compiler build, actual system-library load/symbol lookup, callbacks crossing both directions, foreign threads/TLS, fork, exit/finalizer order, x64/A64 execution and native-object interaction. See detailed §7.24.
+### 7.19 Cache and build-personality architecture — foundation only
+
+- **Commits:** `f311f6218418f076e1fc132daca378479121406d` adds `Ftl::lzcc_build_mode`; `99d2543bf85e4a7e88a8166c163b818f7ccee21e` propagates it for `--driver=cc`, `lzcc` invocation and the `LZCC_BACKEND` subprocess. `--driver=ftlc` remains vanilla.
+- `BuildCache` already has result/program storage primitives, but `devel4` lacks upstream `IR::module_key()` and the whole-program reuse gate.
+- Do not use the vanilla module key unchanged for LZCC: LZCC's host imports/exports, `fn_ids`/`fn_entries`, native-object/PIC/shared/external-runtime and loader modes must participate in LZCC's separate cache identity and eligibility.
+- **Not implemented yet:** the vanilla FTLC whole-program cache path; the separate LZCC key/reuse path; cache namespace/version separation and tests. The personality bit is currently only a selector foundation.
+- **Architecture goal:** one merged FTLC core with vanilla FTLC as the default implementation set; LZCC becomes a thin build/link-time substitution layer for its driver, ABI/runtime and output/policy functions. Use narrow explicit symbol/object boundaries, not a second compiler core and not broad scattered personality conditionals.
+- **Next:** port vanilla whole-program caching first, then add an LZCC-specific module key and eligibility. Design the build/link substitution seams after the cache split is understood. See detailed §7.25 in the p1 log.
