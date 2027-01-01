@@ -1104,7 +1104,6 @@ void sink_increments(Function& f) {
     };
     for (Block* b : f.blocks) {
         const Vec<Inst*>& v = b->insts;
-        if (v.size() > 2048) continue;
         for (usize k = 0; k + 1 < v.size(); ++k) {
             Inst* a = v[k];
             if ((a->op != Op::Add && a->op != Op::Sub) || !a->ops[1]->is_const() || a->ops[0]->is_const()
@@ -1117,8 +1116,8 @@ void sink_increments(Function& f) {
             }
             usize last = k, folded = k, j = k + 1;
             const Inst* addr = nullptr;
-            usize jend = std::min(v.size() - 1, k + 256);
-            for (; j < jend; ++j) {
+            usize until = x->op == Op::Phi ? v.size() : min(v.size(), k + 2048);
+            for (; j + 1 < until; ++j) {
                 Inst* u = v[j];
                 if (contains(u->ops, a)) break;
                 if (contains(u->ops, x)) {
@@ -1130,6 +1129,7 @@ void sink_increments(Function& f) {
                     last = j;
                 }
             }
+            if (j + 1 >= until && until < v.size()) continue;
             if (folded < j && folded + 1 < v.size()) last = max(last, folded);
             if (last == k && x->op == Op::Phi && x->block == b && v.size() >= 3 && k + 2 < v.size()
                 && is_compare(v[v.size() - 2]->op) && v.back()->op == Op::CondBr && v.back()->ops[0] == v[v.size() - 2]
