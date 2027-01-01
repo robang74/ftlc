@@ -4,6 +4,11 @@ name: dotests
 on:
   workflow_dispatch:
     inputs:
+      bootstrap_compiler_url:
+        description: "Optional URL of a previously released x86-64 lzcc binary used to bootstrap this source build (verified against that release's checksums.txt)"
+        required: false
+        default: ""
+        type: string
       publish_release:
         description: "Publish the versioned test package and logs publicly (otherwise keep a private draft release)"
         required: false
@@ -30,6 +35,10 @@ jobs:
       FTLC_CACHE: "1"
       FTLC_CACHE_DIR: ${{ github.workspace }}/.cache/ftlc
       FTLC_CACHE_SIZE: "1G"
+      BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
+      BOOTSTRAP_COMPILER_PATH: seed/ftlc
+      BOOTSTRAP_COMPILER_SOURCE: cached seed or GCC 14 fallback
+      BOOTSTRAP_COMPILER_SHA256: not-provided
 
     steps:
       - name: Checkout compiler source
@@ -161,6 +170,60 @@ jobs:
           restore-keys: |
             dotests-ubuntu-24.04-${{ runner.arch }}-
 
+      - name: Download and verify requested bootstrap compiler
+        id: external-bootstrap
+        if: ${{ inputs.bootstrap_compiler_url != '' }}
+        shell: bash
+        env:
+          REQUESTED_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
+        run: |
+          set -euxo pipefail
+          exec > >(tee -a artifacts/logs/bootstrap-compiler.log) 2>&1
+          if [[ ! "$REQUESTED_COMPILER_URL" =~ ^https://github\.com/robang74/ftlc/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Bootstrap URL must be a direct HTTPS release asset from github.com/robang74/ftlc."
+            exit 2
+          fi
+          asset_name="${REQUESTED_COMPILER_URL##*/}"
+          case "$asset_name" in
+            lzcc-x64-linux|lzcc-*-*-x86_64-linux) ;;
+            *)
+              echo "::error::Unsupported bootstrap asset '$asset_name'; supply lzcc-x64-linux or a dotests x86_64 lzcc binary."
+              exit 2
+              ;;
+          esac
+          release_base="${REQUESTED_COMPILER_URL%/*}"
+          checksum_url="$release_base/checksums.txt"
+          mkdir -p seed build
+          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
+            --proto '=https' --tlsv1.2 "$REQUESTED_COMPILER_URL" -o seed/lzcc
+          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 60 \
+            --proto '=https' --tlsv1.2 "$checksum_url" -o build/bootstrap-checksums.txt
+          expected_sha256=$(awk -v name="$asset_name" '$2 == name { print $1; exit }' build/bootstrap-checksums.txt)
+          if [[ ! "$expected_sha256" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo "::error::No valid SHA-256 entry for $asset_name in $checksum_url."
+            exit 1
+          fi
+          printf '%s  %s\n' "$expected_sha256" seed/lzcc | sha256sum --check -
+          chmod +x seed/lzcc
+          file seed/lzcc
+          readelf -h seed/lzcc | tee artifacts/logs/bootstrap-elf-header.txt
+          readelf -h seed/lzcc | grep -Eq 'Machine:.*Advanced Micro Devices X86-64'
+          # Preserve the lzcc argv[0] personality and smoke-test compiler execution.
+          printf 'int main() { return 0; }\n' > build/bootstrap-smoke.cpp
+          seed/lzcc -std=c++23 -O0 build/bootstrap-smoke.cpp -o build/bootstrap-smoke
+          timeout 15s build/bootstrap-smoke
+          {
+            echo "BOOTSTRAP_COMPILER_PATH=seed/lzcc"
+            echo "BOOTSTRAP_COMPILER_SOURCE=$REQUESTED_COMPILER_URL"
+            echo "BOOTSTRAP_COMPILER_SHA256=$expected_sha256"
+          } >> "$GITHUB_ENV"
+          {
+            echo "url=$REQUESTED_COMPILER_URL"
+            echo "sha256=$expected_sha256"
+            echo "asset=$asset_name"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Selected bootstrap compiler: %s\nSHA-256: %s\n' "$REQUESTED_COMPILER_URL" "$expected_sha256"
+
       - name: Build host tools and generated sources
         id: host-tools
         shell: bash
@@ -173,9 +236,12 @@ jobs:
 
           # Prefer the last successful stage-2 compiler; use GCC only if the
           # cache is absent or the cached compiler cannot build the current tree.
-          if test -x seed/ftlc && seed/ftlc -std=c++23 -O3 "${warn_flags[@]}" \
+          if test -x "$BOOTSTRAP_COMPILER_PATH" && "$BOOTSTRAP_COMPILER_PATH" -std=c++23 -O3 "${warn_flags[@]}" \
               src/tools/mkembed.cpp -o build/mkembed.new; then
             :
+          elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+            echo "::error::The explicitly selected bootstrap compiler could not build mkembed; refusing to fall back to GCC 14."
+            exit 1
           else
             rm -f build/mkembed.new
             g++-14 -std=c++23 -O2 "${warn_flags[@]}" src/tools/mkembed.cpp -o build/mkembed.new
@@ -186,9 +252,12 @@ jobs:
           test -s build/gen/runtime_embed.cpp
           test -s build/gen/ftlc_src_digest.h
 
-          if test -x seed/ftlc && seed/ftlc -std=c++23 -O3 "${warn_flags[@]}" \
+          if test -x "$BOOTSTRAP_COMPILER_PATH" && "$BOOTSTRAP_COMPILER_PATH" -std=c++23 -O3 "${warn_flags[@]}" \
               -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; then
             :
+          elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+            echo "::error::The explicitly selected bootstrap compiler could not build mkimage; refusing to fall back to GCC 14."
+            exit 1
           else
             rm -f build/mkimage.new
             g++-14 -std=c++23 -O1 "${warn_flags[@]}" -Isrc -Ibuild/gen \
@@ -219,9 +288,12 @@ jobs:
           test -s build/gen/libimage.bin
           test -s build/gen/libimage_embed.cpp
           test -s build/gen/libimage_embed_literal.inc
-          if test -x seed/ftlc && seed/ftlc "${flags[@]}" "${warn_flags[@]}" \
+          if test -x "$BOOTSTRAP_COMPILER_PATH" && "$BOOTSTRAP_COMPILER_PATH" "${flags[@]}" "${warn_flags[@]}" \
               -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; then
             :
+          elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+            echo "::error::The explicitly selected bootstrap compiler could not build stage 1; refusing to fall back to GCC 14."
+            exit 1
           else
             rm -f build/stage1
             g++-14 -std=c++23 -O0 -w "${warn_flags[@]}" \
@@ -493,17 +565,14 @@ jobs:
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
         run: |
           set -euxo pipefail
-          mkdir -p artifacts/logs artifacts/packages artifacts/meta artifacts/package-root/bin
-
-          # Match release.yml's final x64 normal compiler: stage 2, required
-          # to match stage 3 byte-for-byte. mkembed/mkimage and stages 0/1
-          # are bootstrap intermediates and are intentionally not uploaded.
+          mkdir -p artifacts/logs artifacts/packages artifacts/meta
+          # Only the tested stage-2 compiler is a binary asset. Bootstrap tools
+          # and stages 0/1 are intermediate and are deliberately excluded.
           compiler_ready=false
           if [[ -x build/lzcc && -x build/stage2 && -x build/stage3 ]] &&
               cmp -s build/lzcc build/stage2 && cmp -s build/stage2 build/stage3; then
-            cp build/lzcc artifacts/package-root/bin/lzcc
             cp build/lzcc "artifacts/packages/${PACKAGE_BASE}"
-            chmod +x artifacts/package-root/bin/lzcc "artifacts/packages/${PACKAGE_BASE}"
+            chmod +x "artifacts/packages/${PACKAGE_BASE}"
             file "artifacts/packages/${PACKAGE_BASE}"
             sha256sum "artifacts/packages/${PACKAGE_BASE}"
             compiler_ready=true
@@ -513,14 +582,12 @@ jobs:
               if [[ -e "$candidate" ]]; then file "$candidate"; sha256sum "$candidate"; fi
             done
           fi
-
-          for license in LICENSE LICENSES/apache-2.0.txt; do
-            if [[ -f "$license" ]]; then
-              mkdir -p "artifacts/package-root/$(dirname "$license")"
-              cp "$license" "artifacts/package-root/$license"
-            fi
-          done
-
+          if [[ -f LICENSE ]]; then cp LICENSE artifacts/packages/LICENSE; else echo "::warning::LICENSE is missing"; fi
+          if [[ -f LICENSES/apache-2.0.txt ]]; then
+            cp LICENSES/apache-2.0.txt artifacts/packages/apache-2.0.txt
+          else
+            echo "::warning::LICENSES/apache-2.0.txt is missing"
+          fi
           {
             echo "FTLC/LZCC dotests compiler package"
             echo "version=$VERSION"
@@ -529,6 +596,9 @@ jobs:
             echo "architecture=x86_64-linux"
             echo "tested_binary=lzcc"
             echo "binary_source=build/stage2 (copied to build/lzcc after stage2/stage3 cmp)"
+            echo "bootstrap_compiler_url=${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
+            echo "bootstrap_compiler_sha256=${BOOTSTRAP_COMPILER_SHA256:-not-provided}"
+            echo "bootstrap_compiler_path=${BOOTSTRAP_COMPILER_PATH:-seed/ftlc}"
             echo "test_submodule_expected=$(git ls-tree HEAD -- tests 2>/dev/null | awk '$1 == "160000" {print $3}' || true)"
             echo "test_submodule_actual=$(git -C tests rev-parse HEAD 2>/dev/null || true)"
             echo "stage1=$STAGE1_OUTCOME"
@@ -536,16 +606,13 @@ jobs:
             echo "stage3=$STAGE3_OUTCOME"
             echo "compiler_ready=$compiler_ready"
           } > artifacts/meta/build-manifest.txt
-
-          if [[ "$compiler_ready" == true ]]; then
-            cp artifacts/meta/build-manifest.txt artifacts/package-root/MANIFEST.txt
-          fi
-
           {
             echo "Preflight: ${PREFLIGHT_OUTCOME:-unknown} (ready=${PREFLIGHT_READY:-unset})"
             echo "Stage 1: ${STAGE1_OUTCOME:-unknown}"
             echo "Stage 2: ${STAGE2_OUTCOME:-unknown}"
             echo "Stage 3: ${STAGE3_OUTCOME:-unknown}"
+            echo "Bootstrap compiler: ${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
+            echo "Bootstrap SHA-256: ${BOOTSTRAP_COMPILER_SHA256:-not-provided}"
             echo "Language/issue/multi-file/reject: ${LANGUAGE_OUTCOME:-not-run}"
             echo "Driver: ${DRIVER_OUTCOME:-not-run}"
             echo "C ABI/compatibility: ${COMPAT_OUTCOME:-not-run}"
@@ -554,11 +621,6 @@ jobs:
             echo "Daemon: ${DAEMON_OUTCOME:-not-run}"
             echo "Compiler package ready: $compiler_ready"
           } | tee artifacts/meta/test-status.txt
-
-          if [[ "$compiler_ready" == true ]]; then
-            tar -czf "artifacts/packages/${PACKAGE_BASE}.tar.gz" -C artifacts/package-root .
-          fi
-
           cat > artifacts/meta/release-notes.md <<EOF
           ## LZCC/FTLC x86_64 Linux test package
 
@@ -566,20 +628,19 @@ jobs:
           - Source HEAD: \`$GITHUB_SHA\`
           - Tested compiler: \`${PACKAGE_BASE}\`
           - Architecture: \`x86_64-linux\`
-          - Stage 1/2/3 outcomes: \`${STAGE1_OUTCOME}\` / \`${STAGE2_OUTCOME}\` / \`${STAGE3_OUTCOME}\`
+          - Bootstrap compiler: \`${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}\`
 
-          The standalone binary and tarball contain the tested stage-2 compiler
-          (stage 2 and stage 3 were required to match byte-for-byte). Bootstrap
-          tools and intermediate compilers are intentionally not release assets.
-          Test results are in \`test-status.txt\`; detailed build, submodule and
-          suite logs are attached separately.
+          The standalone asset is the tested stage-2 compiler, required to match
+          stage 3 byte-for-byte. The release intentionally does not duplicate
+          this executable in a compiler tarball. Logs, status, checksums and
+          licensing files are attached separately.
           EOF
-
-          # Always package the available logs/status, even if compiler build or tests fail.
+          # Always package logs/status, even when the compiler build or tests fail.
           tar -czf "artifacts/packages/${PACKAGE_BASE}-logs.tar.gz" -C artifacts logs meta
           (
             cd artifacts/packages
-            files=(./*.tar.gz)
+            shopt -s nullglob
+            files=(./*.tar.gz ./LICENSE ./apache-2.0.txt)
             if [[ -f "./${PACKAGE_BASE}" ]]; then files+=("./${PACKAGE_BASE}"); fi
             (( ${#files[@]} > 0 ))
             sha256sum "${files[@]}" > checksums.txt
@@ -604,33 +665,48 @@ jobs:
         run: |
           set -euxo pipefail
           failed=0
-          for item in \
-            "test preflight:$PREFLIGHT_OUTCOME" \
-            "language/issue/multi-file/reject:$LANGUAGE_OUTCOME" \
-            "driver:$DRIVER_OUTCOME" \
-            "C ABI/compatibility:$COMPAT_OUTCOME" \
-            "C++ object:$CPP_OBJECT_OUTCOME" \
-            "glibc dlopen:$DLOPEN_OUTCOME" \
-            "daemon:$DAEMON_OUTCOME"
-          do
-            printf '%s\n' "$item"
-            [[ "$item" != *:failure ]] || failed=1
+          statuses=(
+            "Preflight|${PREFLIGHT_OUTCOME}|artifacts/logs/test-preflight.log"
+            "Language/issue/multi-file/reject|${LANGUAGE_OUTCOME}|artifacts/logs/language-issue-multifile-reject.log"
+            "Driver|${DRIVER_OUTCOME}|artifacts/logs/driver.log"
+            "C ABI/compatibility|${COMPAT_OUTCOME}|artifacts/logs/compat.log"
+            "C++ object|${CPP_OBJECT_OUTCOME}|artifacts/logs/cpp-object.log"
+            "glibc dlopen|${DLOPEN_OUTCOME}|artifacts/logs/dlopen.log"
+            "Daemon|${DAEMON_OUTCOME}|artifacts/logs/daemon.log"
+            "Compiler build|${BUILD_OUTCOME}|artifacts/logs/stage3.log"
+          )
+          for item in "${statuses[@]}"; do
+            IFS='|' read -r name outcome logfile <<< "$item"
+            printf '%s: %s\n' "$name" "$outcome"
+            if [[ "$outcome" == failure || "$outcome" == cancelled || "$outcome" == skipped ]]; then failed=1; fi
           done
-          if [[ "$BUILD_OUTCOME" != success ]]; then
-            echo "Compiler build did not complete successfully: $BUILD_OUTCOME"
-          fi
+
+          {
+            echo "### dotests result"
+            echo
+            for item in "${statuses[@]}"; do
+              IFS='|' read -r name outcome logfile <<< "$item"
+              printf '%s: %s\n' "$name" "$outcome"
+            done
+            echo
+            echo "#### Failure details"
+            for item in "${statuses[@]}"; do
+              IFS='|' read -r name outcome logfile <<< "$item"
+              if [[ "$outcome" == failure && -f "$logfile" ]]; then
+                echo
+                echo "**$name**"
+                grep -E '(^FAIL |^compat: FAIL|^[0-9]+ passed, [0-9]+ failed|^COMPILE FAILED:|^RUN FAILED:|error:)' "$logfile" | head -n 8 || true
+              fi
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
           if [[ "$failed" == 1 ]]; then
-            echo "One or more test suites or the shared test preflight failed."
+            echo "One or more build/test stages failed; diagnostic logs were retained for upload."
             echo "result=failure" >> "$GITHUB_OUTPUT"
             exit 1
           fi
-          if [[ "$BUILD_OUTCOME" == success ]]; then
-            echo "All test suites completed successfully."
-            echo "result=success" >> "$GITHUB_OUTPUT"
-          else
-            echo "Tests did not run because the compiler build did not complete."
-            echo "result=build-failure" >> "$GITHUB_OUTPUT"
-          fi
+          echo "All build and test stages completed successfully."
+          echo "result=success" >> "$GITHUB_OUTPUT"
 
       - name: Save private draft release or publish when explicitly requested
         if: always()
@@ -670,6 +746,10 @@ jobs:
             tar -czf "$logs_archive" -C artifacts logs meta
           fi
 
+          # License assets remain separate from the direct-download compiler.
+          if [[ -f LICENSE ]]; then cp LICENSE artifacts/packages/LICENSE; fi
+          if [[ -f LICENSES/apache-2.0.txt ]]; then cp LICENSES/apache-2.0.txt artifacts/packages/apache-2.0.txt; fi
+
           assets=()
           while IFS= read -r -d '' candidate; do
             assets+=("$candidate")
@@ -677,7 +757,7 @@ jobs:
           (
             cd artifacts/packages
             shopt -s nullglob
-            files=(./*.tar.gz)
+            files=(./*.tar.gz ./LICENSE ./apache-2.0.txt)
             if [[ -f "./${PACKAGE_BASE}" ]]; then files+=("./${PACKAGE_BASE}"); fi
             (( ${#files[@]} > 0 ))
             sha256sum "${files[@]}" > checksums.txt
@@ -758,5 +838,5 @@ jobs:
               echo "- Publication requested: **private draft only**"
             fi
             echo
-            echo "The release contains only the tested x86_64 lzcc binary, its tarball and checksums, plus a separate archive with build/test logs."
+            echo "The release contains the tested x86_64 lzcc binary (no duplicate compiler tarball), checksums, licensing files, and a separate build/test-log archive."
           } >> "$GITHUB_STEP_SUMMARY"
