@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build selected release binaries for the requested targets and variants.
-# Usage: tools/build-release.sh [--stage2 PATH] [--mkembed PATH] [--out DIR] [--gen-root DIR] [--targets LIST] [--variants LIST]
+# Usage: tools/build-release.sh [--stage2 PATH] [--mkembed PATH] [--out DIR] [--gen-root DIR] [--targets LIST] [--variants LIST] [--append]
 # Run from any directory in the repository. The stage2 compiler must target x64-linux.
 set -euo pipefail
 
@@ -10,6 +10,7 @@ out="dist"
 gen_root="build/release-gen"
 target_list=""
 variant_list=""
+append=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -19,6 +20,7 @@ while [ $# -gt 0 ]; do
         --gen-root) gen_root=${2:?}; shift 2 ;;
         --targets) target_list=${2:?}; shift 2 ;;
         --variants) variant_list=${2:?}; shift 2 ;;
+        --append) append=1; shift ;;
         -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
         *) echo "build-release: unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -155,7 +157,11 @@ prepare_x64_memo() {
 
 assets=()
 if contains plugins "${variants[@]}"; then ensure_plugin_manifest; fi
-rm -rf "$out" "$gen_root"
+if [ "$append" = 1 ]; then
+    rm -rf "$gen_root"
+else
+    rm -rf "$out" "$gen_root"
+fi
 mkdir -p "$out" "$gen_root" build/release
 
 for target in "${targets[@]}"; do
@@ -168,11 +174,34 @@ for target in "${targets[@]}"; do
     plugins="$prefix-$target-plugins$ext"
     gen="$gen_root/$target"
 
+    build_normal=0
+    build_plugins=0
+    if contains normal "${variants[@]}"; then
+        if [ "$append" = 1 ] && [ -s "$out/$normal" ]; then
+            assets+=("$normal")
+            echo "    keeping existing $normal"
+        else
+            build_normal=1
+        fi
+    fi
+    if contains plugins "${variants[@]}"; then
+        if [ "$append" = 1 ] && [ -s "$out/$plugins" ]; then
+            assets+=("$plugins")
+            echo "    keeping existing $plugins"
+        else
+            build_plugins=1
+        fi
+    fi
+    if [ "$build_normal" = 0 ] && [ "$build_plugins" = 0 ]; then
+        echo "    selected assets already present"
+        continue
+    fi
+
     # The native x64 normal asset is exactly stage2; no target image generation
     # is needed unless the plugin asset is requested. Other targets need their
     # target-specific embedded image before a compiler can be emitted.
     need_generated=0
-    if [ "$target" != x64-linux ] || contains plugins "${variants[@]}"; then
+    if [ "$target" != x64-linux ] || [ "$build_plugins" = 1 ]; then
         need_generated=1
     fi
     if [ "$need_generated" = 1 ]; then
@@ -184,14 +213,14 @@ for target in "${targets[@]}"; do
     fi
 
     if [ "$target" = x64-linux ]; then
-        if contains normal "${variants[@]}"; then
+        if [ "$build_normal" = 1 ]; then
             cp "$stage2" "$out/$normal"
             chmod +x "$out/$normal"
             test -s "$out/$normal"
             assets+=("$normal")
             echo "    built $normal"
         fi
-        if contains plugins "${variants[@]}"; then
+        if [ "$build_plugins" = 1 ]; then
             prepare_x64_memo "$gen"
             run_build "stage2 builds x64 plugin compiler" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${memo[@]}" "${defines[@]}" -DFTL_PLUGINS \
                 -Iplugins -Isrc -I"$gen" src/unity.cpp -static -o "$out/$plugins"
@@ -202,13 +231,13 @@ for target in "${targets[@]}"; do
     else
         cross="build/release/cross-$target"
         run_build "stage2 generates target compiler" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -static -o "$cross"
-        if contains normal "${variants[@]}"; then
+        if [ "$build_normal" = 1 ]; then
             run_build "target compiler self-builds normal compiler" "$cross" "${flags[@]}" "${warn_flags[@]}" "${hosted[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -o "$out/$normal"
             test -s "$out/$normal"
             assets+=("$normal")
             echo "    built $normal"
         fi
-        if contains plugins "${variants[@]}"; then
+        if [ "$build_plugins" = 1 ]; then
             run_build "target compiler self-builds plugin compiler" "$cross" "${flags[@]}" "${warn_flags[@]}" "${hosted[@]}" "${defines[@]}" -DFTL_PLUGINS \
                 -Iplugins -Isrc -I"$gen" src/unity.cpp -o "$out/$plugins"
             test -s "$out/$plugins"
