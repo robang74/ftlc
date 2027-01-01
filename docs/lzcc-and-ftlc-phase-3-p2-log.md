@@ -373,3 +373,12 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Preserved const conversion and mixed const/non-const comparison/difference support.
 - Other runtime differences remain deliberate: dual-ABI __ftl_va_view, deferred-free allocator, dynamic-loading stubs while dlopen is disabled, and symbolic __FTL_FE_INVALID exception code.
 - **Not yet verified:** C++ prelude build, iterator concepts, string/array view ranges algorithms, or target execution. See detailed §7.21.
+
+
+### 7.16 Runtime support carry-overs and deliberate ABI boundaries
+
+- `core.c` already has `__FTL_WIDE_MEM`; `malloc.c` already declares `__ftl_find_u64`; `a64.c` already contains the AArch64 string/memory fast paths. These were rechecked and not changed.
+- Preserve LZCC's expanded `__ftl_va_view`, deferred-free allocator strategy, and symbolic `__FTL_FE_INVALID` exception code.
+- Bridge-only runtime/startup/exit/thread changes in `posix_more.c`, `stdio_out.c`, `threads.c`, `order.txt`, and `os/linux.c` remain deferred while `target_has_dlopen` is false.
+- The only confirmed missing runtime-prelude item in this area was the contiguous iterator overload set recorded in §7.21.
+- This is source-only verification; no ABI, allocator, FP exception or AArch64 runtime tests have run. See detailed §7.22.
