@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate AArch64/x64/IR/preprocessor source ports (§7.7–7.12, §7.16); (2) continue the remaining backend/IR diffs (especially A64 SLP and v2f64 loop vectorization) with function-level semantic review; (3) reconcile callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and extend eligibility/keying for fn_entries, host imports/exports, and native-object/runtime output if enabled; (5) finish the parser/runtime/driver residuals; (6) validate the LZCC release workflow fixes (§7.15) without publishing; (7) make an explicit FTL TS packaging decision; (8) run staged bootstrap, native-object/shared-runtime, ABI, cache, parser and target validation.
+- Review next in dependency order: (1) validate AArch64/x64/IR/preprocessor/lowerer source ports (§7.7–7.12, §7.16–7.17); (2) continue remaining backend/IR diffs only where direct source inspection confirms missing behavior; (3) reconcile callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and extend eligibility/keying for fn_entries, host imports/exports, and native-object/runtime output if enabled; (5) finish parser/runtime/driver residuals; (6) validate LZCC release workflow fixes (§7.15) without publishing; (7) decide FTL TS packaging; (8) run staged bootstrap, native-object/shared-runtime, ABI, cache, parser and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -995,3 +995,21 @@ The port adds `Op::FMinNum` and `Op::FMaxNum` to:
 **Verification boundary:** re-fetched `narrow.cpp` from `devel4`; checked two switch cases per new operation, the candidate bitmask, Phi-web arithmetic recognition, and retention of `FFma`. No IR unit test, numerical optimizer test, compiler build, or runtime comparison has been executed.
 
 **Required validation:** test FMinNum/FMaxNum at F32/F64 types, with constants, NaNs, signed zero, mixed F32/F64 Phi webs, and casts/bitcasts; verify both narrowing enabled and disabled produce equivalent results and preserve the intended minimum/maximum-number NaN semantics.
+
+
+### 7.17 AArch64 NEON runtime-template ABI and vector-to-integer intrinsic gate (2027-01-01)
+
+**Code commit:** da3508f19c1a4150a59b4a758e37ff9a7d7cb58b.
+
+**File:** src/ir/lower.cpp.
+
+Two related upstream 0.5.10 lowerer changes were adapted into LZCC's ABI and intrinsic checks:
+
+- Runtime template instantiations on NEON targets are now eligible for the reference/copy-in argument-piece lowering. The gate remains disabled for other runtime functions, variadic functions, and dispatchers. Existing ftlc_cxx and normal body handling remain as before.
+- The __builtin_ftl_vtoint intrinsic is now rejected on non-x86 targets only when NEON is also unavailable. The AArch64 backend already has Op::VToInt lowering for low-lane extraction, lane extraction, and vector reductions, so the prior unconditional rejection was unnecessarily broad.
+
+**LZCC behavior preserved:** this does not change c_abi selection, the special LZCC C++ ABI, runtime_c_abi, host imports, host naming, function-pointer thunk IDs, or the exact __ftl_fnptr_raw helper identity. Upstream's starts_with("__ftl_fnptr_raw") handling was not copied because this branch does not define the upstream __ftl_fnptr_raw_wide helper; the fork's current raw-call adaptation is retained.
+
+**Verification boundary:** re-fetched lower.cpp; checked the runtime-template/NEON gate, NEON-sensitive VToInt condition, and preservation of the LZCC C++ ABI, C runtime ABI, host-import, and x86-vector feature checks. The AArch64 emitter's Op::VToInt cases were inspected. No build, template ABI executable, AArch64 runtime, or intrinsic test was run.
+
+**Required validation:** test an AArch64 runtime template with copy-in reference parameters, including aggregate and scalar reference types; compare caller/callee argument layout and ensure non-template runtime functions remain unchanged. Exercise every VToIntKind supported by the lowering on AArch64, alongside rejection of the same intrinsic where NEON is absent and the x86 vector path is unavailable.
