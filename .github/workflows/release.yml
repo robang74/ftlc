@@ -69,6 +69,7 @@ jobs:
       VERSION: ${{ needs.check.outputs.version }}
       TAG: ${{ needs.check.outputs.tag }}
       FLAGS: -std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter -Wno-padding -Wno-unused-function
+      FTLC_BUILD_TRACE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,7 +137,12 @@ jobs:
           cmp build/stage2 build/stage3
       # Produces every supported target (normal and plugin-enabled), latest.txt and checksums.txt.
       - name: Build release assets
-        run: bash tools/build-release.sh --stage2 build/stage2 --mkembed build/mkembed --out dist
+        run: |
+          echo "Release asset-build runner architecture: $(uname -m)"
+          echo "Stage-2 compiler artifact:"
+          file build/stage2
+          sha256sum build/stage2
+          bash tools/build-release.sh --stage2 build/stage2 --mkembed build/mkembed --out dist
       - name: Verify release assets
         run: |
           test "$(cat dist/latest.txt)" = "$VERSION"
