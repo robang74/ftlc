@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate the AArch64 call-preservation port in §7.7 against generated code and runtime behavior; (2) validate the x86-64 VLane/loop-safety changes in §7.8 and memo-key dependency change in §7.9; (3) reconcile upstream callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and, if so, extend the key/eligibility rules for LZCC fn_entries, host imports/exports, and native-object/runtime output; (5) driver, upgrade, and build/release behavior; (6) FTL TS inclusion/exclusion; (7) validate the C++ static/template classifier update in §7.10; (8) end-to-end bootstrap, object/shared-library, runtime, and target validation.
+- Review next in dependency order: (1) validate AArch64 call preservation (§7.7), x64 lane/loop/memo changes (§7.8–7.9), C++ TU classification (§7.10), and the branch/IR sink changes (§7.11–7.12); (2) inspect remaining frontend diffs (static variable-template TU locality and predef feature macros) and other IR deltas; (3) reconcile upstream callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and, if so, extend key/eligibility for LZCC fn_entries, host imports/exports, and native-object/runtime output; (5) driver, upgrade, build/release; (6) FTL TS inclusion/exclusion; (7) end-to-end bootstrap, object/shared-library, runtime, and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -874,3 +874,43 @@ The upstream 0.5.10 classifier change was ported into LZCC's existing token_stat
 **Verification boundary:** re-fetched the modified file and checked that the template flag is initialized/reset, template tokens update it, both new conservative classification guards are present, the LZCC assignment reset remains, and #embed tracking remains unchanged. No preprocessing test, multi-TU C++ build, cache replay test, or compiler build has been run.
 
 **Required validation:** test static template definitions at namespace and local scopes; nested local-static classes/structs/enums/unions and array declarations in C++; verify files classified into the conservative state do not get merged/parallelized incorrectly; verify ordinary inline/template declarations remain correctly shareable; exercise #embed input tracking and incremental cache invalidation.
+
+
+### 7.11 IR branch reasoning and dependency-aware branch-arm sinking (2027-01-01)
+
+**Code commit:** 76603a863f10b613820f02005b1603dcff353203.
+
+**File:** src/ir/branches.cpp.
+
+Two upstream 0.5.10 refinements were integrated while retaining LZCC's additional branch-chain and counter-offset logic:
+
+- **Non-negative range proof:** in addition to an existing direct non-negative range and the subtraction proof, an Add with a constant right operand may be proven non-negative when signed wraparound cannot invalidate the threshold. The check guards the -c calculation against the signed minimum for the operation width, and uses the existing range facts for the left operand.
+- **Branch-arm dependency classification:** the slot-building pass now scans branch blocks backwards. A movable instruction receives a unique slot only when it has not already been marked as a dependency of a later non-movable/already-slotted instruction. Otherwise its slot is cleared and same-block operands are marked as dependencies. This prevents a producer from being treated as an independently movable candidate when its use/ordering relationship cannot safely move with it.
+- Adds the upstream empty-candidate guard before constructing the indexed use table.
+- Preserved LZCC's chain_node() check, counter_offset() handling, and its insertion-order logic. The change does not replace the fork's branch structure policy.
+
+**Integration rationale:** branch sinking and range-based simplification are coupled to dominance, use indexing, and instruction ordering. The upstream slot logic was adopted inside the LZCC implementation rather than replacing the function wholesale, so LZCC's extra branch-chain protections remain active.
+
+**Verification boundary:** re-fetched src/ir/branches.cpp and checked the signed-minimum guard, reverse scan, dependency slot marking, empty-candidate guard, plus continued presence of chain_node() and counter_offset(). No IR unit test, optimizer differential test, compiler build, or executable runtime comparison has been run.
+
+**Required validation:** exercise Add-based non-negative proofs at I32/I64 boundary constants (including signed minimum), with/without nsw; branch-arm sinking with movable producers consumed by non-movable ops, Phi users, multiple arms, chain nodes, and counter-offset loops; compare optimized output and runtime results against a build with the pass disabled.
+
+### 7.12 IR increment-sinking scan bounds and safety (2027-01-01)
+
+**Code commit:** a954616bd059d3fb1a6650a45982619f99a430bd.
+
+**File:** src/ir/branches.cpp.
+
+The upstream increment-sinking scan was adapted to retain LZCC's conservative read_at() probe while fixing the candidate search horizon:
+
+- Removed the blanket skip for blocks with more than 2048 instructions. Large blocks can now be considered.
+- Phi-based recurrences scan to the end of the block, because all recurrence uses must be considered before moving the increment. Non-Phi cases use the upstream 2048-instruction lookahead.
+- If the non-Phi search reaches its bounded horizon before the block end, the candidate is rejected instead of being moved on incomplete use information.
+- Kept LZCC's bounded 256-instruction read_at() follow-up when tracing a single-use address calculation to its load/store. That is a narrower secondary probe and remains conservative.
+- Preserved LZCC's extra loop-induction special case, compare rewrite, and sink_to_successor() call.
+
+**Integration rationale:** the important change is not merely searching farther; it is refusing an increment movement if the bounded dependency scan stops before all relevant uses are known. This makes the longer scan safe while avoiding the old whole-block exclusion.
+
+**Verification boundary:** re-fetched src/ir/branches.cpp; verified full Phi scan, bounded 2048 non-Phi scan, truncated-window rejection, the retained 256-step read_at() limit, and LZCC's induction special case. No optimizer unit tests, large-block stress tests, build, or executable comparison have run.
+
+**Required validation:** test blocks below/above 2048 instructions; Phi recurrences with uses late in the block; non-Phi additions with uses before/after the 2048 horizon; ensure candidates at a truncated horizon are not moved; test load/store address chains, overflow/compare patterns, and nested/self-loop induction.
