@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate the AArch64 call-preservation port in §7.7 against generated code and runtime behavior; (2) validate the x86-64 VLane/loop-safety changes in §7.8, then reconcile upstream x64 code-cache/local-constant serialization and callback/runtime helper changes with LZCC; (3) compiler-side dynamic loading and callback metadata with Linux ELF/runtime support; (4) driver, upgrade, and build/release behavior; (5) FTL TS inclusion/exclusion decision; (6) end-to-end bootstrap, object/shared-library, runtime, and target validation.
+- Review next in dependency order: (1) validate the AArch64 call-preservation port in §7.7 against generated code and runtime behavior; (2) validate the x86-64 VLane/loop-safety changes in §7.8 and memo-key dependency change in §7.9; (3) reconcile upstream callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and, if so, extend the key/eligibility rules for LZCC fn_entries, host imports/exports, and native-object/runtime output; (5) driver, upgrade, and build/release behavior; (6) FTL TS inclusion/exclusion; (7) end-to-end bootstrap, object/shared-library, runtime, and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -824,8 +824,32 @@ This small x64 codegen group ports three upstream refinements that were not yet 
 
 **LZCC integration boundary:** the VLane optimization is gated by `opt_ && vex()`; the existing non-SSE2 soft-float branch remains unchanged and is taken before this SSE/VEX lowering. No LZCC runtime helper, native-object relocation, callback, linker, or cache serialization code was replaced by this commit.
 
-**Related upstream delta still under review:** the remaining x64 codegen patch also changes local-constant/code-pool serialization and cache keys, adds generated callback and `glibc_bridge` helper entry sequences, and extends function-code memo dependencies. These affect LZCC's own cache and native callback/runtime surfaces. They are intentionally not bundled into this isolated optimization commit.
+**Related upstream delta still under review:** the remaining x64 codegen patch changes local-constant/code-pool serialization and adds generated callback and `glibc_bridge` helper entry sequences. LZCC continues to bypass per-function memoization for functions with `local_consts`; those serialization changes are therefore not needed for this isolated memo-key correction. The callback/bridge sequences still require reconciliation with LZCC's host-entry, ELF, runtime, and driver contracts.
 
 **Verification boundary:** re-fetched the committed `src/arch/x64/codegen.cpp` and checked that the nested-loop Phi guard, F64 low-lane analysis and emission, `dest_or_dying()`, and `zf_holds()` fast paths are present. No build, executable comparison, AVX/VEX hardware test, numerical regression test, or passing workflow is claimed.
 
 **Required validation:** build x86-64 with and without AVX/VEX enabled; test F64 lane-zero arithmetic with same-block and cross-block/mixed uses, both commutative and non-commutative operations, register pressure/spills and aliasing; compare results around NaNs/signed zero; exercise nested loops with Phi latches and verify dominance; test flag-dependent branches after register moves. Then validate normal LZCC executable and native-object/shared-runtime builds.
+
+
+### 7.9 x86-64 function-memo dependency and analysis-epoch correctness (2027-01-01)
+
+**Code commit:** 31857e0b617b131da492a7279c84de4b44b17b33.
+
+**File:** src/arch/x64/codegen.cpp.
+
+This ports the upstream 0.5.10 cache-key dependencies which affect whether a previously generated function body may safely be reused:
+
+- key_callee_facts() now includes Function::may_hang, a property that can affect optimizer/codegen behavior.
+- Portable function-code keys now record whether dominator, RPO, loop, and reachability analyses are valid for the current CFG epoch. A dominator ID is included only when the dominator epoch is current; otherwise the key records the absence of trusted dominance data. This prevents a cache key from treating stale analysis metadata as current.
+- The exact memo dependency closure now records facts for function-pointer table targets reachable from callees and for the relevant runtime helper functions. This supplements the prior function-pointer-table size/name summary.
+- The immutable-global relocation traversal now adds reached string references to the CodeRefs ordinal table. Those ordinals are needed by the later memo encoder/decoder when serializing relocations to strings reached indirectly through global data.
+- The change deliberately leaves the LZCC !f.local_consts.empty() memo bypass intact. The upstream local-constant/code-pool serialization changes are not needed while these functions are not eligible for memoization, and must be considered separately if that policy changes.
+- LZCC-specific relocation identity remains in the key/codec path, including GOT, GOTTP, TLS-GD, local, code, and image relocation distinctions. The edit did not replace LZCC's SymReloc representation or its encoder/decoder.
+
+**Whole-program cache decision — deferred intentionally:** upstream adds IR::module_key() and uses BuildCache::lookup_program() to skip optimization/link work for an identical whole program. LZCC's BuildCache already contains the generic lookup/store primitives, but its main.cpp does not use this path. Upstream's module key returns false for non-empty host imports/exports and hashes its own callback map; the LZCC module additionally carries fn_entries, host_imports, host_exports, and native-object/runtime state. Do not copy the upstream module key or activate program reuse until all output-affecting LZCC state is included and the eligibility rules exclude unsupported modes. This is a product-level cache policy choice, not a missing cache.cpp port.
+
+**Callback / glibc bridge decision — defer to one end-to-end group:** upstream x64 emits __ftl_glibc_bridge_* entries alongside raw function-pointer trampolines. LZCC has its own function-entry map and host import/export contracts, and the current fork intentionally keeps upstream dlopen support disabled pending runtime/manifest/target integration. Do not copy those machine-code byte sequences alone. Review the driver option, sema metadata, src/os/linux/elf.cpp, runtime order/embedding, native-object/shared-runtime output, and ABI entry/exit behavior together.
+
+**Verification boundary:** re-fetched the committed file and checked that the new may_hang fact, portable CFG epoch fields, dominance validity guard, reached-global string ordinals, and transitive callee/runtime facts are present. The upstream comparison contains the same dependency rules. LZCC relocation tags and the local_consts memo exclusion remain present. No build, cache-hit/miss replay, cache corruption test, or runtime equivalence test has been executed.
+
+**Required validation:** test cache keys before/after changes to a function-pointer table target's attributes/body facts, runtime helper signatures/flags, immutable global relocation strings, and CFG analysis invalidation; verify a cached portable body does not reuse stale dominator state. Exercise cache pack and disk memo encode/decode with local/ordinary/global/string/GOT/TLS relocation forms. Then run x64 build and compile/cache replay tests before marking the change complete.
