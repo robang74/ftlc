@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate AArch64 call preservation (§7.7), x64 lane/loop/memo changes (§7.8–7.9), C++ TU classification (§7.10), and the branch/IR sink changes (§7.11–7.12); (2) inspect remaining frontend diffs (static variable-template TU locality and predef feature macros) and other IR deltas; (3) reconcile upstream callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and, if so, extend key/eligibility for LZCC fn_entries, host imports/exports, and native-object/runtime output; (5) driver, upgrade, build/release; (6) FTL TS inclusion/exclusion; (7) end-to-end bootstrap, object/shared-library, runtime, and target validation.
+- Review next in dependency order: (1) validate AArch64/x64/IR/preprocessor source ports (§7.7–7.12); (2) finish frontend semantics review, noting parse_decls TU/ODR machinery (§7.14) is an intentional LZCC superset; (3) validate and extend the LZCC release workflow fixes (§7.15) and compare build/release product scope; (4) reconcile callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (5) decide whether whole-program cache reuse is worthwhile and extend eligibility/keying for fn_entries, host imports/exports, and native-object/runtime output if enabled; (6) make an explicit FTL TS packaging decision; (7) run staged bootstrap, native-object/shared-runtime, ABI, cache, parser and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -934,3 +934,41 @@ A direct file-content comparison was used for this check; cumulative compare pat
 **Remaining frontend review:** parse_exprs.cpp and parse_decls.cpp carry substantial LZCC-specific expression, C++ lookup, reflection, char8, owning-container, ordering, and declaration logic. Some upstream parser hunks are already equivalent, while others interact with those fork-specific paths. In particular, do not transplant upstream runtime throw handling or static-member-template paths without validating LZCC's exception/runtime and member-template semantics. Continue reviewing each divergent function and its tests rather than applying a file-level replacement.
 
 **Verification boundary:** fetched both branch versions of include_expand.cpp, parse_decls.cpp, plugin/load.cpp, parse_exprs.cpp, sema_templates.cpp, and predef.cpp. Confirmed the listed tracking/template behaviors in the devel4 source. No frontend test or compiler build has been run.
+
+
+### 7.14 parse_decls translation-unit and ODR logic — intentional LZCC superset (2027-01-01)
+
+A direct semantic review of `src/front/parse_decls.cpp` was performed against upstream `master`. The current file is longer and differs in many places, but the differences are primarily LZCC's expanded translation-unit model rather than missing v0.5.10 code:
+
+- `unit_defines_tag()` and `tu_unit_defines_same()` track tag definitions with namespace context, anonymous/inline namespaces, class-versus-enum identity, template heads, and TU-specific visibility. The upstream implementation is narrower and cannot simply replace this logic.
+- The TU/ODR comparison path (`tu_first_difference()`, `tu_same_class()`, and associated helpers) accounts for fork-specific differences such as standard-library binding renames, `__FILE__`/source spelling, nested class bodies, friend/thread-local cases, and layout-relevant attributes. These are inputs to whether declarations across translation units can safely be coalesced.
+- Enum parsing and tag registration also carry C/C++-specific forward-declaration, namespace, and unit-local tracking not represented by a mechanical upstream hunk.
+- The file additionally contains LZCC-specific file-scope assembly, declaration attributes, reflection and lazy-template machinery. Those paths are coupled to its CLI/target/runtime personality.
+
+**Decision:** no wholesale `parse_decls.cpp` replacement and no isolated upstream hunk were justified by this comparison. Preserve the LZCC TU/ODR model and continue with function-level review only when a concrete behavior/test demonstrates a missing upstream guarantee. This avoids regressing namespace-aware ODR handling in the name of reducing textual diff.
+
+**Related parser distinctions:** `parse_exprs.cpp` has LZCC-specific ordering-name lookup, `no_char8()` behavior, static-member-template references, and runtime `throw` handling; those are not equivalent to a missing upstream code block. `sema_templates.cpp` already contains static variable-template TU-locality and hidden-specialization handling. These should be treated as carried or deliberately extended behavior.
+
+**Verification boundary:** fetched both complete branch versions of `parse_decls.cpp` and compared the tag/TU/ODR helper paths. No parser unit tests, multi-TU ODR suite, compiler build, or executable test was run.
+
+### 7.15 LZCC build/release contract and workflow corrections (2027-01-01)
+
+**Workflow code commit:** `30d65e46c364b762363d298e23b826e9550a46d2`.
+
+The branch's release system is intentionally not a copy of upstream's `master` release workflow:
+
+- LZCC is released from a matching version tag (including the supported raw, `v`, and `z` forms) or a manual dispatch. The workflow bootstraps through the previous release compiler, builds stage 1, records the runtime memo, verifies stages 2 and 3 are identical, then delegates the target builds to `tools/build-release.sh`.
+- The LZCC builder emits normal and plugin-enabled compiler variants for x64-linux, a64-linux, a64-macos, x64-windows, wasm32-wasi, and wasm64-wasi. Desktop assets use the `lzcc-` identity; WASI-hosted compiler assets use `ftlc-`. It creates `latest.txt` and a checksum list for the generated assets.
+- The upstream release workflow instead triggers on pushes to `master`, creates a deterministic source archive, and packages FTL TS assets from the separate `ts/` product. That release contract must not replace the LZCC tag/asset contract mechanically.
+- Root `checksums.txt` and `src/tools/mkembed.cpp` are already byte-identical between `devel4` and upstream v0.5.10. The FTL TS prebuilt entries in the tracked checksum file therefore remain a packaging/product-scope question; the current LZCC asset builder does not create the upstream TS artifacts.
+- `docs/build.md` on devel4 deliberately adds the argv[0] personality distinction, xmake bootstrap/install, and LZCC release procedure to the upstream staged/cross-build information. Keep these additions; do not replace the document with the shorter upstream version.
+
+**Workflow defects fixed in 30d65e4:**
+1. The check job already accepted raw, `v`, and `z` tag forms, but the release job re-derived `VERSION` from the supplied tag and therefore exported the tag string as the version for tag-triggered builds. It now always reads the unprefixed version from `src/version.h`, validates the tag independently against all three supported forms, and exports `VERSION` and `TAG` separately.
+2. A second `Summary` and `Publish` pair was duplicated after seed-cache creation. The redundant pair was removed, leaving one verification/summary/publish sequence.
+
+The workflow keeps the existing `-Wno-padding` / `-Wno-unused-function` settings and `tools/build-release.sh` invocation. Static content checks after the edit confirmed one Summary step, one Publish step, version parsing from `src/version.h`, all supported tag forms, and preservation of the asset-builder invocation.
+
+**Verification boundary:** the modified workflow was re-fetched from `devel4` and checked structurally. No GitHub Actions run was started (the workflow can publish a release), and no YAML parser, hosted runner, release upload, or cross-target build result is claimed.
+
+**Follow-up:** test raw/`v`/`z` tags using a non-publishing validation workflow or a safe dry-run harness before the next release. Decide separately whether FTL TS artifacts should be built/published by LZCC, remain upstream-only, or be exposed as an optional package.
