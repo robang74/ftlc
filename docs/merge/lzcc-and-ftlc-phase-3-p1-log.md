@@ -752,7 +752,7 @@ The following is an initial scope classification, not a declaration that these i
 |---|---|---|
 | FTLC 0.5.8–0.5.10 compiler core | Several upstream changes have already been ported in the carried-forward checkpoints, while substantial AArch64, x86-64, IR, driver, runtime, and frontend differences remain. | Re-audit the actual `devel4` files and their call sites; do not infer completion from an old commit note or blob-level equality. |
 | x86-64 carry / EFLAGS | The carry pass and EFLAGS preservation work in checkpoints 6.38–6.43 are recorded as source-level ports. | Treat this as a connected IR-to-emitter change. Validate all flag-clobbering paths and arithmetic results before calling it complete. |
-| x86-64 low-bit / BMI2 | Checkpoint 6.25 ports `low_bits_read()` and a guarded constant-shift `RORX` selection. | Do not describe the whole x86-64 0.5.10 delta as unported; review remaining instruction-selection and use-analysis changes separately. |
+| x86-64 low-bit / BMI2 and vector lanes | Checkpoint 6.25 ports `low_bits_read()` and guarded constant-shift `RORX`; commit `5101759` adds the guarded F64 lane-0 VEX optimization and its dying-register destination selection. | Source-level changes only; validate generated instructions, liveness and numerical semantics, particularly F64 scalar/vector lane boundaries. Continue auditing remaining codegen and cache/runtime changes. |
 | AArch64 codegen ordering / call preservation | Checkpoint 6.26 records near-data addressing, 6.44 record vectorization, and commits `76748ed` / `85f8935` now port callee-first ordering plus AArch64 emitted-register clobber summaries. | Source-level port only. Validate the conservative decoder against the LZCC emitter, native-object/freestanding modes, direct/indirect calls, recursion, setjmp and jump tables; no build/runtime pass is claimed. |
 | Dynamic loading and glibc bridge | The 6.18–6.19 checkpoints deliberately restored an unsupported-loader fallback rather than activating an incomplete loader. | Reconcile the 0.5.10 loader, callback-entry, ELF, and runtime work as one dependency group; do not copy runtime files without the compiler-side metadata and target gates. |
 | Driver / runtime forwarding | LZCC's native-object driver and symbol-forwarding profiles are distinct from FTLC's standalone dynamic loader and from the `glibc_bridge` mechanism. | Keep command-line behavior, runtime selection, linker invocation, and ELF layout consistent across both compiler personalities. |
@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate the AArch64 call-preservation port in §7.7 against generated code and runtime behavior; (2) remaining x86-64 0.5.10 codegen/use-analysis differences; (3) compiler-side dynamic loading and callback metadata with Linux ELF/runtime support; (4) driver, upgrade, and build/release behavior; (5) FTL TS inclusion/exclusion decision; (6) end-to-end bootstrap, object/shared-library, runtime, and target validation.
+- Review next in dependency order: (1) validate the AArch64 call-preservation port in §7.7 against generated code and runtime behavior; (2) validate the x86-64 VLane/loop-safety changes in §7.8, then reconcile upstream x64 code-cache/local-constant serialization and callback/runtime helper changes with LZCC; (3) compiler-side dynamic loading and callback metadata with Linux ELF/runtime support; (4) driver, upgrade, and build/release behavior; (5) FTL TS inclusion/exclusion decision; (6) end-to-end bootstrap, object/shared-library, runtime, and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -809,3 +809,23 @@ This is a dependency-complete source port of the upstream 0.5.10 AArch64 call-pr
 **Verification boundary:** fetched and re-read all four modified source files from `devel4`; checked the expected scheduler, interface flag, Function metadata, AArch64 trait, decoder, summary assignment, jump-table marker, and retained LZCC entry/object paths. The two commits are visible on `devel4`. No local compiler build, AArch64 QEMU execution, native-object link test, ABI test, or passing workflow run is claimed. The GitHub push-workflow query returned no runs for the code commit.
 
 **Required validation before treating this as complete:** build the AArch64 target; compare generated code and runtime behavior for leaf calls, direct calls to generated callees, indirect calls, recursion, external/undefined calls, setjmp/naked-assembly functions, and jump tables; exercise Linux static, LZCC native-object/shared-runtime, freestanding, and macOS/non-optimized fallback paths. Check that unknown emitted words always select the conservative mask. Only after these checks should the optimization be marked verified.
+
+
+### 7.8 x86-64 F64 lane lowering and loop/flag safety (2027-01-01)
+
+**Code commit:** `51017595e24b79ef77a56b03ec920a6b995a190f`.
+
+This small x64 codegen group ports three upstream refinements that were not yet present in the devel4 file:
+
+- **Nested-loop latch ordering safety:** `rotate_joined_latches()` no longer rejects every latch beginning with a Phi. It permits the general case but refuses to move such a latch ahead of a block in a deeper nested loop dominated by the loop header. This retains the upstream code-layout optimization without reordering a Phi-bearing latch across nested-loop structure.
+- **F64 lane-0 lowering under VEX:** when optimized VEX codegen is active, a lane-zero `VLane` of type `F64` is marked `Fold::LowBits` only if all its non-empty uses are same-block `FAdd`, `FSub`, `FMul`, or `FDiv` instructions which are not themselves folded. The arithmetic emitter then consumes the original vector value's low lane directly.
+- **Dying-register destination selection:** `dest_or_dying()` chooses a dead source register for the result when safe, avoiding an extra copy in the VEX three-operand path. The source register is reused only after checking its interval occupancy at the instruction position.
+- **EFLAGS preservation:** two remaining zero-comparison fast paths now use `zf_holds()`, consistent with the previously ported `Asm::flags_held()` tracking for harmless register moves. A strict equality check against the last emitted byte was too conservative after a move that does not alter flags.
+
+**LZCC integration boundary:** the VLane optimization is gated by `opt_ && vex()`; the existing non-SSE2 soft-float branch remains unchanged and is taken before this SSE/VEX lowering. No LZCC runtime helper, native-object relocation, callback, linker, or cache serialization code was replaced by this commit.
+
+**Related upstream delta still under review:** the remaining x64 codegen patch also changes local-constant/code-pool serialization and cache keys, adds generated callback and `glibc_bridge` helper entry sequences, and extends function-code memo dependencies. These affect LZCC's own cache and native callback/runtime surfaces. They are intentionally not bundled into this isolated optimization commit.
+
+**Verification boundary:** re-fetched the committed `src/arch/x64/codegen.cpp` and checked that the nested-loop Phi guard, F64 low-lane analysis and emission, `dest_or_dying()`, and `zf_holds()` fast paths are present. No build, executable comparison, AVX/VEX hardware test, numerical regression test, or passing workflow is claimed.
+
+**Required validation:** build x86-64 with and without AVX/VEX enabled; test F64 lane-zero arithmetic with same-block and cross-block/mixed uses, both commutative and non-commutative operations, register pressure/spills and aliasing; compare results around NaNs/signed zero; exercise nested loops with Phi latches and verify dominance; test flag-dependent branches after register moves. Then validate normal LZCC executable and native-object/shared-runtime builds.
