@@ -259,6 +259,17 @@ jobs:
           flags: ${{ env.FLAGS }}
           warn_flags: ${{ env.WARN_FLAGS }}
 
+      - name: Prepare the locally built compiler for test suites
+        id: prepare-test-compiler
+        if: steps.compiler-build.outputs.stage3_outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp build/stage2 build/lzcc
+          chmod +x build/lzcc
+          test -x build/lzcc
+          build/stage2 --cache=stats
+
       # Cache saving remains enabled when restore_build_cache is false.
       - name: Save compiler seed and incremental function cache
         if: steps.compiler-build.outputs.stage3_outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
