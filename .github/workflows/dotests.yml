@@ -50,7 +50,7 @@ jobs:
       CC: seed/ftlc
       BOOTSTRAP_COMPILER_PATH: seed/ftlc
       BOOTSTRAP_COMPILER_SOURCE: cached seed or GCC 14 fallback
-      TEST_COMPILER: build/lzcc
+      TEST_COMPILER: dist/lzcc-x64-linux
 
     steps:
       - name: Checkout compiler source
@@ -259,17 +259,9 @@ jobs:
           seed_compiler: seed/ftlc
           flags: ${{ env.FLAGS }}
           warn_flags: ${{ env.WARN_FLAGS }}
-
-      - name: Prepare the locally built compiler for test suites
-        id: prepare-test-compiler
-        if: steps.compiler-build.outputs.stage3_outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cp build/stage2 build/lzcc
-          chmod +x build/lzcc
-          test -x build/lzcc
-          build/stage2 --cache=stats
+          asset_targets: x64-linux
+          asset_variants: normal
+          asset_dir: dist
 
       # Cache saving remains enabled when restore_build_cache is false.
       - name: Save compiler seed and incremental function cache
@@ -556,17 +548,17 @@ jobs:
             sha256sum "artifacts/packages/${PACKAGE_BASE}"
             tested_binary_source="downloaded bootstrap: $BOOTSTRAP_COMPILER_SOURCE"
             compiler_ready=true
-          elif [[ -x build/lzcc && -x build/stage2 && -x build/stage3 ]] &&
-              cmp -s build/lzcc build/stage2 && cmp -s build/stage2 build/stage3; then
-            cp build/lzcc "artifacts/packages/${PACKAGE_BASE}"
+          elif [[ -x "$TEST_COMPILER" && -x build/stage2 && -x build/stage3 ]] &&
+              cmp -s "$TEST_COMPILER" build/stage2 && cmp -s build/stage2 build/stage3; then
+            cp "$TEST_COMPILER" "artifacts/packages/${PACKAGE_BASE}"
             chmod +x "artifacts/packages/${PACKAGE_BASE}"
             file "artifacts/packages/${PACKAGE_BASE}"
             sha256sum "artifacts/packages/${PACKAGE_BASE}"
-            tested_binary_source="build/stage2 (stage2/stage3 byte-identical)"
+            tested_binary_source="$TEST_COMPILER (selected x64-linux release asset; identical to stage2/stage3)"
             compiler_ready=true
           else
             echo "No verified compiler binary is available for packaging."
-            for candidate in build/lzcc build/stage2 build/stage3; do
+            for candidate in "$TEST_COMPILER" build/stage2 build/stage3; do
               if [[ -e "$candidate" ]]; then file "$candidate"; sha256sum "$candidate"; fi
             done
           fi
@@ -633,10 +625,9 @@ jobs:
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
 
           The standalone asset is the compiler actually used by the test suites.
-          With a bootstrap URL this is the downloaded compiler; without one it
-          is the verified stage-2 binary. Only LICENSE and checksums accompany
-          the executable. Detailed logs and metadata are retained as a separate
-          GitHub Actions workflow artifact, not as release assets.
+          With a bootstrap URL this is the downloaded compiler; otherwise it is
+          the selected x64-linux release asset, copied from the verified stage-2
+          build. Only LICENSE and checksums accompany the executable.
           EOF
           # Always package logs/status, even when the compiler build or tests fail.
           tar -czf "artifacts/packages/tests-${VERSION}-${SHORT_SHA}-logs.tgz" -C artifacts logs meta
@@ -783,6 +774,10 @@ jobs:
           if [[ -n "$BOOTSTRAP_COMPILER_URL" && -x "$BOOTSTRAP_COMPILER_PATH" &&
                 ! -s "artifacts/packages/$PACKAGE_BASE" ]]; then
             cp "$BOOTSTRAP_COMPILER_PATH" "artifacts/packages/$PACKAGE_BASE"
+            chmod +x "artifacts/packages/$PACKAGE_BASE"
+          elif [[ -z "$BOOTSTRAP_COMPILER_URL" && -x "$TEST_COMPILER" &&
+                  ! -s "artifacts/packages/$PACKAGE_BASE" ]]; then
+            cp "$TEST_COMPILER" "artifacts/packages/$PACKAGE_BASE"
             chmod +x "artifacts/packages/$PACKAGE_BASE"
           fi
           if [[ -f LICENSE ]]; then cp LICENSE artifacts/packages/LICENSE; fi
