@@ -922,7 +922,7 @@ class Lowerer {
         std::unique_lock<Mutex> lock(sh_.mu);
         if (auto* n = static_cast<const LowerShared::Node*>(slot.load(std::memory_order_relaxed))) {
             lock.unlock();
-            std::destroy_at(irf);
+            arena().destroy(irf);
             refs_.nodes.push_back(n->index);
             return n->irf;
         }
