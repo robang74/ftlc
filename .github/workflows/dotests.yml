@@ -263,7 +263,7 @@ jobs:
           build/ftlc --version
 
       # Cache saving remains enabled when restore_build_cache is false.
-      - name: Save compiler seed and incremental function cache
+      - name: Save compiler seed
         if: steps.compiler-build.outputs.stage3_outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
