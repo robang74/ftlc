@@ -14,6 +14,9 @@ on:
         required: false
         type: string
 permissions: {}
+# Centralized warning suppressions used by every release-build compiler invocation.
+env:
+  WARN_FLAGS: "-Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field"
 concurrency: {group: release, queue: max}
 jobs:
   check:
@@ -68,8 +71,8 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
       TAG: ${{ needs.check.outputs.tag }}
-      FLAGS: -std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter -Wno-padding -Wno-unused-function
-      FTLC_BUILD_TRACE: "1"
+      FLAGS: -std=c++23 -O3 -Wall -Wextra
+      FTLC_BUILD_TRACE: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,21 +103,21 @@ jobs:
       - name: Generated sources
         run: |
           mkdir -p build/gen
-          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 -Wno-padding -Wno-unused-function src/tools/mkembed.cpp -o build/mkembed.new; }; then
-            g++-14 -std=c++23 -O2 -Wno-padding -Wno-unused-function src/tools/mkembed.cpp -o build/mkembed.new
+          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 $WARN_FLAGS src/tools/mkembed.cpp -o build/mkembed.new; }; then
+            g++-14 -std=c++23 -O2 $WARN_FLAGS src/tools/mkembed.cpp -o build/mkembed.new
           fi
           mv build/mkembed.new build/mkembed
           build/mkembed src build/gen
-          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 -Wno-padding -Wno-unused-function -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; }; then
-            g++-14 -std=c++23 -O1 -Wno-padding -Wno-unused-function -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new
+          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 $WARN_FLAGS -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; }; then
+            g++-14 -std=c++23 -O1 $WARN_FLAGS -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new
           fi
           mv build/mkimage.new build/mkimage
           build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
       - name: Stage 1
         run: |
-          if ! { test -x seed/ftlc && seed/ftlc $FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; }; then
-            g++-14 -std=c++23 -O0 -w -Wno-padding -Wno-unused-function -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
-            build/stage0 $FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
+          if ! { test -x seed/ftlc && seed/ftlc $FLAGS $WARN_FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; }; then
+            g++-14 -std=c++23 -O0 -w $WARN_FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
+            build/stage0 $FLAGS $WARN_FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
           fi
       # Stage 1 compiles src/tools/train/ at -O0 and -O3 and records the runtime's code; stages 2 and 3 carry it.
       - name: Runtime memo
@@ -123,7 +126,7 @@ jobs:
           for f in src/tools/train/*.c src/tools/train/*.cpp; do
             for o in -O0 -O3; do
               n=$((n + 1)) && mkdir -p "build/rtmemo/$n"
-              (cd build/rtmemo && FTLC_RTMEMO_RECORD="$PWD/$n" FTLC_NOCACHE=1 ../stage1 $o -Wno-padding -Wno-unused-function "../../$f" -o /dev/null)
+              (cd build/rtmemo && FTLC_RTMEMO_RECORD="$PWD/$n" FTLC_NOCACHE=1 ../stage1 $o $WARN_FLAGS "../../$f" -o /dev/null)
             done
           done
           build/mkembed --rtmemo build/rtmemo build/gen
@@ -131,9 +134,9 @@ jobs:
       - name: Stages 2 and 3 (same bytes)
         run: |
           start=$(date +%s.%N)
-          build/stage1 $FLAGS $MEMO -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
+          build/stage1 $FLAGS $WARN_FLAGS $MEMO -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
           echo "SELF_SECONDS=$(date +%s.%N | awk -v s="$start" '{ printf "%.1f", $1 - s }')" >> "$GITHUB_ENV"
-          build/stage2 $FLAGS $MEMO -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
+          build/stage2 $FLAGS $WARN_FLAGS $MEMO -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
           cmp build/stage2 build/stage3
       # Produces every supported target (normal and plugin-enabled), latest.txt and checksums.txt.
       - name: Build release assets
