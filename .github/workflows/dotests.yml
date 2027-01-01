@@ -67,7 +67,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.sha }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           version=unknown
           if [[ -f src/version.h ]]; then
             parsed=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h | head -n1)
@@ -98,7 +98,7 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/submodule-checkout.log) 2>&1
           git submodule sync --recursive
           git submodule update --init --recursive
@@ -121,7 +121,7 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/test-preflight.log) 2>&1
           ready=1
           if [[ "$(uname -m)" != x86_64 ]]; then
@@ -183,7 +183,7 @@ jobs:
         env:
           REQUESTED_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/bootstrap-compiler.log) 2>&1
           if [[ ! "$REQUESTED_COMPILER_URL" =~ ^https://github\.com/robang74/ftlc/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
             echo "::error::Bootstrap URL must be a direct HTTPS release asset from github.com/robang74/ftlc."
@@ -239,7 +239,7 @@ jobs:
         if: ${{ inputs.bootstrap_compiler_url == '' }}
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/host-tools.log) 2>&1
           test "$(uname -m)" = x86_64
           read -r -a warn_flags <<< "$WARN_FLAGS"
@@ -289,7 +289,7 @@ jobs:
         if: ${{ inputs.bootstrap_compiler_url == '' }}
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/stage1.log) 2>&1
           read -r -a warn_flags <<< "$WARN_FLAGS"
           read -r -a flags <<< "$FLAGS"
@@ -334,7 +334,7 @@ jobs:
         if: ${{ inputs.bootstrap_compiler_url == '' }}
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/runtime-memo.log) 2>&1
           test -x build/stage1
           test -x build/mkembed
@@ -374,7 +374,7 @@ jobs:
         if: ${{ inputs.bootstrap_compiler_url == '' }}
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/stage2.log) 2>&1
           read -r -a warn_flags <<< "$WARN_FLAGS"
           read -r -a flags <<< "$FLAGS"
@@ -412,7 +412,7 @@ jobs:
         if: ${{ inputs.bootstrap_compiler_url == '' }}
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/stage3.log) 2>&1
           read -r -a warn_flags <<< "$WARN_FLAGS"
           read -r -a flags <<< "$FLAGS"
@@ -468,7 +468,7 @@ jobs:
         env:
           FTLC_NOCACHE: "1"
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/language-issue-multifile-reject.log) 2>&1
           bash -x tests/tests/run.sh "$TEST_COMPILER"
 
@@ -480,7 +480,7 @@ jobs:
         env:
           FTLC_NOCACHE: "1"
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/driver.log) 2>&1
           bash -x tests/tests/driver.sh "$TEST_COMPILER"
 
@@ -492,7 +492,7 @@ jobs:
         env:
           FTLC_NOCACHE: "1"
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/compat.log) 2>&1
           bash -x tests/tests/compat/check.sh "$TEST_COMPILER"
 
@@ -504,7 +504,7 @@ jobs:
         env:
           FTLC_NOCACHE: "1"
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/cpp-object.log) 2>&1
           bash -x tests/tests/cpp_object/check.sh "$TEST_COMPILER"
 
@@ -516,7 +516,7 @@ jobs:
         env:
           FTLC_NOCACHE: "1"
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           log=artifacts/logs/dlopen.log
           : > "$log"
           status=0
@@ -557,7 +557,7 @@ jobs:
         env:
           FTLC_NOCACHE: "1"
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee -a artifacts/logs/daemon.log) 2>&1
           bash -x tests/tests/daemon/check.sh "$TEST_COMPILER"
 
@@ -721,7 +721,7 @@ jobs:
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           mkdir -p artifacts/logs artifacts/packages artifacts/meta
           # Only the tested stage-2 compiler is a binary asset. Bootstrap tools
           # and stages 0/1 are intermediate and are deliberately excluded.
@@ -849,7 +849,7 @@ jobs:
           TOTAL_TESTS: ${{ steps.test-counts.outputs.total }}
           STAGE_SUMMARY: ${{ steps.test-counts.outputs.stage_summary }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           failed=0
           statuses=(
             "Preflight|${PREFLIGHT_OUTCOME}|artifacts/logs/test-preflight.log"
@@ -946,7 +946,7 @@ jobs:
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
           PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           mkdir -p artifacts/logs artifacts/meta artifacts/packages
           VERSION="${VERSION:-unknown}"
           SHORT_SHA="${SHORT_SHA:-${GITHUB_SHA:0:7}}"
