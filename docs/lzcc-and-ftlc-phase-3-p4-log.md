@@ -342,3 +342,13 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Static checks:** the current Makefile has one default-goal/header block, the JIT runner calls both `tests/jit/check.sh` and `tools/jit-api-check.sh`, and the workflow contains the matching test step, outcome accounting, and summary entry. The CI preflight checks the new script/source paths.
 - **Small robustness adjustment:** in-memory source reading now avoids calling `String::append` with an empty view; the native JIT smoke test explicitly includes `<cstddef>`.
 - **Not verified:** no local Makefile parse, build, shell-script execution, workflow run, ABI binary-compatibility check, x86-64 JIT execution, or AArch64/QEMU test has been performed. These commits address static issues found during review; they are not validation results.
+
+
+### 8.12 Final Static Review Checkpoint (2027-01-01)
+
+- **Commit:** `393adad9139aeb0f36b43abe7408a4e8d8334a11` (source hardening and this log reconciliation pushed to `devel5`).
+- In-memory source reader now appends non-empty header/source views only; `tools/jit-api-smoke.cpp` includes `<cstddef>` explicitly.
+- The phase log now records the actual commits for native-object support, JIT loader, JIT test wiring, Makefile/workflow corrections, and the final source-reader adjustment. Historical statements describing the baseline as missing JIT CI hooks are explicitly marked as baseline findings.
+- **Remote static recheck:** `devel5` contains the complete expected test hooks in `Makefile` and `.github/workflows/dotests.yml`; the Makefile was reconstructed from the clean pre-JIT revision before the additions, and the follow-up uses make-expanded compiler paths/status files rather than new shell variables. The workflow preflight uses one continuation backslash per continued line.
+- **CI status:** no push-triggered workflow run or commit status was returned for this checkpoint. The test workflow remains available for manual dispatch; no CI success is claimed.
+- **Validation still required:** build/self-host, the full `make tests` suite, workflow dispatch, v2 ABI binary compatibility, v3 in-memory source compile, x86-64 JIT module compile/lookup/call/destroy, and native-object/JIT execution on AArch64 Linux.
