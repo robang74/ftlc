@@ -914,3 +914,23 @@ The upstream increment-sinking scan was adapted to retain LZCC's conservative re
 **Verification boundary:** re-fetched src/ir/branches.cpp; verified full Phi scan, bounded 2048 non-Phi scan, truncated-window rejection, the retained 256-step read_at() limit, and LZCC's induction special case. No optimizer unit tests, large-block stress tests, build, or executable comparison have run.
 
 **Required validation:** test blocks below/above 2048 instructions; Phi recurrences with uses late in the block; non-Phi additions with uses before/after the 2048 horizon; ensure candidates at a truncated horizon are not moved; test load/store address chains, overflow/compare patterns, and nested/self-loop induction.
+
+
+### 7.13 Frontend carry-over audit — existing upstream behavior and intentional LZCC divergence (2027-01-01)
+
+A direct file-content comparison was used for this check; cumulative compare patches against the shared v0.5.7 base must not be interpreted as a list of changes absent from devel4.
+
+**Confirmed already present in devel4:**
+- include expansion's file stamp/identity tracking, including tracked reads and canonical include identities;
+- .incbin source tracking from the opened file stamp;
+- plugin-load dependency tracking from the opened file stamp;
+- preprocessing #embed input stamp tracking;
+- fn_template_value() skips hidden template specializations while selecting the primary and alternate function-template candidates;
+- static variable-template declarations are added to tu_local_ for the relevant non-main translation-unit locations;
+- the predef table already omits the flat_map/flat_set feature claims found in the older baseline.
+
+**Intentional adaptation:** include_expand.cpp's guard_of() records the branch-opening line with the line-start offset (start), whereas the corresponding upstream code records the inner directive position (pos). In the LZCC scanner, the line start is the intended source span boundary. The existing assignment was retained; no redundant or behavior-changing replacement was made.
+
+**Remaining frontend review:** parse_exprs.cpp and parse_decls.cpp carry substantial LZCC-specific expression, C++ lookup, reflection, char8, owning-container, ordering, and declaration logic. Some upstream parser hunks are already equivalent, while others interact with those fork-specific paths. In particular, do not transplant upstream runtime throw handling or static-member-template paths without validating LZCC's exception/runtime and member-template semantics. Continue reviewing each divergent function and its tests rather than applying a file-level replacement.
+
+**Verification boundary:** fetched both branch versions of include_expand.cpp, parse_decls.cpp, plugin/load.cpp, parse_exprs.cpp, sema_templates.cpp, and predef.cpp. Confirmed the listed tracking/template behaviors in the devel4 source. No frontend test or compiler build has been run.
