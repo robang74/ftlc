@@ -301,3 +301,20 @@ The checkpoints below document the earlier integration work. They are not, by th
 - include_expand.cpp intentionally uses the start-of-line offset for the opening guard span rather than the upstream inner-directive position. Preserve this LZCC source-location behavior.
 - parse_exprs.cpp and parse_decls.cpp contain extensive fork-specific lookup, reflection, char8, owning-container, ordering and declaration behavior. Upstream runtime throw/static-member-template hunks need per-function semantic review, not mechanical insertion.
 - This is a source audit, not a build/test result. See detailed §7.13 in the p1 log.
+
+
+### 7.8 parse_decls TU/ODR model — intentional LZCC superset
+
+- A direct comparison of both complete parse_decls.cpp files found that LZCC's unit_defines_tag(), tu_unit_defines_same(), tu_first_difference(), and class/enum parsing track namespace context, template heads, class-vs-enum identity, TU-local declarations, and additional ODR-sensitive source/layout details.
+- File-scope assembly, reflection, lazy-template and declaration behavior add further LZCC-specific coupling. No wholesale upstream replacement or unsupported isolated hunk was applied.
+- parse_exprs.cpp also deliberately differs for ordering lookup, char8 mode, static-member-template references, and runtime throw behavior; sema_templates.cpp already carries static variable-template locality.
+- **Not yet verified:** parser unit tests, multi-TU ODR tests, compiler build or runtime. See detailed §7.14 in the p1 log.
+
+### 7.9 LZCC release contract and workflow correction
+
+- **Code commit:** 30d65e46c364b762363d298e23b826e9550a46d2.
+- The release job now always reads the unprefixed version from src/version.h, validates raw/v/z tag forms separately, and exports VERSION and TAG independently.
+- Removed the redundant second Summary/Publish pair. Kept LZCC's tag-driven release model, staged bootstrap, target/plugin asset builder, WASI ftlc names, and warning flags.
+- Upstream master has a different commit-triggered source-archive and FTL TS release pipeline; do not replace the LZCC release contract mechanically. FTL TS packaging needs a separate scope decision.
+- **Verification:** re-fetched workflow and checked tag logic, unprefixed version export, one Summary, one Publish, -Wno-padding, and build-release.sh invocation. No workflow run or release upload was executed.
+- See detailed §7.15 in the p1 log for rationale and follow-up checks.
