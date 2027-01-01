@@ -537,6 +537,10 @@ jobs:
             echo "compiler_ready=$compiler_ready"
           } > artifacts/meta/build-manifest.txt
 
+          if [[ "$compiler_ready" == true ]]; then
+            cp artifacts/meta/build-manifest.txt artifacts/package-root/MANIFEST.txt
+          fi
+
           {
             echo "Preflight: ${PREFLIGHT_OUTCOME:-unknown} (ready=${PREFLIGHT_READY:-unset})"
             echo "Stage 1: ${STAGE1_OUTCOME:-unknown}"
