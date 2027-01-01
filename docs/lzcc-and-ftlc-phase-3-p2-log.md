@@ -355,3 +355,11 @@ The checkpoints below document the earlier integration work. They are not, by th
 - `memory.cpp` already contains `widen_local_fields()` and the upstream AArch64 load-forwarding guards (missing predecessors, back-edge stores/traps, bounded scan/call barriers).
 - `support.cpp` already has `parallel_graph_erased()` and `read_regular_file()` with `O_NONBLOCK` for unknown-kind inputs unless explicitly allowed; LZCC adds further support helpers.
 - No source change was needed. Verification was source-only; no memory optimizer, special-file, parallel scheduler, or compiler tests have run. See detailed §7.19.
+
+
+### 7.14 Linux glibc bridge / dlopen — present but intentionally disabled
+
+- `dlopen.c`, `glibc_bridge.c`, and `glibc_bridge.h` are already byte-identical to upstream. LZCC's `elf.cpp` also contains the GlibcBridge thread-pointer/segment work and dynamic ELF layout, alongside its own native-object and legacy output paths.
+- The feature is intentionally gated off: `target_has_dlopen = false`, the driver rejects `-fdlopen`, and `order.txt` omits `dlopen.c` and `glibc_bridge.c` from the default runtime.
+- Keep it disabled for this merge. Safe activation needs a complete frontend/IR callback + `host_imports`/`host_exports`/`fn_entries`, bridge ABI, ELF, startup/exit/thread, runtime-order and driver integration with tests; do not flip one feature flag or mechanically add the runtime sources.
+- No `-fdlopen` build or system-loader runtime test has been performed. See detailed §7.20.
