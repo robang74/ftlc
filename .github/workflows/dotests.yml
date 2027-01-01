@@ -14,6 +14,11 @@ on:
         required: false
         default: false
         type: boolean
+      restore_build_cache:
+        description: "Restore the cached compiler seed and incremental function cache (cache saving remains enabled)"
+        required: false
+        default: true
+        type: boolean
 
 # Aggregate pass floor. Increase this as LZCC gains passing regression coverage.
 # Initial baseline: 13 language + 6 driver + 2 daemon cases.
@@ -167,6 +172,7 @@ jobs:
 
       - name: Restore compiler seed and incremental function cache
         id: build-cache
+        if: ${{ inputs.restore_build_cache }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -447,6 +453,7 @@ jobs:
           sha256sum build/stage1 build/stage2 build/stage3 build/lzcc
           build/stage2 --cache=stats
 
+      # Cache saving remains enabled when restore_build_cache is false.
       - name: Save compiler seed and incremental function cache
         if: steps.stage3.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -702,6 +709,7 @@ jobs:
           SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
           PACKAGE_BASE: ${{ steps.identity.outputs.base }}
           BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
+          RESTORE_BUILD_CACHE: ${{ inputs.restore_build_cache }}
           PREFLIGHT_OUTCOME: ${{ steps.test-preflight.outcome }}
           PREFLIGHT_READY: ${{ steps.test-preflight.outputs.ready }}
           STAGE1_OUTCOME: ${{ steps.stage1.outcome }}
@@ -757,6 +765,7 @@ jobs:
             echo "bootstrap_compiler_validation=download+ELF-x86_64+--version (no checksum)"
             echo "bootstrap_compiler_path=${BOOTSTRAP_COMPILER_PATH:-seed/ftlc}"
             echo "bootstrap_compiler_cc=${CC:-not-set}"
+            echo "restore_build_cache=${RESTORE_BUILD_CACHE:-true}"
             echo "test_submodule_expected=$(git ls-tree HEAD -- tests 2>/dev/null | awk '$1 == "160000" {print $3}' || true)"
             echo "test_submodule_actual=$(git -C tests rev-parse HEAD 2>/dev/null || true)"
             if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
@@ -783,6 +792,7 @@ jobs:
             echo "tests suite: ${PASSED_TESTS:-0}/${TOTAL_TESTS:-0} passed (expected ${EXPECTED_OK:-NA}/${TOTAL_TESTS:-0})"
             echo "Bootstrap compiler: ${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
             echo "Bootstrap CC: ${CC:-not-set}"
+            echo "Build cache restore: ${RESTORE_BUILD_CACHE:-true}"
             echo "Bootstrap validation: download + x86-64 ELF + --version; no checksum"
             echo "Language/issue/multi-file/reject: ${LANGUAGE_OUTCOME:-not-run}"
             echo "Driver: ${DRIVER_OUTCOME:-not-run}"
@@ -800,6 +810,7 @@ jobs:
           - Tested compiler: \`${PACKAGE_BASE}\`
           - Architecture: \`x86_64-linux\`
           - Bootstrap compiler: \`${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}\`
+          - Build cache restored: \`${RESTORE_BUILD_CACHE:-true}\`
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
 
@@ -931,7 +942,7 @@ jobs:
 
       - name: Save private draft release or publish when explicitly requested
         id: release
-        if: ${{ always() && (inputs.bootstrap_compiler_url == '' || steps.external-bootstrap.outcome == 'success') && steps.assemble.outputs.compiler_ready == 'true' }}
+        if: ${{ always() && steps.evaluate.outputs.result == 'success' && (inputs.bootstrap_compiler_url == '' || steps.external-bootstrap.outcome == 'success') && steps.assemble.outputs.compiler_ready == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
