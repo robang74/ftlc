@@ -1,0 +1,124 @@
+# On-demand Linux regression and integration tests for the pinned tests submodule.
+name: tests
+run-name: Compiler tests (${{ github.ref_name }})
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      WARN_FLAGS: "-Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field"
+      FLAGS: "-std=c++23 -O3 -Wall -Wextra"
+    steps:
+      - name: Checkout compiler source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+
+      - name: Sync and verify the pinned tests submodule
+        shell: bash
+        run: |
+          set -euo pipefail
+          git submodule sync --recursive
+          git submodule update --init --recursive
+          expected=$(git ls-tree HEAD -- tests | awk '{print $3}')
+          actual=$(git -C tests rev-parse HEAD)
+          test -n "$expected"
+          printf 'Expected tests commit: %s\nChecked out tests commit: %s\n' "$expected" "$actual"
+          test "$actual" = "$expected"
+          git -C tests status --short
+
+      - name: Build the self-hosted x86-64 Linux test compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r -a warn_flags <<< "$WARN_FLAGS"
+          read -r -a flags <<< "$FLAGS"
+          mkdir -p build/gen build/rtmemo
+
+          g++-14 -std=c++23 -O2 "${warn_flags[@]}" src/tools/mkembed.cpp -o build/mkembed
+          build/mkembed src build/gen
+          g++-14 -std=c++23 -O1 "${warn_flags[@]}" -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage
+          build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
+
+          g++-14 -std=c++23 -O0 -w "${warn_flags[@]}" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
+          build/stage0 "${flags[@]}" "${warn_flags[@]}" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
+
+          n=0
+          for source in src/tools/train/*.c src/tools/train/*.cpp; do
+            for opt in -O0 -O3; do
+              n=$((n + 1))
+              mkdir -p "build/rtmemo/$n"
+              (
+                cd build/rtmemo
+                FTLC_RTMEMO_RECORD="$PWD/$n" FTLC_NOCACHE=1 \
+                  ../stage1 "$opt" "${warn_flags[@]}" "../../$source" -o /dev/null
+              )
+            done
+          done
+
+          build/mkembed --rtmemo build/rtmemo build/gen
+          memo="-DFTLC_RTMEMO_IMAGE=$(sha256sum build/gen/rtmemo.inc | cut -c1-64)"
+          build/stage1 "${flags[@]}" "${warn_flags[@]}" "$memo" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
+          build/stage2 "${flags[@]}" "${warn_flags[@]}" "$memo" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
+          cmp build/stage2 build/stage3
+
+          # main.cpp selects the GCC-compatible driver personality from argv[0].
+          # Copy rather than symlink: test scripts that call realpath must retain "lzcc".
+          cp build/stage2 build/lzcc
+          chmod +x build/lzcc
+          file build/lzcc
+          sha256sum build/lzcc
+
+      - name: Language, issue, multi-file and reject tests
+        run: tests/run.sh "$PWD/build/lzcc"
+
+      - name: GCC-compatible driver tests
+        run: tests/driver.sh "$PWD/build/lzcc"
+
+      - name: C ABI and compatibility tests
+        run: tests/compat/check.sh "$PWD/build/lzcc"
+
+      - name: C++ multi-translation-unit object tests
+        run: tests/cpp_object/check.sh "$PWD/build/lzcc"
+
+      - name: glibc dynamic-loading tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/dlopen
+          for source in tests/dlopen/*.cpp; do
+            name=$(basename "$source" .cpp)
+            for opt in -O0 -O3; do
+              binary="build/dlopen/$name-${opt#-}"
+              build/lzcc -std=c++23 "$opt" -fdlopen -pthread "$source" -o "$binary"
+              timeout --signal=TERM --kill-after=2s 20s "$binary"
+            done
+          done
+
+      - name: Daemon bounded-memory tests
+        run: tests/daemon/check.sh "$PWD/build/lzcc"
+
+      - name: Test scope summary
+        if: always()
+        run: |
+          {
+            echo "### Test scope"
+            echo "- Built the x86-64 Linux compiler through stage0, stage1, stage2 and the stage2/stage3 reproducibility check."
+            echo "- Ran the language/issue/multi-file/reject, driver, compatibility, C++ object, glibc dynamic-loading and daemon suites."
+            echo "- Benchmarks, live native-code REPL/game, JIT experiment, Apple-Silicon-only checks and SDK/driver-sensitive native-object checks are not part of this workflow."
+            echo "- Test binaries run as the GitHub-hosted runner user; this workflow grants only repository contents read access and does not persist checkout credentials."
+          } >> "$GITHUB_STEP_SUMMARY"
