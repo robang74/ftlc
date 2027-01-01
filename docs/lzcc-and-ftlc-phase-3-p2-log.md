@@ -226,7 +226,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Verification:** repository and source inspection only. The modified files were re-fetched from `devel4` and feature-presence checks passed. No bootstrap, runtime/ABI suite, AArch64 QEMU execution, or successful CI run is claimed. Every next commit must append its exact change, rationale, verification boundary, and follow-up to this log and the detailed p1 log when the handover changes.
 - **Detailed source of truth:** [`docs/merge/lzcc-and-ftlc-phase-3-p1-log.md`](merge/lzcc-and-ftlc-phase-3-p1-log.md). This file remains the compact handover; keep its current branch and pending-work summary synchronized with the detailed log.
 
-
 ### 7.1 AArch64 callee-aware scheduling — source port, validation pending
 
 - **Code commits:** `76748ed399a55b8f900c779a4cf9b0d6976e2819` and `85f8935a429aeadf1d69e52f7bf7a8fe16023211`.
@@ -238,7 +237,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - For optimized non-macOS output, `copies` is disabled because bottom-up pipeline dispatch returns before the identical-function copy pass; this matches the upstream AArch64 model. The LZCC copy hooks remain available when bottom-up scheduling is off.
 - **Not yet verified:** compiler build, AArch64 QEMU execution, call-heavy runtime, indirect/direct/recursive call correctness, setjmp/naked asm, jump-table decoding, native-object/shared-runtime, and freestanding output. See detailed §7.7 in the p1 log for the full rationale and validation list.
 
-
 ### 7.2 x86-64 lane lowering and loop/flag safety — source port, validation pending
 
 - **Code commit:** 51017595e24b79ef77a56b03ec920a6b995a190f.
@@ -249,7 +247,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - The x64 emitter's LZCC-specific runtime helper, native-object, callback, linker and memoization structures were not changed in this commit. The VEX path is gated by optimization and VEX availability; the existing soft-float fallback remains separate.
 - **Not yet verified:** x64 build, AVX/VEX hardware or emulator execution, lane-zero semantics with same-block/mixed uses, register-pressure/spill cases, nested-loop dominance, or flag-dependent branches after moves.
 - **Next x64 audit:** verify the per-function memo-key fix in §7.3; then decide whether whole-program cache reuse is warranted and reconcile callback/glibc_bridge entry sequences with LZCC's host-entry, ELF, linker and runtime modes. Local-constant/code-pool serialization remains separate because LZCC currently excludes functions with local constants from per-function memoization.
-
 
 ### 7.3 x86-64 function-memo key dependencies — source port, validation pending
 
@@ -264,7 +261,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Callback/glibc bridge remains deferred:** LZCC has its own function-entry and host import/export contracts, while upstream dlopen support remains disabled in this fork pending complete runtime/manifest/target integration. Review driver, sema metadata, ELF, runtime order, object/shared-runtime and ABI behavior together.
 - **Not yet verified:** x64 build, memo cache hit/replay, cache invalidation, global-string relocation round trip, function-pointer table dependency changes, or runtime equivalence. Detailed rationale and test checklist are in §7.9 of the p1 log.
 
-
 ### 7.4 C++ preprocessor translation-unit classifier — source port, validation pending
 
 - **Code commit:** c585b05558e15963a0c895ab62265b8ac235ba96.
@@ -273,7 +269,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Preserved the LZCC-specific assignment transition that clears is_static after a top-level assignment.
 - The upstream #embed input stamp/fstat check was already present in devel4 and was not duplicated.
 - **Not yet verified:** preprocessing tests, multi-TU C++ builds, static template cases, nested local-static types/arrays, or incremental #embed/cache behavior. See detailed §7.10 in the p1 log.
-
 
 ### 7.5 IR branch reasoning and dependency-aware branch-arm sinking — source port, validation pending
 
@@ -292,7 +287,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Preserved LZCC's narrower 256-instruction read_at() address-chain probe and its loop-induction/compare/successor-sinking logic.
 - **Not yet verified:** large-block stress tests, late Phi uses, truncated non-Phi ranges, memory-use chains, loop induction and compare rewrites. See detailed §7.12 in the p1 log.
 
-
 ### 7.7 Frontend carry-overs — verified present, no duplicate port
 
 - include expansion, .incbin, plugin loading, and #embed already track input file stamps in devel4.
@@ -301,7 +295,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - include_expand.cpp intentionally uses the start-of-line offset for the opening guard span rather than the upstream inner-directive position. Preserve this LZCC source-location behavior.
 - parse_exprs.cpp and parse_decls.cpp contain extensive fork-specific lookup, reflection, char8, owning-container, ordering and declaration behavior. Upstream runtime throw/static-member-template hunks need per-function semantic review, not mechanical insertion.
 - This is a source audit, not a build/test result. See detailed §7.13 in the p1 log.
-
 
 ### 7.8 parse_decls TU/ODR model — intentional LZCC superset
 
@@ -319,7 +312,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Verification:** re-fetched workflow and checked tag logic, unprefixed version export, one Summary, one Publish, -Wno-padding, and build-release.sh invocation. No workflow run or release upload was executed.
 - See detailed §7.15 in the p1 log for rationale and follow-up checks.
 
-
 ### 7.10 IR float narrowing for FMinNum/FMaxNum — source port, validation pending
 
 - **Code commit:** eb52f52d36451de82630cd788979a7ed7e77b1e0.
@@ -328,7 +320,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Preserved LZCC's additional FFma Phi-web case.
 - Direct re-check confirmed alias.cpp already has may_hang analysis/propagation and builtins.cpp already lowers fminnum/fmaxnum plus AArch64 literal strlen; those were not changed.
 - **Not yet verified:** F32/F64 narrowing, NaN and signed-zero behavior, mixed Phi webs, or optimized/unoptimized runtime equivalence. See detailed §7.16 in the p1 log.
-
 
 ### 7.11 AArch64 NEON runtime-template ABI and VToInt gate — source port, validation pending
 
@@ -339,7 +330,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Preserved LZCC C++ ABI / C runtime ABI gates, host imports, and the __ftl_fnptr_raw helper identity. Did not copy upstream __ftl_fnptr_raw_wide handling because the helper is not present in this fork.
 - **Not yet verified:** AArch64 runtime-template argument layout, aggregate/scalar copy-in references, VToIntKind coverage, or no-NEON rejection. See detailed §7.17 in the p1 log.
 
-
 ### 7.12 IR optimizer carry-overs — keep current LZCC implementations
 
 - `alias.cpp` already has endless-loop detection and `may_hang` propagation; `builtins.cpp` already lowers FMinNum/FMaxNum and folds AArch64 literal `strlen`.
@@ -349,13 +339,11 @@ The checkpoints below document the earlier integration work. They are not, by th
 - `constants.cpp` uses LZCC's `__ftl_dl_dlsym` rather than the upstream bridge symbol. `cfg.cpp` already has branch-weight and cold/likely handling.
 - These items were inspected and intentionally not changed. Always verify current branch file contents before treating cumulative compare-patch lines as missing code. See detailed §7.18 in the p1 log.
 
-
 ### 7.13 Memory/support carry-overs — verified present
 
 - `memory.cpp` already contains `widen_local_fields()` and the upstream AArch64 load-forwarding guards (missing predecessors, back-edge stores/traps, bounded scan/call barriers).
 - `support.cpp` already has `parallel_graph_erased()` and `read_regular_file()` with `O_NONBLOCK` for unknown-kind inputs unless explicitly allowed; LZCC adds further support helpers.
 - No source change was needed. Verification was source-only; no memory optimizer, special-file, parallel scheduler, or compiler tests have run. See detailed §7.19.
-
 
 ### 7.14 Linux glibc bridge / dlopen — initial pre-integration audit (superseded by §7.18)
 
@@ -363,7 +351,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - At this earlier audit point the feature was gated off: `target_has_dlopen = false`, the driver rejected `-fdlopen`, and `order.txt` omitted the bridge runtime files. This state was superseded by the implementation recorded in §7.18.
 - The earlier caution against enabling it with a single flag remains valid, but the requested integration has now wired target selection, frontend callback conversion, runtime composition, Linux lifecycle, x64/A64 startup stubs and ELF output as a coherent source group. See §7.18; validation remains pending.
 - No `-fdlopen` build or system-loader runtime test has been performed. See detailed §7.20.
-
 
 ### 7.15 Contiguous prelude iterator arithmetic — source port, validation pending
 
@@ -373,7 +360,6 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Preserved const conversion and mixed const/non-const comparison/difference support.
 - Other runtime differences remain deliberate: dual-ABI __ftl_va_view, deferred-free allocator, and symbolic __FTL_FE_INVALID exception code. The old disabled-dlopen stubs were superseded by the bridge runtime integration in §7.18.
 - **Not yet verified:** C++ prelude build, iterator concepts, string/array view ranges algorithms, or target execution. See detailed §7.21.
-
 
 ### 7.16 Runtime support carry-overs and deliberate ABI boundaries
 
@@ -391,6 +377,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Backends/ELF:** x64 and A64 emit bridge call/entry/main-entry/start-main stubs and call `__ftl_glibc_bridge_start`; bridge startup keeps the loader finalizer argument, avoids overriding the glibc thread pointer, and uses bridge TLS layout. Existing Linux ELF bridge interpreter/dynamic/TLS segments and relocations remain in use.
 - **Preserved:** old native `dynamic_loading` path, native-object and external-runtime behavior, LZCC function IDs/host imports/exports, callback thunk ABI adaptation, freestanding checks, CPU gates, environment setup and architecture-specific relocation logic.
 - **Not yet verified:** option conflict matrix, compiler build, actual system-library load/symbol lookup, callbacks crossing both directions, foreign threads/TLS, fork, exit/finalizer order, x64/A64 execution and native-object interaction. See detailed §7.24.
+
 ### 7.19 Cache and build-personality architecture — foundation only
 
 - **Commits:** `f311f6218418f076e1fc132daca378479121406d` adds `Ftl::lzcc_build_mode`; `99d2543bf85e4a7e88a8166c163b818f7ccee21e` propagates it for `--driver=cc`, `lzcc` invocation and the `LZCC_BACKEND` subprocess. `--driver=ftlc` remains vanilla.
