@@ -1082,3 +1082,19 @@ The existing `long` operations remain unchanged. The iterator's const-conversion
 **Verification boundary:** re-fetched the committed file and checked that all six `int` operators, all six `unsigned long` operators, the six existing `long` operators, and the const conversion/comparison support are present. No C++ prelude build, iterator concept test, ranges algorithm test, or cross-target runtime test has been executed.
 
 **Required validation:** instantiate mutable and const contiguous iterators; test all three offset types in both addition orders, subtraction and indexing; test mixed const/non-const comparisons and differences; compile representative string-view and array-view range algorithms under the supported C++ language mode. Include boundary tests for signed and unsigned offsets within valid pointer ranges.
+
+
+### 7.22 Runtime support delta recheck — carry-over versus LZCC ABI/allocator choices (2027-01-01)
+
+A second, narrower pass checked the exact upstream runtime declarations against the current files, correcting a preliminary reading of the cumulative compare patch:
+
+- `src/rt/runtime/core.c` already contains `__FTL_WIDE_MEM`; the AArch64/non-AArch64 capability selection is not a missing port. The file also retains LZCC's expanded `__ftl_va_view` and corresponding argument access to preserve its dual C/C++ ABI behavior.
+- `src/rt/runtime/malloc.c` already declares the AArch64 `__ftl_find_u64` helper. Its different allocator/free strategy is intentional LZCC behavior; do not replace the deferred-free implementation with the upstream allocator as a side effect of this merge.
+- `src/rt/arch/a64.c` already contains the AArch64 fast string/memory routines. The NEON string search/equality routines previously thought to be outstanding are carried in the current branch.
+- `src/rt/runtime/math.c` retains the LZCC symbolic `__FTL_FE_INVALID` exception code instead of an upstream literal. Keep the symbolic definition so target-specific floating-point exception encoding stays centralized.
+- `src/rt/runtime/posix_more.c`, `stdio_out.c`, `threads.c`, `order.txt`, and `src/rt/os/linux.c` include differences tied to the intentionally disabled `dlopen`/glibc-bridge feature. These are not generic runtime deletions to copy: retain unsupported stubs and omit bridge-only startup/exit/thread integration until the complete feature group in §7.20 is designed and tested.
+- The only confirmed missing runtime-prelude behavior from this comparison was the contiguous iterator integral-offset overload set ported in §7.21.
+
+**Correction to the preliminary runtime scope note:** the wide-memory macro and `__ftl_find_u64` declaration were described as candidates for attention before direct current-file inspection. Both are already present, and no new change was made to either file. The same applies to the AArch64 string fast paths.
+
+**Verification boundary:** re-fetched the named runtime/prelude files from `devel4` and inspected the exact macro, helper declaration, string routine and symbolic exception definitions. This is source inspection only; no runtime build, allocator stress test, va_arg ABI test, FP exception test or AArch64 execution has been run.
