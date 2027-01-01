@@ -296,8 +296,6 @@ static int compile_request_impl(const lzcc_compile_request* request,
                                memory_source_path, memory_source_view);
 }
 
-}  // namespace
-
 extern "C" unsigned int LZCC_API_EXPORT("lzcc_compile_v3_abi_version") lzcc_compile_v3_abi_version(void) {
     return LZCC_COMPILE_V3_ABI_VERSION;
 }
