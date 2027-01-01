@@ -1,7 +1,14 @@
-# On-demand Linux regression and integration tests for the pinned tests submodule.
+# On-demand x86-64 Linux regression/integration tests and private-by-default test packages.
 name: dotests
+
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish the versioned test package and logs publicly (otherwise keep a private draft release)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -15,33 +22,124 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
-      contents: read
+      # Draft releases are private to repository users with push access.
+      contents: write
     env:
       WARN_FLAGS: "-Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field"
       FLAGS: "-std=c++23 -O3 -Wall -Wextra"
       FTLC_CACHE: "1"
       FTLC_CACHE_DIR: ${{ github.workspace }}/.cache/ftlc
       FTLC_CACHE_SIZE: "1G"
+
     steps:
       - name: Checkout compiler source
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
 
+      - name: Initialize artifact and log directories
+        if: always()
+        shell: bash
+        run: mkdir -p artifacts/logs artifacts/packages artifacts/meta
+
+      - name: Identify this build
+        id: identity
+        if: always()
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version=unknown
+          if [[ -f src/version.h ]]; then
+            parsed=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h | head -n1)
+            [[ -n "$parsed" ]] && version=$parsed
+          fi
+          short_sha=${HEAD_SHA:0:7}
+          base="lzcc-${version}-${short_sha}-x86_64-linux"
+          # One draft/release identity per source version and seven-character HEAD.
+          tag="dotests-v${version}-${short_sha}"
+          {
+            echo "version=$version"
+            echo "short_sha=$short_sha"
+            echo "base=$base"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "VERSION=$version"
+            echo "SHORT_SHA=$short_sha"
+            echo "PACKAGE_BASE=$base"
+            echo "RELEASE_TAG=$tag"
+          } >> "$GITHUB_ENV"
+          printf 'Version: %s\nHEAD: %s\nPackage base: %s\nDraft/release tag: %s\n' \
+            "$version" "$HEAD_SHA" "$base" "$tag" | tee artifacts/meta/identity.txt
+
       - name: Sync and verify the pinned tests submodule
+        id: submodule
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
+          exec > >(tee -a artifacts/logs/submodule-checkout.log) 2>&1
           git submodule sync --recursive
           git submodule update --init --recursive
-          expected=$(git ls-tree HEAD -- tests | awk '{print $3}')
+          expected=$(git ls-tree HEAD -- tests | awk '$1 == "160000" { print $3 }')
           actual=$(git -C tests rev-parse HEAD)
           test -n "$expected"
           printf 'Expected tests commit: %s\nChecked out tests commit: %s\n' "$expected" "$actual"
           test "$actual" = "$expected"
           git -C tests status --short
+
+      - name: Preflight test files and compiler host
+        id: test-preflight
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/test-preflight.log) 2>&1
+          ready=1
+          if [[ "$(uname -m)" != x86_64 ]]; then
+            echo "Unsupported runner architecture: $(uname -m); dotests is intentionally x86_64-only."
+            ready=0
+          fi
+          expected=$(git ls-tree HEAD -- tests 2>/dev/null | awk '$1 == "160000" { print $3 }' || true)
+          actual=""
+          if [[ -d tests ]]; then
+            actual=$(git -C tests rev-parse HEAD 2>/dev/null || true)
+          fi
+          if [[ -z "$expected" || -z "$actual" || "$expected" != "$actual" ]]; then
+            echo "The tests submodule is absent or does not match the parent gitlink."
+            echo "Expected: ${expected:-missing}"
+            echo "Actual:   ${actual:-missing}"
+            ready=0
+          fi
+          for path in \
+            tests/run.sh \
+            tests/driver.sh \
+            tests/compat/check.sh \
+            tests/cpp_object/check.sh \
+            tests/daemon/check.sh
+          do
+            if [[ ! -f "$path" ]]; then
+              echo "Missing required test runner: $path"
+              ready=0
+            fi
+          done
+          if ! compgen -G 'tests/dlopen/*.cpp' >/dev/null; then
+            echo "Missing required test inputs: tests/dlopen/*.cpp"
+            ready=0
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [[ "$ready" != 1 ]]; then
+            echo "Test execution blocked: the shared test inputs are incomplete."
+            exit 1
+          fi
+          echo "All test runners and inputs are present at the pinned submodule revision."
 
       - name: Restore compiler seed and incremental function cache
         id: build-cache
@@ -54,16 +152,18 @@ jobs:
           restore-keys: |
             dotests-ubuntu-24.04-${{ runner.arch }}-
 
-      - name: Build the self-hosted x86-64 Linux test compiler
+      - name: Build host tools and generated sources
+        id: host-tools
         shell: bash
         run: |
           set -euo pipefail
+          exec > >(tee -a artifacts/logs/host-tools.log) 2>&1
+          test "$(uname -m)" = x86_64
           read -r -a warn_flags <<< "$WARN_FLAGS"
-          read -r -a flags <<< "$FLAGS"
           mkdir -p build/gen build/rtmemo build/release seed "$FTLC_CACHE_DIR"
 
-          # Prefer the last successful stage-2 compiler. Fall back to GCC only
-          # when there is no usable cached seed or it cannot build the current tree.
+          # Prefer the last successful stage-2 compiler; use GCC only if the
+          # cache is absent or the cached compiler cannot build the current tree.
           if test -x seed/ftlc && seed/ftlc -std=c++23 -O3 "${warn_flags[@]}" \
               src/tools/mkembed.cpp -o build/mkembed.new; then
             :
@@ -72,7 +172,9 @@ jobs:
             g++-14 -std=c++23 -O2 "${warn_flags[@]}" src/tools/mkembed.cpp -o build/mkembed.new
           fi
           mv build/mkembed.new build/mkembed
+          test -x build/mkembed
           build/mkembed src build/gen
+          test -s build/gen/libimage.bin
 
           if test -x seed/ftlc && seed/ftlc -std=c++23 -O3 "${warn_flags[@]}" \
               -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; then
@@ -83,8 +185,24 @@ jobs:
               src/tools/mkimage.cpp -o build/mkimage.new
           fi
           mv build/mkimage.new build/mkimage
+          test -x build/mkimage
           build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
+          test -s build/gen/libimage_embed.cpp
+          file build/mkembed build/mkimage
+          sha256sum build/mkembed build/mkimage build/gen/libimage_embed.cpp
 
+      - name: Build stage 1 compiler
+        id: stage1
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/stage1.log) 2>&1
+          read -r -a warn_flags <<< "$WARN_FLAGS"
+          read -r -a flags <<< "$FLAGS"
+          # Check that all artifacts from the preceding host-tools stage remain.
+          test -x build/mkembed
+          test -x build/mkimage
+          test -s build/gen/libimage_embed.cpp
           if test -x seed/ftlc && seed/ftlc "${flags[@]}" "${warn_flags[@]}" \
               -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; then
             :
@@ -92,14 +210,36 @@ jobs:
             rm -f build/stage1
             g++-14 -std=c++23 -O0 -w "${warn_flags[@]}" \
               -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
+            test -x build/stage0
             build/stage0 "${flags[@]}" "${warn_flags[@]}" \
               -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
           fi
+          test -x build/stage1
+          # The next stage must not have lost the tools or generated source.
+          test -x build/mkembed
+          test -x build/mkimage
+          test -s build/gen/libimage.bin
+          test -s build/gen/libimage_embed.cpp
+          if [[ -x build/stage0 ]]; then test -x build/stage0; fi
+          file build/stage1
+          sha256sum build/stage1
 
-          # Runtime memo recording must be fresh. It is deliberately excluded
-          # from the ordinary function-code cache.
+      - name: Record fresh runtime memo
+        id: runtime-memo
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/runtime-memo.log) 2>&1
+          test -x build/stage1
+          test -x build/mkembed
+          read -r -a warn_flags <<< "$WARN_FLAGS"
+          shopt -s nullglob
+          sources=(src/tools/train/*.c src/tools/train/*.cpp)
+          ((${#sources[@]} > 0))
+          rm -rf build/rtmemo
+          mkdir -p build/rtmemo
           n=0
-          for source in src/tools/train/*.c src/tools/train/*.cpp; do
+          for source in "${sources[@]}"; do
             for opt in -O0 -O3; do
               n=$((n + 1))
               mkdir -p "build/rtmemo/$n"
@@ -110,31 +250,82 @@ jobs:
               )
             done
           done
-
           build/mkembed --rtmemo build/rtmemo build/gen
+          test -s build/gen/rtmemo.inc
+          # Stage 1 and host tools must remain available for the stage-2 build.
+          test -x build/stage1
+          test -x build/mkembed
+          test -x build/mkimage
+          test -s build/gen/libimage.bin
+          test -s build/gen/libimage_embed.cpp
+          sha256sum build/gen/rtmemo.inc
+
+      - name: Build stage 2 compiler and preserve bootstrap seed
+        id: stage2
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/stage2.log) 2>&1
+          read -r -a warn_flags <<< "$WARN_FLAGS"
+          read -r -a flags <<< "$FLAGS"
+          test -x build/stage1
+          test -x build/mkembed
+          test -x build/mkimage
+          test -s build/gen/libimage_embed.cpp
+          test -s build/gen/rtmemo.inc
           memo="-DFTLC_RTMEMO_IMAGE=$(sha256sum build/gen/rtmemo.inc | cut -c1-64)"
           build/stage1 "${flags[@]}" "${warn_flags[@]}" "$memo" \
             -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
-          build/stage2 "${flags[@]}" "${warn_flags[@]}" "$memo" \
-            -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
-          cmp build/stage2 build/stage3
-
-          # Keep the successful compiler as the next run's bootstrap seed.
+          test -x build/stage2
+          # The predecessor and generated inputs must still be present afterward.
+          test -x build/stage1
+          test -x build/mkembed
+          test -x build/mkimage
+          test -s build/gen/libimage.bin
+          test -s build/gen/libimage_embed.cpp
+          test -s build/gen/rtmemo.inc
+          file build/stage2
+          sha256sum build/stage2
           cp build/stage2 seed/ftlc
           chmod +x seed/ftlc
+          test -x seed/ftlc
 
-          # main.cpp selects the GCC-compatible driver personality from argv[0].
-          # Copy rather than symlink: test scripts that call realpath must retain "lzcc".
+      - name: Build stage 3 and verify stage reproducibility
+        id: stage3
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/stage3.log) 2>&1
+          read -r -a warn_flags <<< "$WARN_FLAGS"
+          read -r -a flags <<< "$FLAGS"
+          test -x build/stage1
+          test -x build/stage2
+          test -x build/mkembed
+          test -x build/mkimage
+          test -s build/gen/rtmemo.inc
+          memo="-DFTLC_RTMEMO_IMAGE=$(sha256sum build/gen/rtmemo.inc | cut -c1-64)"
+          build/stage2 "${flags[@]}" "${warn_flags[@]}" "$memo" \
+            -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
+          test -x build/stage3
+          # Stage 2 must still exist after stage 3 has been produced.
+          test -x build/stage2
+          test -x build/stage1
+          test -x build/mkembed
+          test -x build/mkimage
+          test -x seed/ftlc
+          test -s build/gen/libimage.bin
+          test -s build/gen/libimage_embed.cpp
+          cmp build/stage2 build/stage3
           cp build/stage2 build/lzcc
           chmod +x build/lzcc
-          file build/lzcc
-          sha256sum build/lzcc
-
-          echo "Incremental compiler cache statistics:"
+          test -x build/lzcc
+          echo "stage2 and stage3 are byte-identical."
+          file build/stage1 build/stage2 build/stage3 build/lzcc
+          sha256sum build/stage1 build/stage2 build/stage3 build/lzcc
           build/stage2 --cache=stats
 
       - name: Save compiler seed and incremental function cache
-        if: steps.build-cache.outputs.cache-hit != 'true'
+        if: steps.stage3.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -143,55 +334,393 @@ jobs:
           key: dotests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
 
       - name: Language, issue, multi-file and reject tests
-        env:
-          FTLC_NOCACHE: "1"
-        run: tests/run.sh "$PWD/build/lzcc"
-
-      - name: GCC-compatible driver tests
-        env:
-          FTLC_NOCACHE: "1"
-        run: tests/driver.sh "$PWD/build/lzcc"
-
-      - name: C ABI and compatibility tests
-        env:
-          FTLC_NOCACHE: "1"
-        run: tests/compat/check.sh "$PWD/build/lzcc"
-
-      - name: C++ multi-translation-unit object tests
-        env:
-          FTLC_NOCACHE: "1"
-        run: tests/cpp_object/check.sh "$PWD/build/lzcc"
-
-      - name: glibc dynamic-loading tests
+        id: test-language
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        continue-on-error: true
         shell: bash
         env:
           FTLC_NOCACHE: "1"
         run: |
           set -euo pipefail
-          mkdir -p build/dlopen
-          for source in tests/dlopen/*.cpp; do
+          exec > >(tee -a artifacts/logs/language-issue-multifile-reject.log) 2>&1
+          bash tests/run.sh "$PWD/build/lzcc"
+
+      - name: GCC-compatible driver tests
+        id: test-driver
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          FTLC_NOCACHE: "1"
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/driver.log) 2>&1
+          bash tests/driver.sh "$PWD/build/lzcc"
+
+      - name: C ABI and compatibility tests
+        id: test-compat
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          FTLC_NOCACHE: "1"
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/compat.log) 2>&1
+          bash tests/compat/check.sh "$PWD/build/lzcc"
+
+      - name: C++ multi-translation-unit object tests
+        id: test-cpp-object
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          FTLC_NOCACHE: "1"
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/cpp-object.log) 2>&1
+          bash tests/cpp_object/check.sh "$PWD/build/lzcc"
+
+      - name: glibc dynamic-loading tests
+        id: test-dlopen
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          FTLC_NOCACHE: "1"
+        run: |
+          set -euo pipefail
+          log=artifacts/logs/dlopen.log
+          : > "$log"
+          status=0
+          shopt -s nullglob
+          sources=(tests/dlopen/*.cpp)
+          for source in "${sources[@]}"; do
             name=$(basename "$source" .cpp)
             for opt in -O0 -O3; do
               binary="build/dlopen/$name-${opt#-}"
-              build/lzcc -std=c++23 "$opt" -fdlopen -pthread "$source" -o "$binary"
-              timeout --signal=TERM --kill-after=2s 20s "$binary"
+              mkdir -p build/dlopen
+              echo "== $source $opt ==" | tee -a "$log"
+              set +e
+              build/lzcc -std=c++23 "$opt" -fdlopen -pthread "$source" -o "$binary" 2>&1 | tee -a "$log"
+              rc=${PIPESTATUS[0]}
+              set -e
+              if [[ "$rc" -ne 0 ]]; then
+                echo "COMPILE FAILED: $source $opt (exit $rc)" | tee -a "$log"
+                status=1
+                continue
+              fi
+              set +e
+              timeout --signal=TERM --kill-after=2s 20s "$binary" 2>&1 | tee -a "$log"
+              rc=${PIPESTATUS[0]}
+              set -e
+              if [[ "$rc" -ne 0 ]]; then
+                echo "RUN FAILED: $source $opt (exit $rc)" | tee -a "$log"
+                status=1
+              fi
             done
           done
+          exit "$status"
 
       - name: Daemon bounded-memory tests
+        id: test-daemon
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
         env:
           FTLC_NOCACHE: "1"
-        run: tests/daemon/check.sh "$PWD/build/lzcc"
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/daemon.log) 2>&1
+          bash tests/daemon/check.sh "$PWD/build/lzcc"
 
-      - name: Test scope summary
+      - name: Assemble binaries, logs and release metadata
+        id: assemble
         if: always()
+        shell: bash
+        env:
+          VERSION: ${{ steps.identity.outputs.version }}
+          SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
+          PACKAGE_BASE: ${{ steps.identity.outputs.base }}
+          PREFLIGHT_OUTCOME: ${{ steps.test-preflight.outcome }}
+          PREFLIGHT_READY: ${{ steps.test-preflight.outputs.ready }}
+          STAGE1_OUTCOME: ${{ steps.stage1.outcome }}
+          STAGE2_OUTCOME: ${{ steps.stage2.outcome }}
+          STAGE3_OUTCOME: ${{ steps.stage3.outcome }}
+          LANGUAGE_OUTCOME: ${{ steps.test-language.outcome }}
+          DRIVER_OUTCOME: ${{ steps.test-driver.outcome }}
+          COMPAT_OUTCOME: ${{ steps.test-compat.outcome }}
+          CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
+          DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
+          DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/logs artifacts/packages artifacts/meta artifacts/package-root/bin \
+            artifacts/package-root/stages artifacts/package-root/tools artifacts/package-root/licenses
+          copy_stage() {
+            local name=$1
+            if [[ -x "build/$name" ]]; then
+              cp "build/$name" "artifacts/package-root/stages/$name"
+              chmod +x "artifacts/package-root/stages/$name"
+            fi
+          }
+          for stage in stage0 stage1 stage2 stage3; do copy_stage "$stage"; done
+          for tool in mkembed mkimage; do
+            if [[ -x "build/$tool" ]]; then
+              cp "build/$tool" "artifacts/package-root/tools/$tool"
+              chmod +x "artifacts/package-root/tools/$tool"
+            fi
+          done
+
+          # Publish individually addressable x86_64 ELF executables as release
+          # assets as well as including the same files in the reproducible tarball.
+          for binary in stage0 stage1 stage2 stage3 mkembed mkimage; do
+            if [[ -x "build/$binary" ]]; then
+              cp "build/$binary" "artifacts/packages/${PACKAGE_BASE}-${binary}"
+              chmod +x "artifacts/packages/${PACKAGE_BASE}-${binary}"
+            fi
+          done
+          if [[ -x build/stage2 ]]; then
+            cp build/stage2 "artifacts/packages/${PACKAGE_BASE}-lzcc"
+            cp build/stage2 "artifacts/packages/${PACKAGE_BASE}-ftlc"
+            chmod +x "artifacts/packages/${PACKAGE_BASE}-lzcc" "artifacts/packages/${PACKAGE_BASE}-ftlc"
+          fi
+
+          if [[ -x build/stage2 ]]; then
+            cp build/stage2 artifacts/package-root/bin/lzcc
+            cp build/stage2 artifacts/package-root/bin/ftlc
+            chmod +x artifacts/package-root/bin/lzcc artifacts/package-root/bin/ftlc
+          fi
+          for license in LICENSE LICENSES/apache-2.0.txt; do
+            if [[ -f "$license" ]]; then
+              mkdir -p "artifacts/package-root/$(dirname "$license")"
+              cp "$license" "artifacts/package-root/$license"
+            fi
+          done
+          {
+            echo "FTLC/LZCC dotests binary package"
+            echo "version=$VERSION"
+            echo "head=$GITHUB_SHA"
+            echo "short_head=$SHORT_SHA"
+            echo "architecture=x86_64-linux"
+            echo "test_submodule_expected=$(git ls-tree HEAD -- tests 2>/dev/null | awk '$1 == "160000" {print $3}' || true)"
+            echo "test_submodule_actual=$(git -C tests rev-parse HEAD 2>/dev/null || true)"
+            echo "stage1=$STAGE1_OUTCOME"
+            echo "stage2=$STAGE2_OUTCOME"
+            echo "stage3=$STAGE3_OUTCOME"
+          } > artifacts/package-root/MANIFEST.txt
+          {
+            echo "Preflight: ${PREFLIGHT_OUTCOME:-unknown} (ready=${PREFLIGHT_READY:-unset})"
+            echo "Stage 1: ${STAGE1_OUTCOME:-unknown}"
+            echo "Stage 2: ${STAGE2_OUTCOME:-unknown}"
+            echo "Stage 3: ${STAGE3_OUTCOME:-unknown}"
+            echo "Language/issue/multi-file/reject: ${LANGUAGE_OUTCOME:-not-run}"
+            echo "Driver: ${DRIVER_OUTCOME:-not-run}"
+            echo "C ABI/compatibility: ${COMPAT_OUTCOME:-not-run}"
+            echo "C++ object: ${CPP_OBJECT_OUTCOME:-not-run}"
+            echo "glibc dlopen: ${DLOPEN_OUTCOME:-not-run}"
+            echo "Daemon: ${DAEMON_OUTCOME:-not-run}"
+          } | tee artifacts/meta/test-status.txt
+          package_ready=false
+          if [[ -x build/stage2 ]]; then
+            tar -czf "artifacts/packages/${PACKAGE_BASE}.tar.gz" -C artifacts/package-root .
+            package_ready=true
+          elif find artifacts/package-root/stages -type f -print -quit | grep -q .; then
+            tar -czf "artifacts/packages/${PACKAGE_BASE}-partial-stages.tar.gz" -C artifacts/package-root .
+          fi
+          cat > artifacts/meta/release-notes.md <<EOF
+          ## LZCC/FTLC x86_64 Linux test package
+
+          - Version: \`${VERSION}\`
+          - Source HEAD: \`$GITHUB_SHA\`
+          - Package: \`${PACKAGE_BASE}.tar.gz\` (when stage 2 was produced)
+          - Architecture: \`x86_64-linux\`
+          - Stage 1/2/3 outcomes: \`${STAGE1_OUTCOME}\` / \`${STAGE2_OUTCOME}\` / \`${STAGE3_OUTCOME}\`
+
+          Test results are recorded in \`test-status.txt\`; detailed build, submodule and
+          suite logs are attached separately. A failed suite does not prevent the
+          remaining suites from running or these files from being uploaded.
+          EOF
+          tar -czf "artifacts/packages/${PACKAGE_BASE}-logs.tar.gz" -C artifacts logs meta
+          (
+            cd artifacts/packages
+            shopt -s nullglob
+            files=(./*.tar.gz ./${PACKAGE_BASE}-*)
+            ((${#files[@]} > 0))
+            sha256sum "${files[@]}" > checksums.txt
+            sha256sum -c checksums.txt
+          )
+          echo "package_ready=$package_ready" >> "$GITHUB_OUTPUT"
+          find artifacts -maxdepth 3 -type f -printf '%p %s bytes\n' | sort
+
+      - name: Evaluate test results
+        id: evaluate
+        if: always()
+        shell: bash
+        env:
+          PREFLIGHT_OUTCOME: ${{ steps.test-preflight.outcome }}
+          LANGUAGE_OUTCOME: ${{ steps.test-language.outcome }}
+          DRIVER_OUTCOME: ${{ steps.test-driver.outcome }}
+          COMPAT_OUTCOME: ${{ steps.test-compat.outcome }}
+          CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
+          DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
+          DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
+          BUILD_OUTCOME: ${{ steps.stage3.outcome }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for item in \
+            "test preflight:$PREFLIGHT_OUTCOME" \
+            "language/issue/multi-file/reject:$LANGUAGE_OUTCOME" \
+            "driver:$DRIVER_OUTCOME" \
+            "C ABI/compatibility:$COMPAT_OUTCOME" \
+            "C++ object:$CPP_OBJECT_OUTCOME" \
+            "glibc dlopen:$DLOPEN_OUTCOME" \
+            "daemon:$DAEMON_OUTCOME"
+          do
+            printf '%s\n' "$item"
+            [[ "$item" != *:failure ]] || failed=1
+          done
+          if [[ "$BUILD_OUTCOME" != success ]]; then
+            echo "Compiler build did not complete successfully: $BUILD_OUTCOME"
+          fi
+          if [[ "$failed" == 1 ]]; then
+            echo "One or more test suites or the shared test preflight failed."
+            echo "result=failure" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          if [[ "$BUILD_OUTCOME" == success ]]; then
+            echo "All test suites completed successfully."
+            echo "result=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "Tests did not run because the compiler build did not complete."
+            echo "result=build-failure" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save private draft release or publish when explicitly requested
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.identity.outputs.version }}
+          SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
+          PACKAGE_BASE: ${{ steps.identity.outputs.base }}
+          RELEASE_TAG: ${{ steps.identity.outputs.tag }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/logs artifacts/meta artifacts/packages
+          VERSION="${VERSION:-unknown}"
+          SHORT_SHA="${SHORT_SHA:-${GITHUB_SHA:0:7}}"
+          PACKAGE_BASE="${PACKAGE_BASE:-lzcc-${VERSION}-${SHORT_SHA}-x86_64-linux}"
+          RELEASE_TAG="${RELEASE_TAG:-dotests-v${VERSION}-${SHORT_SHA}}"
+
+          # Even a failed checkout/build/assembly must leave a diagnostic upload.
+          # The ordinary assembler creates this archive; this branch is the
+          # emergency path if that step could not complete.
+          logs_archive="artifacts/packages/${PACKAGE_BASE}-logs.tar.gz"
+          if [[ ! -s "$logs_archive" ]]; then
+            {
+              echo "dotests fallback upload"
+              echo "version=$VERSION"
+              echo "head=$GITHUB_SHA"
+              echo "architecture=$(uname -m)"
+              echo "assemble_outcome=${{ steps.assemble.outcome }}"
+              echo "stage1_outcome=${{ steps.stage1.outcome }}"
+              echo "stage2_outcome=${{ steps.stage2.outcome }}"
+              echo "stage3_outcome=${{ steps.stage3.outcome }}"
+              echo "preflight_outcome=${{ steps.test-preflight.outcome }}"
+            } > artifacts/meta/upload-fallback.txt
+            tar -czf "$logs_archive" -C artifacts logs meta
+          fi
+
+          assets=()
+          while IFS= read -r -d '' candidate; do
+            assets+=("$candidate")
+          done < <(find artifacts/packages -maxdepth 1 -type f ! -name checksums.txt -print0 | sort -z)
+          (
+            cd artifacts/packages
+            shopt -s nullglob
+            files=(./*.tar.gz ./${PACKAGE_BASE}-*)
+            ((${#files[@]} > 0))
+            sha256sum "${files[@]}" > checksums.txt
+            sha256sum -c checksums.txt
+          )
+          assets+=("artifacts/packages/checksums.txt")
+
+          title="dotests ${VERSION} (${SHORT_SHA})"
+          notes_file=artifacts/meta/release-notes.md
+          if [[ ! -f "$notes_file" ]]; then
+            {
+              echo "## LZCC/FTLC dotests upload"
+              echo
+              echo "- Version: \`${VERSION}\`"
+              echo "- Source HEAD: \`${GITHUB_SHA}\`"
+              echo "- Architecture: \`x86_64-linux\`"
+              echo "- Build and test logs are attached."
+            } > "$notes_file"
+          fi
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            is_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)
+            if [[ "$is_draft" == true ]]; then
+              gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            elif [[ "$PUBLISH_RELEASE" == true ]]; then
+              # Explicit publication also authorizes refreshing an already-public
+              # release for this exact version/HEAD.
+              gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            else
+              echo "A public release for this exact version/HEAD already exists; leaving it unchanged."
+              echo "- Existing public release: https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --title "$title" \
+              --notes-file "$notes_file" \
+              --target "$GITHUB_SHA" \
+              --draft \
+              --prerelease \
+              --latest=false
+          fi
+
+          if [[ "$PUBLISH_RELEASE" == true ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+            echo "Published public prerelease: $RELEASE_TAG"
+            echo "- Public prerelease: https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Saved private draft release: $RELEASE_TAG"
+            echo "- Private draft release (visible to repository users with push access): $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: dotests summary
+        if: always()
+        shell: bash
+        env:
+          VERSION: ${{ steps.identity.outputs.version }}
+          SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
+          RELEASE_TAG: ${{ steps.identity.outputs.tag }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          BUILD_RESULT: ${{ steps.stage3.outcome }}
+          PREFLIGHT_RESULT: ${{ steps.test-preflight.outcome }}
+          TEST_RESULT: ${{ steps.evaluate.outputs.result }}
         run: |
           {
-            echo "### Test scope"
-            echo "- Built the x86-64 Linux compiler through stage0/1/2/3 (using a cached compiler seed when available)."
-            echo "- Persisted the seed compiler and FTLC per-function cache; changed compiler functions are regenerated while unchanged function code can be reused."
-            echo "- Stage 2 and stage 3 must still be byte-identical."
-            echo "- Ran the language/issue/multi-file/reject, driver, compatibility, C++ object, glibc dynamic-loading and daemon suites with compiler caching disabled for test invocations."
-            echo "- Benchmarks, live native-code REPL/game, JIT experiment, Apple-Silicon-only checks and SDK/driver-sensitive native-object checks are not part of this workflow."
-            echo "- Test binaries run as the GitHub-hosted runner user; this workflow grants only repository contents read access and does not persist checkout credentials."
+            echo "## dotests"
+            echo
+            echo "- Version: \`${VERSION:-unknown}\`"
+            echo "- HEAD: \`$GITHUB_SHA\` (\`${SHORT_SHA:-unknown}\`)"
+            echo "- Runner: \`$(uname -m)\` / Ubuntu 24.04"
+            echo "- Compiler stage 3: \`${BUILD_RESULT:-not-run}\`"
+            echo "- Test preflight: \`${PREFLIGHT_RESULT:-not-run}\`"
+            echo "- Test result: \`${TEST_RESULT:-not-evaluated}\`"
+            echo "- Release tag: \`${RELEASE_TAG:-not-created}\`"
+            if [[ "$PUBLISH_RELEASE" == true ]]; then
+              echo "- Publication requested: **public prerelease**"
+            else
+              echo "- Publication requested: **private draft only**"
+            fi
+            echo
+            echo "The release contains the x86_64 binary/stage package when available and a separate archive with test/build logs."
           } >> "$GITHUB_STEP_SUMMARY"
