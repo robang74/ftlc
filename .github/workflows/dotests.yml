@@ -195,9 +195,9 @@ jobs:
           checksum_url="$release_base/checksums.txt"
           mkdir -p seed build
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
-            --proto '=https' --tlsv1.2 "$REQUESTED_COMPILER_URL" -o seed/lzcc
+            --proto '=https' --proto-redir '=https' --tlsv1.2 "$REQUESTED_COMPILER_URL" -o seed/lzcc
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 60 \
-            --proto '=https' --tlsv1.2 "$checksum_url" -o build/bootstrap-checksums.txt
+            --proto '=https' --proto-redir '=https' --tlsv1.2 "$checksum_url" -o build/bootstrap-checksums.txt
           expected_sha256=$(awk -v name="$asset_name" '$2 == name { print $1; exit }' build/bootstrap-checksums.txt)
           if [[ ! "$expected_sha256" =~ ^[[:xdigit:]]{64}$ ]]; then
             echo "::error::No valid SHA-256 entry for $asset_name in $checksum_url."
