@@ -1,7 +1,7 @@
 # LZCC-on-FTLC Integration Guide (Condensed)
 
 **Repo:** `robang74/ftlc` | **Goal:** Maintain LZCC as a low-divergence fork on top of upstream FTLC releases.
-**Active Integration Branch:** `devel4` (the only writable integration line for this work; `devel3`, `devel2`, and earlier branches are historical lineage and reference material).
+**Active Integration Branch:** `devel5` (the only writable integration line for this work; `devel3`, `devel2`, and earlier branches are historical lineage and reference material).
 
 ---
 
@@ -34,9 +34,9 @@ Do not confuse native C object compatibility with full C++ ABI compatibility:
 
 ## 2. Human Decisions (Keep As-Is)
 
-1. `master` is the upstream reference and currently points to FTLC v0.5.10; earlier release tags remain available.
-2. `master`, `lzcc`, and every integration branch other than `devel4` are read-only for this work. Do not attempt writes to them.
-3. `devel4` is the sole authorized writable target. Re-fetch its head before each write; use ordinary fast-forward commits and no force-pushes.
+1. `master` remains the upstream reference and points to FTLC v0.5.10; earlier release tags remain available.
+2. `master`, `lzcc`, and every integration branch other than `devel5` are read-only for this work. Do not attempt writes to them.
+3. `devel5` is the sole authorized writable target. Re-fetch its head before each write; use ordinary fast-forward commits and no force-pushes.
 4. The maintainer has an offline backup, but that is a recovery measure, not permission to modify other branches or bypass normal Git safeguards.
 
 ### Update n.1
@@ -127,7 +127,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 
 ---
 
-## 6. Historical integration of upstream FTLC 0.5.8–0.5.10 on `devel3` (carried forward as history on `devel4`)
+## 6. Historical integration of upstream FTLC 0.5.8–0.5.10 on `devel3` (carried forward as history on `devel5`)
 
 ### 6.1–6.4 Baseline, Docs & Scope (2026-12-31)
 
@@ -224,3 +224,57 @@ The checkpoints below document the earlier integration work. They are not, by th
   - **Release & cache foundation (`30d65e46`, `f311f621`, `99d2543b`):** Unprefixed `src/version.h` tag handling and single Summary/Publish in release workflow; `Ftl::lzcc_build_mode` propagated for `--driver=cc`/`lzcc`/`LZCC_BACKEND` (upstream `module_key()` and whole-program reuse not yet implemented).
 - **Carry-overs & kept deltas:** File stamps, hidden-spec/var-template locality, `flat_map`/`flat_set` cleanup, and `alias.cpp`/`builtins.cpp`/`simplify.cpp`/`unroll.cpp`/`slp.cpp`/`cfg.cpp`/`memory.cpp`/`support.cpp`/`core.c`/`malloc.c`/`a64.c` fast paths were already present; kept `include_expand.cpp` guard span, `parse_decls.cpp`/`parse_exprs.cpp` ODR/reflection/char8 superset, `__ftl_dl_dlsym`, `__ftl_va_view`, deferred-free allocator, and `__FTL_FE_INVALID`.
 - **Next work:** Port vanilla whole-program cache + LZCC `module_key`/eligibility; implement build/link seams; reconcile `dlopen`/`glibc_bridge`; run AArch64 (QEMU/native/freestanding), x64 (VEX/flags/memo), and `-fdlopen` validation gates; decide FTL TS scope.
+
+
+## 8. Phase 3 Part 12 — Independent Original-Author `lzcc` Merge Comparison & Alignment Plan (2027-01-01)
+
+### 8.1 Captured Baseline
+
+- **Writable target:** `devel5`, head `1fc8f42aa91c62effdc19a5054b732eba857b2e7` (tree `ee5cebdbf972b3b40b36abb4a5e7880a58566d57`).
+- **Read-only comparison line:** `lzcc`, head `c5f181753ad42b670ab813a347c944a52bd80bcf` (tree `d772649b143bdd546ec8d6a6d2578b2f709e5cfb`). GitHub reports this branch as protected; no writes are authorized.
+- **Upstream reference:** `master`, FTLC 0.5.10 at `7233e2ee3a1d51f7301efe9fee13c26480c48b9e`.
+- **Merge base:** `b4d0130073301882fcef1bbd54048f210fa94761`.
+- The histories are independent and diverged. Relative to the common ancestor, `devel5` contains 350 commits and `lzcc` contains 81 commits. These counts describe branch history, not the amount of unique feature work.
+- The preceding sections documenting `devel3`/`devel4` are historical checkpoints. This section supersedes their target-branch instructions for the present comparison; `devel5` is now the only writable integration target.
+
+### 8.2 Recursive Tree Inventory
+
+A recursive Git-tree comparison of the captured branch heads found:
+
+| Relationship | Files |
+|---|---:|
+| Identical blob and mode | 329 |
+| Same path, different blob or mode | 83 |
+| Present only on `devel5` | 204 |
+| Present only on `lzcc` | 1 |
+
+- The 204 `devel5`-only paths comprise 189 `ts/` distribution files, 8 documentation/log paths, 2 GitHub workflow/action paths, and one each for `.gitattributes`, `.gitmodules`, `LICENSES/adversarial-codebase-check-p1.md`, `Makefile`, and `checksums.txt`. Preserve these; their absence from `lzcc` does not indicate missing compiler integration.
+- The sole `lzcc`-only path is `src/api/jit.cpp`. Its absence is a candidate feature gap, not yet a conclusion that the entire JIT feature can be copied independently.
+- Of the 83 shared paths whose contents differ, 7 match the captured upstream `master` blob on `devel5`, 3 match it on `lzcc`, 64 differ from upstream on both branches, and 9 have no same-path counterpart in upstream. This is a fingerprint classification only; it does not determine which implementation is correct.
+- Keep the existing `devel5` TypeScript distribution, Makefile, `dotests` workflow, release/package work, license-provenance material, and integration logs. Do not replace these with the smaller `lzcc` tree merely to reduce tree differences.
+
+### 8.3 Confirmed Feature/API Difference: JIT
+
+- Original-author commit **`3b35cfd21b2708914747adb46e252a425a71e7c8`**, authored by KaruroChori, adds an explicit compiler-library JIT path. Its commit touches the API headers and wrappers, `src/api/jit.cpp`, `src/api/library.cpp`, x64/AArch64 code generation, driver/frontend/native-object integration, `unity.cpp`, and JIT documentation.
+- The added implementation includes in-memory ELF module loading, relocation handling, runtime/host symbol resolution, and x86-64/AArch64 Linux support. The commit also adds source-text and raw-function-emission inputs to the compiler-library request API.
+- `devel5` currently has neither `src/api/jit.cpp` nor the corresponding new request fields and JIT declarations in `include/lzcc/compile.h`; its `compile.hpp` wrapper and `src/api/library.cpp` also differ from the original-author versions.
+- **ABI review required before porting:** both branches currently declare `LZCC_COMPILE_ABI_VERSION 2`, while the original-author branch appends `source_text`, `source_name`, and `emit_function` to the public `lzcc_compile_request`. No structure-size field is apparent in the inspected header. Check compatibility for applications compiled against the older structure before preserving ABI version 2 or adopting the extended request.
+- Do not copy only `src/api/jit.cpp` or cherry-pick the entire original-author commit without reviewing its dependencies and compatibility contract. Treat the feature as a dependency-complete unit.
+
+### 8.4 Alignment Work Plan
+
+1. **Public compiler-library contract:** Compare `compile.h`, `compile.hpp`, and `src/api/library.cpp`; establish the request-structure compatibility rule, ABI-version policy, source-text lifetime, emitted-function contract, diagnostics, and callback semantics.
+2. **JIT dependency closure:** Trace the original-author JIT commit through the IR name support, x64/AArch64 emission, native-object relocation subset, Linux symbol resolution, runtime interaction, unity inclusion, build targets, and tests. Port only after confirming that the corresponding `devel5` seams are compatible.
+3. **Driver and cache:** Compare `driver/main.cpp`, `upgrade.cpp`, build/link behavior, runtime selection, whole-program cache identity, and module-key/eligibility behavior. Preserve the standalone FTLC and GCC-compatible LZCC personalities.
+4. **Backend and IR:** Review x64/AArch64 code generation, allocator/backend interfaces, IR passes, relocation handling, and architecture-specific guards by behavior and invariant, not by wholesale file replacement.
+5. **Frontend and language integration:** Review parser, preprocessor, semantic analysis, templates, reflection, source inclusion, and function-pointer/C-ABI behavior. Retain the newer upstream 0.5.10 algorithms where applicable while preserving LZCC language capabilities.
+6. **Runtime and interoperability:** Reconcile ELF/Mach-O handling, `dlopen`, `glibc_bridge`, runtime symbol forwarding, shared/PIC behavior, and documented ABI limitations.
+7. **Build, release, and documentation:** Compare the original `xmake` and release integration with the existing `devel5` Makefile, `tools/build-release.sh`, `release.yml`, and `dotests.yml`. Retain the additive build/test/release capabilities already present on `devel5`.
+8. **Verification:** Add or adapt focused tests for every adopted feature, then run bootstrap/self-hosting, standalone FTLC, LZCC driver, API, native-object/shared-library, JIT (x64 and AArch64 Linux), runtime/ABI, cache, and CI checks as supported. A source comparison or static inspection must not be reported as a successful build or test.
+
+### 8.5 Commit and Review Discipline
+
+- Only write to `devel5`. Do not modify `lzcc`, `master`, or any other branch.
+- Re-fetch the `devel5` head before every write and use ordinary fast-forward commits; do not force-push.
+- Make small, dependency-complete, reviewable commits and push each completed change promptly. Update this log in the same commit or immediately after each meaningful checkpoint, recording the commit SHA, changed files, validation performed, and any remaining uncertainty.
+- The current comparison is source/tree inspection only. No build, JIT execution, ABI compatibility test, QEMU run, or CI result is claimed by this checkpoint.
