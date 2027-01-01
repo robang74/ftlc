@@ -51,7 +51,6 @@ runs:
       env:
         SEED_COMPILER: ${{ inputs.seed_compiler }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
-        FTLC_CACHE_DIR: ${{ env.FTLC_CACHE_DIR }}
       run: |
         set -euo pipefail
         exec > >(tee -a artifacts/logs/host-tools.log) 2>&1
@@ -273,13 +272,9 @@ runs:
         test -s build/gen/libimage_embed_literal.inc
         test -s build/gen/rtmemo.inc
         cmp build/stage2 build/stage3
-        cp build/stage2 build/lzcc
-        chmod +x build/lzcc
-        test -x build/lzcc
         echo "stage2 and stage3 are byte-identical."
         file build/stage1 build/stage2 build/stage3 build/lzcc
         sha256sum build/stage1 build/stage2 build/stage3 build/lzcc
-        build/stage2 --cache=stats
 
     - name: Export compiler build outcomes
       id: result
