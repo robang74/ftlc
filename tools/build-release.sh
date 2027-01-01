@@ -48,6 +48,12 @@ for variant in "${variants[@]}"; do
         *) echo "build-release: unknown variant: $variant (expected normal and/or plugins)" >&2; exit 2 ;;
     esac
 done
+for target in "${targets[@]}"; do
+    case "$target" in
+        x64-linux|a64-linux|a64-macos|x64-windows|wasm32-wasi|wasm64-wasi) ;;
+        *) echo "build-release: unknown target: $target" >&2; exit 2 ;;
+    esac
+done
 contains() {
     local needle=$1 value
     shift
