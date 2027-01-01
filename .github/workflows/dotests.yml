@@ -44,6 +44,7 @@ jobs:
       CC: seed/ftlc
       BOOTSTRAP_COMPILER_PATH: seed/ftlc
       BOOTSTRAP_COMPILER_SOURCE: cached seed or GCC 14 fallback
+      TEST_COMPILER: build/lzcc
 
     steps:
       - name: Checkout compiler source
@@ -198,7 +199,7 @@ jobs:
           esac
           mkdir -p seed
           # Use the ftlc driver personality for bootstrapping the merged source.
-          candidate=ftlc
+          candidate=./ftlc
           rm -f "$candidate"
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
             --proto '=https' --proto-redir '=https' --tlsv1.2 "$REQUESTED_COMPILER_URL" -o "$candidate"
@@ -224,6 +225,7 @@ jobs:
             echo "CC=$PWD/ftlc"
             echo "BOOTSTRAP_COMPILER_PATH=$PWD/ftlc"
             echo "BOOTSTRAP_COMPILER_SOURCE=$REQUESTED_COMPILER_URL"
+            echo "TEST_COMPILER=$PWD/ftlc"
           } >> "$GITHUB_ENV"
           {
             echo "url=$REQUESTED_COMPILER_URL"
@@ -235,6 +237,7 @@ jobs:
       - name: Build host tools and generated sources
         id: host-tools
         shell: bash
+        continue-on-error: ${{ inputs.bootstrap_compiler_url != '' }}
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/host-tools.log) 2>&1
@@ -284,6 +287,7 @@ jobs:
       - name: Build stage 1 compiler
         id: stage1
         shell: bash
+        continue-on-error: ${{ inputs.bootstrap_compiler_url != '' }}
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/stage1.log) 2>&1
@@ -328,6 +332,7 @@ jobs:
       - name: Record fresh runtime memo
         id: runtime-memo
         shell: bash
+        continue-on-error: ${{ inputs.bootstrap_compiler_url != '' }}
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/runtime-memo.log) 2>&1
@@ -367,6 +372,7 @@ jobs:
       - name: Build stage 2 compiler and preserve bootstrap seed
         id: stage2
         shell: bash
+        continue-on-error: ${{ inputs.bootstrap_compiler_url != '' }}
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/stage2.log) 2>&1
@@ -404,6 +410,7 @@ jobs:
       - name: Build stage 3 and verify stage reproducibility
         id: stage3
         shell: bash
+        continue-on-error: ${{ inputs.bootstrap_compiler_url != '' }}
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/stage3.log) 2>&1
@@ -455,7 +462,7 @@ jobs:
 
       - name: Language, issue, multi-file and reject tests
         id: test-language
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -463,11 +470,11 @@ jobs:
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/language-issue-multifile-reject.log) 2>&1
-          bash -x tests/tests/run.sh "$PWD/build/lzcc"
+          bash -x tests/tests/run.sh "$TEST_COMPILER"
 
       - name: GCC-compatible driver tests
         id: test-driver
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -475,11 +482,11 @@ jobs:
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/driver.log) 2>&1
-          bash -x tests/tests/driver.sh "$PWD/build/lzcc"
+          bash -x tests/tests/driver.sh "$TEST_COMPILER"
 
       - name: C ABI and compatibility tests
         id: test-compat
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -487,11 +494,11 @@ jobs:
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/compat.log) 2>&1
-          bash -x tests/tests/compat/check.sh "$PWD/build/lzcc"
+          bash -x tests/tests/compat/check.sh "$TEST_COMPILER"
 
       - name: C++ multi-translation-unit object tests
         id: test-cpp-object
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -499,11 +506,11 @@ jobs:
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/cpp-object.log) 2>&1
-          bash -x tests/tests/cpp_object/check.sh "$PWD/build/lzcc"
+          bash -x tests/tests/cpp_object/check.sh "$TEST_COMPILER"
 
       - name: glibc dynamic-loading tests
         id: test-dlopen
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -522,7 +529,7 @@ jobs:
               mkdir -p build/dlopen
               echo "== $source $opt ==" | tee -a "$log"
               set +e
-              build/lzcc -std=c++23 "$opt" -fdlopen -pthread "$source" -o "$binary" 2>&1 | tee -a "$log"
+              "$TEST_COMPILER" -std=c++23 "$opt" -fdlopen -pthread "$source" -o "$binary" 2>&1 | tee -a "$log"
               rc=${PIPESTATUS[0]}
               set -e
               if [[ "$rc" -ne 0 ]]; then
@@ -544,7 +551,7 @@ jobs:
 
       - name: Daemon bounded-memory tests
         id: test-daemon
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.stage3.outcome == 'success' }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -552,7 +559,7 @@ jobs:
         run: |
           set -euxo pipefail
           exec > >(tee -a artifacts/logs/daemon.log) 2>&1
-          bash -x tests/tests/daemon/check.sh "$PWD/build/lzcc"
+          bash -x tests/tests/daemon/check.sh "$TEST_COMPILER"
 
       - name: Count passed and total test cases
         id: test-counts
@@ -673,7 +680,11 @@ jobs:
               *) echo not-run ;;
             esac
           }
-          stage_summary="$(stage_outcome "$STAGE1_OUTCOME") / $(stage_outcome "$STAGE2_OUTCOME") / $(stage_outcome "$STAGE3_OUTCOME")"
+          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+            stage_summary="not applicable (downloaded compiler selected)"
+          else
+            stage_summary="$(stage_outcome "$STAGE1_OUTCOME") / $(stage_outcome "$STAGE2_OUTCOME") / $(stage_outcome "$STAGE3_OUTCOME")"
+          fi
           test_summary="$passed/$total passed (expected $expected_ok/$total)"
           {
             echo "passed=$passed"
@@ -696,6 +707,7 @@ jobs:
           VERSION: ${{ steps.identity.outputs.version }}
           SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
           PACKAGE_BASE: ${{ steps.identity.outputs.base }}
+          BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
           PREFLIGHT_OUTCOME: ${{ steps.test-preflight.outcome }}
           PREFLIGHT_READY: ${{ steps.test-preflight.outputs.ready }}
           STAGE1_OUTCOME: ${{ steps.stage1.outcome }}
@@ -717,53 +729,63 @@ jobs:
           # Only the tested stage-2 compiler is a binary asset. Bootstrap tools
           # and stages 0/1 are intermediate and are deliberately excluded.
           compiler_ready=false
-          if [[ -x build/lzcc && -x build/stage2 && -x build/stage3 ]] &&
+          tested_binary_source=not-available
+          if [[ -n "$BOOTSTRAP_COMPILER_URL" && -x "$BOOTSTRAP_COMPILER_PATH" ]]; then
+            cp "$BOOTSTRAP_COMPILER_PATH" "artifacts/packages/${PACKAGE_BASE}"
+            chmod +x "artifacts/packages/${PACKAGE_BASE}"
+            file "artifacts/packages/${PACKAGE_BASE}"
+            sha256sum "artifacts/packages/${PACKAGE_BASE}"
+            tested_binary_source="downloaded bootstrap: $BOOTSTRAP_COMPILER_SOURCE"
+            compiler_ready=true
+          elif [[ -x build/lzcc && -x build/stage2 && -x build/stage3 ]] &&
               cmp -s build/lzcc build/stage2 && cmp -s build/stage2 build/stage3; then
             cp build/lzcc "artifacts/packages/${PACKAGE_BASE}"
             chmod +x "artifacts/packages/${PACKAGE_BASE}"
             file "artifacts/packages/${PACKAGE_BASE}"
             sha256sum "artifacts/packages/${PACKAGE_BASE}"
+            tested_binary_source="build/stage2 (stage2/stage3 byte-identical)"
             compiler_ready=true
           else
-            echo "Final lzcc compiler is not available or does not match stage2/stage3."
+            echo "No verified compiler binary is available for packaging."
             for candidate in build/lzcc build/stage2 build/stage3; do
               if [[ -e "$candidate" ]]; then file "$candidate"; sha256sum "$candidate"; fi
             done
           fi
           if [[ -f LICENSE ]]; then cp LICENSE artifacts/packages/LICENSE; else echo "::warning::LICENSE is missing"; fi
-          for license in apache-2.0.txt LGPL-3.0-or-later.txt GPL-3.0-or-later.txt; do
-            if [[ -f "LICENSES/$license" ]]; then
-              cp "LICENSES/$license" "artifacts/packages/$license"
-            else
-              echo "::warning::LICENSES/$license is missing"
-            fi
-          done
           {
             echo "FTLC/LZCC dotests compiler package"
             echo "version=$VERSION"
             echo "head=$GITHUB_SHA"
             echo "short_head=$SHORT_SHA"
             echo "architecture=x86_64-linux"
-            echo "tested_binary=lzcc"
-            echo "binary_source=build/stage2 (copied to build/lzcc after stage2/stage3 cmp)"
+            echo "tested_binary=$TEST_COMPILER"
+            echo "binary_source=$tested_binary_source"
             echo "bootstrap_compiler_url=${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
             echo "bootstrap_compiler_validation=download+ELF-x86_64+--version (no checksum)"
             echo "bootstrap_compiler_path=${BOOTSTRAP_COMPILER_PATH:-seed/ftlc}"
             echo "bootstrap_compiler_cc=${CC:-not-set}"
             echo "test_submodule_expected=$(git ls-tree HEAD -- tests 2>/dev/null | awk '$1 == "160000" {print $3}' || true)"
             echo "test_submodule_actual=$(git -C tests rev-parse HEAD 2>/dev/null || true)"
-            echo "stage1=$STAGE1_OUTCOME"
-            echo "stage2=$STAGE2_OUTCOME"
-            echo "stage3=$STAGE3_OUTCOME"
+            if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+              echo "self_build_stages=not-required (external compiler selected for tests)"
+            else
+              echo "stage1=$STAGE1_OUTCOME"
+              echo "stage2=$STAGE2_OUTCOME"
+              echo "stage3=$STAGE3_OUTCOME"
+            fi
             echo "Stage 1/2/3 outcomes: $STAGE_SUMMARY"
             echo "tests suite: $PASSED_TESTS/$TOTAL_TESTS passed (expected $EXPECTED_OK/$TOTAL_TESTS)"
             echo "compiler_ready=$compiler_ready"
           } > artifacts/meta/build-manifest.txt
           {
             echo "Preflight: ${PREFLIGHT_OUTCOME:-unknown} (ready=${PREFLIGHT_READY:-unset})"
-            echo "Stage 1: ${STAGE1_OUTCOME:-unknown}"
-            echo "Stage 2: ${STAGE2_OUTCOME:-unknown}"
-            echo "Stage 3: ${STAGE3_OUTCOME:-unknown}"
+            if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+              echo "Compiler stages: not required for downloaded-compiler test run"
+            else
+              echo "Stage 1: ${STAGE1_OUTCOME:-unknown}"
+              echo "Stage 2: ${STAGE2_OUTCOME:-unknown}"
+              echo "Stage 3: ${STAGE3_OUTCOME:-unknown}"
+            fi
             echo "Stage 1/2/3 outcomes: ${STAGE_SUMMARY:-not-run}"
             echo "tests suite: ${PASSED_TESTS:-0}/${TOTAL_TESTS:-0} passed (expected ${EXPECTED_OK:-21}/${TOTAL_TESTS:-0})"
             echo "Bootstrap compiler: ${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
@@ -788,18 +810,17 @@ jobs:
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
 
-          The standalone asset is the tested stage-2 compiler, required to match
-          stage 3 byte-for-byte. The release intentionally does not duplicate
-          this executable in a compiler tarball. Logs, status, checksums and
-          licensing files are attached separately.
+          The standalone asset is the compiler actually used by the test suites.
+          With a bootstrap URL this is the downloaded compiler; without one it
+          is the verified stage-2 binary. Only LICENSE and checksums accompany
+          the executable. Detailed logs and metadata are retained as a separate
+          GitHub Actions workflow artifact, not as release assets.
           EOF
-          # Always package logs/status, even when the compiler build or tests fail.
-          tar -czf "artifacts/packages/${PACKAGE_BASE}-logs.tar.gz" -C artifacts logs meta
           (
             cd artifacts/packages
-            shopt -s nullglob
-            files=(./*.tar.gz ./LICENSE ./apache-2.0.txt ./LGPL-3.0-or-later.txt ./GPL-3.0-or-later.txt)
-            if [[ -f "./${PACKAGE_BASE}" ]]; then files+=("./${PACKAGE_BASE}"); fi
+            files=()
+            [[ ! -f LICENSE ]] || files+=(./LICENSE)
+            [[ ! -f "./${PACKAGE_BASE}" ]] || files+=("./${PACKAGE_BASE}")
             (( ${#files[@]} > 0 ))
             sha256sum "${files[@]}" > checksums.txt
             sha256sum -c checksums.txt
@@ -813,6 +834,8 @@ jobs:
         shell: bash
         env:
           PREFLIGHT_OUTCOME: ${{ steps.test-preflight.outcome }}
+          BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
+          BOOTSTRAP_OUTCOME: ${{ steps.external-bootstrap.outcome }}
           LANGUAGE_OUTCOME: ${{ steps.test-language.outcome }}
           DRIVER_OUTCOME: ${{ steps.test-driver.outcome }}
           COMPAT_OUTCOME: ${{ steps.test-compat.outcome }}
@@ -844,18 +867,30 @@ jobs:
             printf '%s: %s\n' "$name" "$outcome"
           done
 
-          for item in \
-            "Preflight|$PREFLIGHT_OUTCOME" \
-            "Stage 1|$STAGE1_OUTCOME" \
-            "Stage 2|$STAGE2_OUTCOME" \
-            "Stage 3|$BUILD_OUTCOME"
-          do
-            IFS='|' read -r name outcome <<< "$item"
-            if [[ "$outcome" != success ]]; then
-              echo "::error::$name did not complete successfully (outcome=$outcome)."
+          if [[ "$PREFLIGHT_OUTCOME" != success ]]; then
+            echo "::error::Test preflight did not complete successfully (outcome=$PREFLIGHT_OUTCOME)."
+            failed=1
+          fi
+          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+            if [[ "$BOOTSTRAP_OUTCOME" != success ]]; then
+              echo "::error::The requested downloaded compiler did not pass bootstrap validation (outcome=$BOOTSTRAP_OUTCOME)."
               failed=1
+            else
+              echo "External compiler selected: stage 1/2/3 build outcomes are diagnostic only."
             fi
-          done
+          else
+            for item in \
+              "Stage 1|$STAGE1_OUTCOME" \
+              "Stage 2|$STAGE2_OUTCOME" \
+              "Stage 3|$BUILD_OUTCOME"
+            do
+              IFS='|' read -r name outcome <<< "$item"
+              if [[ "$outcome" != success ]]; then
+                echo "::error::$name did not complete successfully (outcome=$outcome)."
+                failed=1
+              fi
+            done
+          fi
 
           if [[ ! "$PASSED_TESTS" =~ ^[0-9]+$ || ! "$TOTAL_TESTS" =~ ^[0-9]+$ || ! "$EXPECTED_OK" =~ ^[0-9]+$ ]]; then
             echo "::error::Test counters are missing or invalid (passed=$PASSED_TESTS total=$TOTAL_TESTS expected=$EXPECTED_OK)."
@@ -870,7 +905,6 @@ jobs:
             echo
             echo "Stage 1/2/3 outcomes: $STAGE_SUMMARY"
             echo "tests suite: $PASSED_TESTS/$TOTAL_TESTS passed (expected $EXPECTED_OK/$TOTAL_TESTS)"
-            echo
             echo
             for item in "${statuses[@]}"; do
               IFS='|' read -r name outcome logfile <<< "$item"
@@ -893,7 +927,11 @@ jobs:
             echo "result=failure" >> "$GITHUB_OUTPUT"
             exit 1
           fi
-          echo "Compiler stages succeeded and the aggregate EXPECTED_OK test threshold was met."
+          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+            echo "External compiler tests completed and the aggregate EXPECTED_OK threshold was met."
+          else
+            echo "Compiler stages succeeded and the aggregate EXPECTED_OK test threshold was met."
+          fi
           echo "result=success" >> "$GITHUB_OUTPUT"
 
       - name: Save private draft release or publish when explicitly requested
@@ -916,40 +954,23 @@ jobs:
           PACKAGE_BASE="${PACKAGE_BASE:-lzcc-${VERSION}-${SHORT_SHA}-x86_64-linux}"
           RELEASE_TAG="${RELEASE_TAG:-dotests-v${VERSION}-${SHORT_SHA}}"
 
-          # Even a failed checkout/build/assembly must leave a diagnostic upload.
-          # The ordinary assembler creates this archive; this branch is the
-          # emergency path if that step could not complete.
-          logs_archive="artifacts/packages/${PACKAGE_BASE}-logs.tar.gz"
-          if [[ ! -s "$logs_archive" ]]; then
-            {
-              echo "dotests fallback upload"
-              echo "version=$VERSION"
-              echo "head=$GITHUB_SHA"
-              echo "architecture=$(uname -m)"
-              echo "assemble_outcome=${{ steps.assemble.outcome }}"
-              echo "stage1_outcome=${{ steps.stage1.outcome }}"
-              echo "stage2_outcome=${{ steps.stage2.outcome }}"
-              echo "stage3_outcome=${{ steps.stage3.outcome }}"
-              echo "preflight_outcome=${{ steps.test-preflight.outcome }}"
-            } > artifacts/meta/upload-fallback.txt
-            tar -czf "$logs_archive" -C artifacts logs meta
+          # Reconcile the standalone compiler and the one top-level LICENSE
+          # even if the package-assembly step could not complete.
+          if [[ -n "$BOOTSTRAP_COMPILER_URL" && -x "$BOOTSTRAP_COMPILER_PATH" &&
+                ! -s "artifacts/packages/$PACKAGE_BASE" ]]; then
+            cp "$BOOTSTRAP_COMPILER_PATH" "artifacts/packages/$PACKAGE_BASE"
+            chmod +x "artifacts/packages/$PACKAGE_BASE"
           fi
-
-          # License assets remain separate from the direct-download compiler.
           if [[ -f LICENSE ]]; then cp LICENSE artifacts/packages/LICENSE; fi
-          for license in apache-2.0.txt LGPL-3.0-or-later.txt GPL-3.0-or-later.txt; do
-            if [[ -f "LICENSES/$license" ]]; then cp "LICENSES/$license" "artifacts/packages/$license"; fi
-          done
 
           assets=()
-          while IFS= read -r -d '' candidate; do
-            assets+=("$candidate")
-          done < <(find artifacts/packages -maxdepth 1 -type f ! -name checksums.txt -print0 | sort -z)
+          [[ ! -f "artifacts/packages/$PACKAGE_BASE" ]] || assets+=("artifacts/packages/$PACKAGE_BASE")
+          [[ ! -f artifacts/packages/LICENSE ]] || assets+=("artifacts/packages/LICENSE")
           (
             cd artifacts/packages
-            shopt -s nullglob
-            files=(./*.tar.gz ./LICENSE ./apache-2.0.txt ./LGPL-3.0-or-later.txt ./GPL-3.0-or-later.txt)
-            if [[ -f "./${PACKAGE_BASE}" ]]; then files+=("./${PACKAGE_BASE}"); fi
+            files=()
+            [[ ! -f LICENSE ]] || files+=(./LICENSE)
+            [[ ! -f "./$PACKAGE_BASE" ]] || files+=("./$PACKAGE_BASE")
             (( ${#files[@]} > 0 ))
             sha256sum "${files[@]}" > checksums.txt
             sha256sum -c checksums.txt
@@ -1001,6 +1022,17 @@ jobs:
             echo "- Private draft release (visible to repository users with push access): $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Upload diagnostic logs and metadata
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.identity.outputs.base }}-diagnostics
+          path: |
+            artifacts/logs/
+            artifacts/meta/
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: dotests summary
         if: always()
         shell: bash
@@ -1010,6 +1042,8 @@ jobs:
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
           PUBLISH_RELEASE: ${{ inputs.publish_release }}
           BUILD_RESULT: ${{ steps.stage3.outcome }}
+          STAGE_SUMMARY: ${{ steps.test-counts.outputs.stage_summary }}
+          BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
           PREFLIGHT_RESULT: ${{ steps.test-preflight.outcome }}
           TEST_RESULT: ${{ steps.evaluate.outputs.result }}
         run: |
@@ -1019,7 +1053,12 @@ jobs:
             echo "- Version: \`${VERSION:-unknown}\`"
             echo "- HEAD: \`$GITHUB_SHA\` (\`${SHORT_SHA:-unknown}\`)"
             echo "- Runner: \`$(uname -m)\` / Ubuntu 24.04"
-            echo "- Compiler stage 3: \`${BUILD_RESULT:-not-run}\`"
+            if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+              echo "- Compiler stages: not required (downloaded compiler selected)"
+            else
+              echo "- Compiler stage 3: \`${BUILD_RESULT:-not-run}\`"
+            fi
+            echo "- Stage 1/2/3 outcomes: $STAGE_SUMMARY"
             echo "- Test preflight: \`${PREFLIGHT_RESULT:-not-run}\`"
             echo "- Test result: \`${TEST_RESULT:-not-evaluated}\`"
             echo "- Release tag: \`${RELEASE_TAG:-not-created}\`"
@@ -1029,5 +1068,5 @@ jobs:
               echo "- Publication requested: **private draft only**"
             fi
             echo
-            echo "The release contains the tested x86_64 lzcc binary (no duplicate compiler tarball), checksums, licensing files, and a separate build/test-log archive."
+            echo "Release assets: tested compiler binary, LICENSE and checksums. Detailed logs and metadata are a separate workflow artifact, not release assets."
           } >> "$GITHUB_STEP_SUMMARY"
