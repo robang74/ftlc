@@ -749,7 +749,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         for (usize k = 2; k < bs.size(); ++k) {
             Block* l = bs[k];
             Inst* t = l->terminator();
-            if (!t || t->op != Op::CondBr || l->preds.size() < 2 || l->insts.size() > 8 || l->insts[0]->op == Op::Phi
+            if (!t || t->op != Op::CondBr || l->preds.size() < 2 || l->insts.size() > 8
                 || l->loop_depth == 0)
                 continue;
             Block* h = nullptr;
@@ -761,6 +761,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             bool inside = std::all_of(l->preds.begin(), l->preds.end(), [&](Block* p) { return dom(h, p); });
             usize pos = usize(std::find(bs.begin(), bs.end(), h) - bs.begin());
             if (!inside || pos == 0 || pos >= k) continue;
+            if (l->insts[0]->op == Op::Phi && any_of(bs, [&](const Block* b) { return b->loop_depth > l->loop_depth && dom(h, b); })) continue;
             bs.erase(bs.begin() + k);
             bs.insert(bs.begin() + pos, l);
         }
@@ -1013,6 +1014,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     && !uses_[v->id].empty() && std::all_of(uses_[v->id].begin(), uses_[v->id].end(), [&](const Inst* u) {
                            return u->op == Op::Store && u->mem == Ty::V128 && u->ops[1] == v && u->ops[0] != v
                                && !skip_[u->id];
+                       }))
+                    skip_[v->id] = Fold::LowBits;
+        if (opt_ && vex() && seen(Op::VLane))
+            for (Inst* v : insts_of(f_))
+                if (v->op == Op::VLane && v->ty == Ty::F64 && !v->imm && !skip_[v->id] && !skip_[v->ops[0]->id]
+                    && !uses_[v->id].empty() && std::all_of(uses_[v->id].begin(), uses_[v->id].end(), [&](const Inst* u) {
+                           return (u->op == Op::FAdd || u->op == Op::FSub || u->op == Op::FMul || u->op == Op::FDiv)
+                               && u->block == v->block && !skip_[u->id];
                        }))
                     skip_[v->id] = Fold::LowBits;
         if (seen(Op::Ovf)) {
@@ -3541,6 +3550,13 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
     }
     [[gnu::always_inline]] Reg dest(Inst* i, Reg scratch) { return in_reg(i) ? reg_of(i) : resolve_tmp(scratch); }
+    Reg dest_or_dying(Inst* i, Inst* x) {
+        if (in_reg(i) || !opt_ || loc_[i->id] == no_loc || tmp_xs_ != NoReg || skip_[x->id] || !in_reg(x))
+            return dest(i, XS);
+        build_occupancy();
+        i32 p = pos_[i->id];
+        return tmp_xs_ = reg_free_in(reg_of(x), p, p + 2) ? reg_of(x) : xs();
+    }
     void dest_in_dying_operand(Inst* i, bool fixed = false) {
         if (!opt_ || loc_[i->id] == no_loc || tmp1_gpr_ != NoReg || i->ops.size() != 2) return;
         if (i->ty != Ty::I32 && i->ty != Ty::I64) return;
@@ -4869,9 +4885,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
             return int_cond(op);
         }
         if ((op == Op::Eq || op == Op::Ne || op == Op::Ugt || op == Op::Ule) && is_zero_const(y) && x == zf_val_
-            && a_.here() == zf_end_)
+            && zf_holds())
             return int_cond(op == Op::Ugt ? Op::Ne : op == Op::Ule ? Op::Eq : op);
-        if (is_zero_const(y) && x == zf_val_ && a_.here() == zf_end_) {
+        if (is_zero_const(y) && x == zf_val_ && zf_holds()) {
             if (op == Op::Slt || op == Op::Sge) return op == Op::Slt ? CS : CNS;
             if ((op == Op::Sgt || op == Op::Sle)
                 && (x->op == Op::And || x->op == Op::Or || x->op == Op::Xor
@@ -7597,16 +7613,19 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     else emit_soft_fp_bin(i);
                     return;
                 }
-                Inst* x = i->ops[0];
-                Inst* y = i->ops[1];
-                Reg d = dest(i, XS);
+                auto low_lane = [&](Inst* v) {
+                    return v->op == Op::VLane && skip_[v->id] == Fold::LowBits ? v->ops[0] : v;
+                };
+                Inst* x = low_lane(i->ops[0]);
+                Inst* y = low_lane(i->ops[1]);
+                Reg d = dest_or_dying(i, x);
                 bool comm = i->op == Op::FAdd || i->op == Op::FMul;
                 u8 opc = sse_fp_opcode(i->op);
                 if (a_.vex_mode && (in_reg(x) ? reg_of(x) != d : in_reg(y))) {
                     int pp = i->ty == Ty::V2F64 ? 1 : Asm::vex_pp(ss_sd(i->ty));
                     MemRef bm;
                     bool mem = in_reg(x) ? in_memory(y, bm) : comm && in_memory(x, bm);
-                    Reg ra = !in_reg(x) && mem ? reg_of(y) : get_xmm(x, XTmp);
+                    Reg ra = !in_reg(x) && mem ? reg_of(y) : get_xmm(x, held_in(y, d) ? XTmp : d);
                     if (mem) with_mem(bm, [&](const Mem& m) { a_.vex_rm(1, pp, opc, d, ra, m, false); });
                     else a_.vex_rr(1, pp, opc, d, ra, get_xmm(y, XTmp), false);
                     return finish(i, d);
