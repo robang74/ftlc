@@ -234,7 +234,7 @@ jobs:
           printf 'Selected bootstrap compiler: %s\n' "$REQUESTED_COMPILER_URL"
           printf 'CC=%s\n' "$PWD/ftlc"
 
-      - name: Build compiler stages (shared with release workflow)
+      - name: Build compiler and selected x64 test asset (shared with release workflow)
         id: compiler-build
         if: ${{ inputs.bootstrap_compiler_url == '' }}
         uses: ./.github/actions/build-compiler
