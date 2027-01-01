@@ -594,8 +594,12 @@ jobs:
           compat_log=artifacts/logs/compat.log
           if [[ -f "$compat_log" ]]; then
             compat_ok=$(grep -Ec '^compat: (ok |known limitation confirmed:)' "$compat_log" || true)
-            compat_bad=$(grep -Ec '^compat: (FAIL |expected known limitation .* unexpectedly passed|known limitation .* failed)' "$compat_log" || true)
-            if (( compat_ok + compat_bad == 0 )); then
+            compat_bad=$(grep -Ec '^compat: (FAIL|expected known limitation .* unexpectedly passed|known limitation .* failed|cross-C exception unexpectedly propagated)' "$compat_log" || true)
+            # Some direct output comparisons abort under set -e without emitting
+            # a compat: FAIL marker. Count that aborted assertion once.
+            if [[ "$COMPAT_OUTCOME" == failure && "$compat_bad" -eq 0 ]]; then
+              compat_bad=1
+            elif (( compat_ok + compat_bad == 0 )); then
               if [[ "$COMPAT_OUTCOME" == success ]]; then compat_ok=1
               elif [[ "$COMPAT_OUTCOME" == failure ]]; then compat_bad=1
               fi
