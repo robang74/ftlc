@@ -107,7 +107,7 @@ jobs:
           path: seed
           key: ftlc-${{ env.VERSION }}
           restore-keys: ftlc-
-      - name: Build compiler stages (shared with tests workflow)
+      - name: Build compiler and full release asset set (shared with tests workflow)
         id: compiler-build
         uses: ./.github/actions/build-compiler
         with:
