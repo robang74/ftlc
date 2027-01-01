@@ -1340,6 +1340,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case Op::Phi:
             case Op::Call:
             case Op::Ret: return true;
+            case Op::Ovf: return u->ops[1] == c && u->ops[0] != c && v != INT64_MIN && (add_imm_ok(v) || add_imm_ok(-v));
             case Op::Add:
                 if (u->ops[1] == c && u->ops[0] != c && far_offset(u, v)) return true;
                 [[fallthrough]];
@@ -1453,7 +1454,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                            return is_fcompare(u->op) && u->ops[1] == i && u->ops[0] != i;
                        })))
                     skip_[i->id] = Fold::Remat;
-                else if (is_compare(i->op) && !is_vec_ty(i->ty) && !users.empty() && std::ranges::all_of(users, [&](Inst* u) {
+                else if ((is_compare(i->op) || i->op == Op::Ovf) && !is_vec_ty(i->ty) && !users.empty() && std::ranges::all_of(users, [&](Inst* u) {
                              return u->block == b
                                  && (cond_reader(u, i)
                                      || (users.size() == 1 && counted_by(u, i, b)));
@@ -2295,6 +2296,25 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
         Inst* x = c->ops[0];
         Inst* y = c->ops[1];
+        if (c->op == Op::Ovf) {
+            flags_ = {};
+            if (optimized_)
+                for (const Inst* r : uses_[x->id])
+                    if (r->op == ovf_arith(c->imm) && r->block == c->block && r->ty == x->ty && r->ops[0] == x && r->ops[1] == y)
+                        if (u32 w = setting_flags(r)) return a_.set(def_at_[r->id], w), VS;
+            u32 sf = sf_of(x->ty);
+            bool add = (c->imm & 3) == ovf_add;
+            if (i64 k = y->op != Op::Const ? INT64_MIN : sf ? y->imm : i64(i32(y->imm)); k != INT64_MIN && (add_imm_ok(k) || add_imm_ok(-k))) {
+                u32 rx = Rn(x, S0);
+                add ^= k < 0, k = k < 0 ? -k : k;
+                u32 imm = u32(k >= 4096 ? k >> 12 : k);
+                a_.ins((add ? cmn_imm(sf, rx, imm) : cmp_imm(sf, rx, imm)) | (k >= 4096 ? 1u << 22 : 0));
+                return VS;
+            }
+            u32 rx = R(x, S0), ry = R(y, S1);
+            a_.ins(cmp_reg(sf, rx, ry) ^ (add ? 1u << 30 : 0));
+            return VS;
+        }
         if (is_fcompare(c->op)) {
             u32 d = dbl_of(x->ty);
             bool zero = y->op == Op::FConst && y->fimm == 0;
@@ -2762,7 +2782,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 return v->mem != Ty::None && !v->mem_signed && !is_fp(v->mem) && ty_size(v->mem) < 8 ? all & ((u64{1} << 8 * ty_size(v->mem)) - 1) : all;
             case Op::Syscall:
                 return is_asm(v, AsmOp::AtomicLoad) && (asm_arg(v) & 15) < 8 ? all & ((u64{1} << 8 * (asm_arg(v) & 15)) - 1) : all;
-            default: return is_compare(v->op) ? 1 : all;
+            default: return is_compare(v->op) || v->op == Op::Ovf ? 1 : all;
         }
     }
     template <class Own, class Plain>
@@ -3426,7 +3446,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             if (live(i)) vector(i);
             return;
         }
-        if (is_compare(i->op) || chain_[i->id]) {
+        if (is_compare(i->op) || i->op == Op::Ovf || chain_[i->id]) {
             if (!live(i)) return;
             Cond cc = compare(i);
             u32 d = D(i, S0);
