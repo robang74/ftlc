@@ -243,3 +243,12 @@ The checkpoints below document the earlier integration work. They are not, by th
 3. **Reconcile `dlopen` / `glibc_bridge` at source level:** Finish cross-layer reconciliation (compiler, runtime, ELF, and x64/A64 startup stubs) before runtime testing.
 4. **Run build & validation gates:** Once seams and reconciliation land, execute AArch64 (including QEMU, native-object, freestanding, and call-heavy paths), x64 (AVX/VEX, loops/flags, memo-cache hit/invalidation), and Linux `-fdlopen` (option matrix, TLS/fork/exit order, bidirectional callbacks).
 5. **Decide FTL TS scope:** Make an explicit inclusion/packaging decision for FTL TS.
+
+## 8. Phase 3 Part 3 — Release Warning & AArch64 Build Fixes (2027-01-01)
+
+- **Scope:** Only `devel4` was changed. The vanilla FTLC whole-program cache remains deferred; no `--driver=ftlc` cache work was undertaken.
+- **Unused-function warning suppression (`32b140e`):** `.github/workflows/release.yml` already passed `-Wno-unused-function` to its direct compiler invocations. The warning reappeared in cross-target asset builds because `tools/build-release.sh` maintained its own `flags` array without the option. Added the flag there so x64/AArch64/macOS/Windows/WASI release compiler invocations inherit it. Other warning classes (for example `-Wunused-field`) are intentionally unaffected.
+- **AArch64 `Op::Ovf` code generation (`9f325c9`):** Ported the upstream 0.5.10 A64 support points into the LZCC codegen layout: immediate-operand planning, condition-result folding, result-bit knowledge, and instruction dispatch now include `Op::Ovf`; the compare path emits AArch64 overflow flags (`VS`) for the retained signed add/sub forms and reuses an existing flags-setting arithmetic instruction when safe. The A64 preparation pass already calls `expand_ovf()`; multiplication/unsigned lowering remains governed by that existing normalization path.
+- **Validation boundary:** The failed workflow run `53140984414` completed x64 asset builds and failed during the AArch64 target build in `ConstEval::binop_div_shift`. These commits are source-level corrections only. The workflow has not yet been rerun on the new `devel4` HEAD; no successful AArch64 build or runtime test is claimed.
+- **Next gate:** Run `release.yml` against the current `devel4` HEAD and inspect the first AArch64 result. If it advances past the `Op::Ovf` ICE, continue with any newly exposed diagnostics as separate fixes.
+
