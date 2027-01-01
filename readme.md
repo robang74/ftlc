@@ -6,7 +6,7 @@
 >
 > It is experimental; the licensing split, provenance notes and adoption caveat are recorded in [LICENSE](LICENSE).
 
-The `lzcc` fork was originally developed from [FTLC](https://github.com/rysana-os/ftlc) and published by [Karuro Chari](https://github.com/KaruroChori/lzcc). This repository merges the FTLC and lzcc development lines and is maintained by Roberto A. Foglietta.
+The `lzcc` fork was originally developed from [FTLC](https://github.com/rysana-os/ftlc) and published by [KaruroChori](https://github.com/KaruroChori/lzcc). This repository merges the FTLC and lzcc development lines and is maintained by Roberto A. Foglietta.
 
 When I say fast, I really mean it! We are talking about 10x to 100x of difference compared to GCC/Clang[^1]. Most importantly, the actual performance of the final binary are not total trash. With O3 with both gcc and lzcc, the drop was around 20% average. More precise figures attached to a reproducible pipeline are in the making.  
 
