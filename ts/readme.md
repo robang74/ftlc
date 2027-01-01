@@ -23,7 +23,7 @@ On a machine without FTLC, `curl -fsSL https://ftlc.sh | bash -s -- ts` installs
 ## More
 
 - Docs: [using it](docs/usage.md), with what does not work yet; [benchmarks](docs/benchmarks.md); [building it](docs/build.md)
-- Issues: [rysana.com/ftlc/issues](https://rysana.com/ftlc/issues)
+- Issues: [rysana.com/ftlc/issues](https://github.com/robang74/ftlc/issues)
 
 ## License
 

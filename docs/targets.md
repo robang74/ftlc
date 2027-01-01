@@ -10,6 +10,6 @@
 | WebAssembly (WASI) | experimental; released WASI-hosted compiler module, also built from `src/` | [wasm](targets/wasm.md) |
 
 Each target is its own compiler binary; there is no `-target` option. "Experimental" means it passes FTLC's tests
-but has had little real use: please [report bugs](https://rysana.com/ftlc/issues). The WebAssembly files are
+but has had little real use: please [report bugs](https://github.com/robang74/ftlc/issues). The WebAssembly files are
 FTLC itself as a module, for a WASI engine; a compiler that runs on Linux and writes modules is
 [built from source](build.md).

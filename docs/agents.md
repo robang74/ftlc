@@ -53,5 +53,5 @@ FTLC's own library additions: [library.md](library.md).
 
 ## Reporting a bug
 
-https://rysana.com/ftlc/issues: `ftlc --version`, the command, and the smallest source that shows it.
+https://github.com/robang74/ftlc/issues: `ftlc --version`, the command, and the smallest source that shows it.
 More: https://rysana.com/ftlc/agents

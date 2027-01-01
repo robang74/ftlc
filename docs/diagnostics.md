@@ -71,6 +71,6 @@ Columns count bytes from 1. A command-line error (exit 2) and an internal error 
 - 0: success (warnings allowed).
 - 1: errors in the program (with `-Werror`, warnings too).
 - 2: a wrong command line; nothing was compiled.
-- 4: an internal compiler error: please [report it](https://rysana.com/ftlc/issues).
+- 4: an internal compiler error: please [report it](https://github.com/robang74/ftlc/issues).
 
 `ftlc run` returns the program's own exit code.

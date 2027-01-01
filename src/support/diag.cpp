@@ -796,7 +796,7 @@ void report_worker_fatal() {
 [[noreturn]] static void internal_error(StringView what) {
     diag_drain_held();
     String message = "ftlc: internal compiler error: " + String(what) +
-        "\nThis is a bug in FTLC. Report it: https://rysana.com/ftlc/issues\n";
+        "\nThis is a bug in ftlc/lzcc. Report it: https://github.com/robang74/ftlc/issues\n";
     if constexpr (host_is_experimental)
         message += "experimental: FTLC on " + String(experimental_host_name) +
             " is not yet tested like x86-64 Linux; see https://rysana.com/ftlc\n";

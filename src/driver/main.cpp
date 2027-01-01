@@ -4430,7 +4430,7 @@ static void catch_crashes(const Vec<const char*>& inputs) {
     crash_at = s.size();
     s += ")";
     for (usize k = 0; k < inputs.size(); ++k) s += (k ? ", " : " while compiling "), s += inputs[k];
-    s += "\nThis is a bug in FTLC. Report it: https://rysana.com/ftlc/issues\n";
+    s += "\nThis is a bug in ftlc/lzcc. Report it: https://github.com/robang74/ftlc/issues\n";
     if constexpr (Ftl::host_is_experimental) s += Ftl::experimental_host(false);
     crash_len = min(s.size(), sizeof crash_line);
     std::memcpy(crash_line, s.data(), crash_len);
