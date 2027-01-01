@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate AArch64/x64/IR/preprocessor/lowerer and runtime-prelude source ports (§7.7–7.12, §7.16–7.17, §7.21); (2) continue remaining backend/IR diffs only where direct source inspection confirms missing behavior; (3) reconcile callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and extend eligibility/keying for fn_entries, host imports/exports, and native-object/runtime output if enabled; (5) finish parser/runtime/driver residuals; (6) validate LZCC release workflow fixes (§7.15) without publishing; (7) decide FTL TS packaging; (8) run staged bootstrap, native-object/shared-runtime, ABI, cache, parser and target validation.
+- Review next in dependency order: (1) finish source-level reconciliation of the now-wired Linux glibc bridge (§7.24), including any remaining loader/ELF/ABI/driver mismatches; (2) separate vanilla FTLC whole-program cache reuse from an LZCC cache/key path that accounts for `fn_entries`, host imports/exports and output mode, keeping both compile-time paths maintainable; (3) continue remaining frontend/backend/IR diffs only where direct source inspection confirms missing behavior; (4) shape the post-merge build/link substitution seams so selected functions/runtime/driver implementations turn vanilla FTLC into LZCC without duplicating the compiler core; (5) validate the release workflow without publishing and decide FTL TS packaging; (6) once integration is complete, run staged bootstrap, `-fdlopen` system-library/callback/thread tests, native-object/shared-runtime, ABI, cache, parser and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -1044,17 +1044,17 @@ A direct fetch of both complete branch files confirmed that the relevant upstrea
 **Verification boundary:** fetched both complete branch versions and confirmed the named functions and key conditions by exact source inspection. No special-file runtime test, memory-pass test, parallel graph stress test, or build was run.
 
 
-### 7.20 Linux glibc bridge / dlopen runtime — infrastructure present, feature gate intentionally disabled (2027-01-01)
+### 7.20 Linux glibc bridge / dlopen runtime — initial infrastructure audit (superseded by §7.24)
 
 A direct comparison of current `devel4` and upstream `master` confirms that the bridge is not a missing file-port:
 
 - `src/rt/runtime/dlopen.c`, `src/rt/runtime/glibc_bridge.c`, and `src/os/linux/glibc_bridge.h` are byte-identical to upstream v0.5.10.
 - `src/os/linux/elf.cpp` already contains the `GlibcBridge` segment/thread-pointer integration, dynamic ELF metadata writer, and A64 literal relocation handling. The file is much larger in LZCC because it also handles native objects, legacy/static output variants, richer section/symbol metadata, and LZCC image/link modes; do not replace it with upstream's smaller writer.
-- `src/targets.h` sets `target_has_dlopen = false`. The driver recognizes `-fdlopen` but rejects it for this target at option validation, and disallows mixing it with `--native-object`.
-- `src/rt/runtime/order.txt` deliberately omits `dlopen.c` and `glibc_bridge.c`, even though the source files are present. The normal LZCC runtime therefore does not link the bridge entry points.
+- At this audit snapshot, `src/targets.h` set `target_has_dlopen = false`; the driver recognized `-fdlopen` but rejected it for Linux and disallowed mixing it with `--native-object`. This was the pre-integration state, not the current branch status.
+- At this audit snapshot, `src/rt/runtime/order.txt` omitted `dlopen.c` and `glibc_bridge.c`. Those files were present but not yet part of the composed runtime.
 - LZCC's dynamic-loading path has additional mode/driver and ABI dependencies; its executable writer can construct dynamic output, but that is not sufficient to make the glibc bridge callable from the compiled program.
 
-**Decision:** keep `target_has_dlopen` disabled during this integration. Do not enable it or add the two runtime files to the default order as a narrow patch. A safe activation requires one end-to-end feature group: frontend/IR callback and host-entry metadata, function-entry layout, AArch64/x64 bridge call ABI, Linux ELF dynamic sections and symbol/relocation behavior, runtime order and startup/exit/thread hooks, driver option constraints, and explicit tests for system-loader and LZCC native-object/shared-runtime combinations. The upstream `Module::callbacks` model is absent in LZCC; `host_imports`, `host_exports`, and `fn_entries` are the corresponding fork surfaces and must be reconciled, not ignored.
+**Historical decision at this point:** do not enable the bridge until the frontend/IR callback and host-entry metadata, function-entry layout, AArch64/x64 call ABI, Linux ELF dynamic sections and symbol/relocation behavior, runtime order, startup/exit/thread hooks, and driver constraints are integrated together. The subsequent work recorded in §7.24 carries out that source integration using LZCC's existing raw callback/function-slot machinery rather than adding upstream's `Module::callbacks` representation. Tests remain pending.
 
 **Verification boundary:** fetched both complete branch copies of the three bridge files and the current `targets.h`, `order.txt`, `main.cpp`, and `elf.cpp`; confirmed the byte identities, disabled target flag, driver rejection, runtime omission, and ELF writer bridge path. No `-fdlopen` build or system-library runtime test was run.
 
@@ -1098,3 +1098,38 @@ A second, narrower pass checked the exact upstream runtime declarations against 
 **Correction to the preliminary runtime scope note:** the wide-memory macro and `__ftl_find_u64` declaration were described as candidates for attention before direct current-file inspection. Both are already present, and no new change was made to either file. The same applies to the AArch64 string fast paths.
 
 **Verification boundary:** re-fetched the named runtime/prelude files from `devel4` and inspected the exact macro, helper declaration, string routine and symbolic exception definitions. This is source inspection only; no runtime build, allocator stress test, va_arg ABI test, FP exception test or AArch64 execution has been run.
+
+### 7.24 Linux `-fdlopen` bridge — compiler, runtime, ELF and backend path wired (2027-01-01)
+
+This section supersedes the earlier disabled-gate snapshot in §7.20. The user has clarified that dynamic loading is central to LZCC's value, so the bridge is now the selected Linux `-fdlopen` implementation, not a feature to leave disabled.
+
+**Integration commits on `devel4`:**
+- `0e091687275dddd8316603f2b3e5761cd938fded` — target loader capabilities: Linux selects the glibc bridge; macOS/Windows retain their native library-loader path.
+- `e8d105f4a5635fdf06bfaadcdeacbda3f600f13a` — raw function-pointer classification includes bridge mode.
+- `070fb42eda8d9dd033024800a1ea151fff9052e8` — driver maps Linux `-fdlopen` to `glibc_bridge` while keeping the legacy `dynamic_loading` path distinct.
+- `faee20b9fa8167896b1478a577387fce4a181e27` — legacy x64 `__ftl_dl_call` / `__ftl_dl_entry` specializations are gated only by the legacy loader mode.
+- `77408d8eeef73b14b9f31f10d55a75bfacfe6ca7` and `9708619b731b3e1751d0fbf3a226db7791708c7f` — remove duplicate unsupported `dlopen` stubs and compose `dlopen.c` plus Linux-only `glibc_bridge.c` into the runtime.
+- `7457fa0ce1091afa4e4aa67dc10e3ff10ed68564` — frontend bridge query, callback builtin, and runtime bridge-hook dispatch.
+- `98027de1104b3e0a84f947211ccf9fa23f9b1464` — use LZCC's raw callback thunk/function-slot path for bridge callbacks, prepare before exposing the callback, enter bridge thread/TLS state on callback entry, and reject unsupported foreign callback IDs.
+- `450394745607f2621fafb45e7f3e9f6817e787cb`, `85ed1b41834a51abd38d8f7b6835458a02e666d5`, and `334e619029452135c7e80388b9833498dec274d7` — Linux thread exit/create/release/fork, pthread self/stack/tid queries, and process exit now delegate to bridge runtime hooks when bridge mode is active.
+- `b64bb6e1c4df1cbce3c09e689d90ac35e31b3ab2` and `e6bb2d833bce223c4ca4adf63c5d532d3b81eca8` — x86-64 and AArch64 bridge call/entry/main-entry/start-main stubs plus startup handoff.
+
+**Current path selection:**
+- Linux `-fdlopen` sets `glibc_bridge = true` and `dynamic_loading = false`. Native platform library loading on non-Linux targets retains `dynamic_loading`.
+- `target_has_dlopen` is now true for Linux bridge targets and for the macOS/Windows native loader targets. The old loader and the bridge remain separate implementation modes; the x64 legacy loader stubs continue to use only `dynamic_loading`.
+- `dlopen.c` on Linux dispatches `dlopen`, `dlsym`, `dlclose`, `dlerror`, and `dladdr` to the new bridge wrappers when `__builtin_ftl_glibc_bridge()` is true. Runtime composition includes the bridge files.
+- Frontend bridge builtins map runtime requests to the existing bridge functions. The LZCC callback path does not import upstream's `Module::callbacks` map: it uses the fork's function IDs, `fp_to_raw_helper()`, `raw_callback_thunk()`, relocation-backed raw slots, and `host_imports` / `host_exports` model.
+- Linux thread lifecycle and pthread queries call bridge helpers for foreign-thread entry, bridge-owned stack/thread handles, and fork; ordinary LZCC and native-object paths remain separate.
+- Both machine backends emit the bridge trampolines. Startup preserves the loader-supplied finalizer parameter, avoids replacing glibc's thread pointer with the LZCC TCB, and calls the runtime's `__ftl_glibc_bridge_start`. The AArch64 path also expands its TLS bound for the bridge-owned layout.
+- The existing Linux ELF writer already emits the bridge interpreter, dynamic section, TLS segment and bridge data/relocation records when `glibc_bridge` is active. It was retained rather than replaced by the smaller upstream ELF writer.
+
+**LZCC-specific behavior retained:** separate legacy `dynamic_loading`, native-object / external-runtime paths, raw function-slot relocations, function-ID mapping, callback thunks, C/C++ ABI handling, environment setup, CPU feature gate, freestanding early return, x64/A64 relocation machinery, and ELF symbol/section handling. The integration avoids making upstream's callback map a prerequisite for the LZCC compiler.
+
+**Current status:** the bridge source path is wired through target selection, driver, runtime, frontend callback conversion, Linux thread/process hooks, both backends and the existing ELF writer. This is a source-integration milestone, not a verified working release. No compiler build, `-fdlopen` run, real glibc shared-library load, system callback, foreign thread, fork, or AArch64 execution is claimed yet.
+
+**Remaining source review before moving to broad testing:**
+1. Reconcile all `-fdlopen` option conflicts/diagnostics and ensure `--native-object`, freestanding, runtime-object and external-runtime modes are rejected or dispatched intentionally.
+2. Check bridge runtime startup/exit/finalizer ownership, TLS setup, callback entry/exit, thread cleanup, fork, error handling and dlsym symbol set against the compiler-generated stubs.
+3. Ensure the callback conversion path covers all LZCC-supported pointer-to-function contexts, including nested function pointers and callback-taking system APIs, while preserving ABI limits and the existing diagnostic path for unsupported signatures.
+4. Review x64/A64 image startup and ELF conditions together; confirm Linux only and preserve non-Linux native loader behavior.
+5. Keep whole-program cache paths separated by FTLC/LZCC personality as detailed in the next integration phase; do not make vanilla FTLC depend on LZCC-only module state.
