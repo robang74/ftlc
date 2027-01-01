@@ -581,7 +581,7 @@ jobs:
             cd artifacts/packages
             files=(./*.tar.gz)
             if [[ -f "./${PACKAGE_BASE}" ]]; then files+=("./${PACKAGE_BASE}"); fi
-            ((${#files[@]} > 0))
+            (( ${#files[@]} > 0 ))
             sha256sum "${files[@]}" > checksums.txt
             sha256sum -c checksums.txt
           )
@@ -679,7 +679,7 @@ jobs:
             shopt -s nullglob
             files=(./*.tar.gz)
             if [[ -f "./${PACKAGE_BASE}" ]]; then files+=("./${PACKAGE_BASE}"); fi
-            ((${#files[@]} > 0))
+            (( ${#files[@]} > 0 ))
             sha256sum "${files[@]}" > checksums.txt
             sha256sum -c checksums.txt
           )
