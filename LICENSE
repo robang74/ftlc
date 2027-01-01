@@ -1,4 +1,7 @@
 lzcc licensing
+--------------
+
+Copyright (c) 2026, Roberto A. Foglietta <roberto.foglietta@gmail.com>
 
 lzcc is a fork of FTLC. Code inherited from upstream FTLC is licensed under
 the MIT License below, Copyright (c) 2026 Rysana, Inc.
@@ -16,15 +19,16 @@ Files that contain both inherited FTLC code and lzcc fork additions remain
 available under the MIT License for the inherited code, with the fork
 additions licensed under LGPL-3.0-or-later.
 
-
-
 Project lineage and fork attribution
 ------------------------------------
 
-The `lzcc` line in this merged project descends from the fork published
-by KaruroChori at https://github.com/KaruroChori/lzcc. That project is itself
-based on upstream FTLC. Its licensing follows the same split described here:
-code inherited from FTLC remains under the MIT License, while additions and
+The `lzcc` fork was originally developed from FTLC and published by KaruroChori
+at https://github.com/KaruroChori/lzcc. The present `ftlc` repository
+and release line is a merged development fork combining FTLC and `lzcc`,
+integrated and maintained by Roberto A. Foglietta.
+
+The `lzcc` licensing split follows the model stated below: code inherited
+from upstream FTLC remains under its MIT License, while additions and
 modifications made in the `lzcc` fork are licensed under LGPL-3.0-or-later,
 unless a source-file header says otherwise.
 
@@ -47,11 +51,13 @@ Evaluation and adoption disclaimer
 
 The project-level licensing caveat and adoption disclaimer is also published
 at https://github.com/robang74/ftlc#evaluation. The text is reproduced here
-so that binary releases carrying this LICENSE retain the same context:
+so that binary releases carrying this LICENSE retain the same context.
 
-As stated by a partial tiny but focused adversarial codebase analysis (which
-the report available here
-https://github.com/robang74/ftlc/blob/devel4/LICENSES/adversarial-codebase-check-p1.md),
+As stated by a partial tiny but focused adversarial codebase analysis which the
+report available at https://github.com/robang74/ftlc/blob/devel4/LICENSES/
+
+- adversarial-codebase-check-p1.md
+
 the above licensing terms and inventory is **incomplete**, at least. Note that
 such analysis, despite adopting forensic principle as the primary strategy
 of investigation, has not been conducted with tools that can be fully trusted
@@ -87,9 +93,8 @@ Intel's `cc`) needs, in order to match the modern need-for-speed demands, to
 be revisited, reworked and potentially refactored, at least. Which isn't a
 negligible contribution from an Open-Source ecosystem evolution perspective.
 
-
---------------------------------------------------------------------------------
 Upstream FTLC: MIT License
+--------------------------
 
 MIT License
 
@@ -117,8 +122,8 @@ Runtime exception: programs compiled by FTLC, including the parts of its
 runtime and library that end up in them, carry no notice or other condition
 of this license.
 
---------------------------------------------------------------------------------
 Third-party code in FTLC
+------------------------
 
 FTLC's runtime contains code taken from the projects below, under the licenses
 named.
@@ -136,3 +141,4 @@ named.
    Used for: exp, exp2, exp10, log, log2, pow, expf, exp2f, logf, log2f, powf,
    sinf, cosf, sincosf (src/rt/runtime/math_exp_log.c, math_float.c, math.c,
    changed).
+
