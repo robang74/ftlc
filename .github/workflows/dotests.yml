@@ -774,8 +774,8 @@ jobs:
           - Tested compiler: \`${PACKAGE_BASE}\`
           - Architecture: \`x86_64-linux\`
           - Bootstrap compiler: \`${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}\`
-          - Stage 1/2/3 outcomes: `${STAGE_SUMMARY}`
-          - tests suite: `${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})`
+          - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
+          - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
 
           The standalone asset is the tested stage-2 compiler, required to match
           stage 3 byte-for-byte. The release intentionally does not duplicate
@@ -882,7 +882,7 @@ jobs:
             echo "result=failure" >> "$GITHUB_OUTPUT"
             exit 1
           fi
-          echo "All build and test stages completed successfully."
+          echo "Compiler stages succeeded and the aggregate EXPECTED_OK test threshold was met."
           echo "result=success" >> "$GITHUB_OUTPUT"
 
       - name: Save private draft release or publish when explicitly requested
