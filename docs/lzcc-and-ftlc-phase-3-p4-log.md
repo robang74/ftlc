@@ -372,11 +372,11 @@ A recursive Git-tree comparison of the captured branch heads found:
   - `Makefile` and `.github/workflows/dotests.yml`: corrected the runner path from the parent-relative `tests/jit/check.sh` to `tests/tests/jit/check.sh`. The pinned `tests` submodule contains `tests/jit/check.sh`, so the parent checkout path includes both `tests/` components.
 - **Selective original-author correctness backport:** commit `8c967e697a2a2f419461e578f0482ced370d7755`, based on original-author commit `86f21bdf9b` (“Fix parallel lowering arena double free”).
   - `src/ir/lower.cpp`: the losing parallel-lowering path now calls `arena().destroy(irf)`; the previous `std::destroy_at(irf)` ran the destructor but did not release the arena allocation. The `Arena::destroy` API exists in this branch.
-  - `src/front/preprocess.cpp`: worker string copying is bounded at the captured `strings_at) limit, matching the resized destination vector; the `lines_from`/`strings_at` snapshot is now taken after work ordering is calculated.
+  - `src/front/preprocess.cpp`: worker string copying is bounded at the captured `strings_at` limit, matching the resized destination vector; the `lines_from`/`strings_at` snapshot is now taken after work ordering is calculated.
   - These are targeted correctness changes, not additional functionality.
 - **Branch relation snapshot (GitHub compare/tree data):**
   - Common base: `b4d0130073301882fcef1bbd54048f210fa94761`.
-  - `devel5`: 366 commits ahead of the base; `lzcc`: 81 commits ahead. The branches are diverged, not a linear fast-forward.
+  - At comparison commit `3144813839cbd1e2861ec4f54dbc002ba00002fc`, `devel5` was 368 commits ahead of the base and `lzcc` was 81 commits ahead. The branches are diverged, not a linear fast-forward.
   - Current recursive-tree comparison: 207 paths exist only on `devel5`, none exist only on `lzcc`, and 83 shared paths have different blobs. The 207 devel5-only paths are mostly the `ts/` distribution (189 paths) plus the branch's build/test workflows, Makefile, checksums, docs/logs, and JIT smoke-test support. Preserve these additions.
   - Of the 83 differing paths, 7 devel5 blobs match `master`, 3 lzcc blobs match `master`, and 73 match neither. This is a content-hash inventory only; it does not determine which implementation is semantically better.
 - **Original-branch improvements already confirmed in devel5 during spot checks:**
@@ -385,11 +385,12 @@ A recursive Git-tree comparison of the captured branch heads found:
   - The x86-64 PIC switch clobber and stack-only argument-register accounting fixes are present in `src/arch/x64/codegen.cpp`.
   - The SoftFail exception-based parser path and C-ABI callback-struct rewriting are present in both branches (the containing files still have other differences).
   - `src/arch/wasm/codegen.cpp` is identical between branches; `src/ir/vectorize.cpp` on devel5 matches `master`.
+  - `src/os/linux/native.h` differs only in redundant `u8(...)` casts around `ELF64_ST_INFO` initializers; the native function-symbol lookup/relocation structure is otherwise shared in this file.
 - **Alignment plan — selective, behavior-led sync (no wholesale merge):**
   1. Finish the correctness review of the 83 differing shared paths; maintain a per-change disposition: **retain devel5**, **port lzcc**, **reconcile**, or **do not port**, with the reason and affected behavior recorded.
-  2. Prioritize memory/concurrency and runtime correctness (`src/ir`, `src/front/preprocess.cpp`, `src/rt`, allocator/thread paths); verify whether additional fixes from the original external-correctness-suite work (`aa3ac70b48)) are present or need selective backport.
+  2. Prioritize memory/concurrency and runtime correctness (`src/ir`, `src/front/preprocess.cpp`, `src/rt`, allocator/thread paths); verify whether additional fixes from the original external-correctness-suite work (`aa3ac70b48) are present or need selective backport.
   3. Audit ABI/API and driver boundaries (`include/lzcc/*`, `src/api/*`, `src/driver/*`), preserving the devel5 size-safe additive v3 API and unchanged v2 contract rather than copying any incompatible request-structure changes.
-  4. Audit backend and target correctness (`src/arch/*`, `src/backend/*`, `src/os/*`, `src/ir/*)), then runtime/platform and plugin behavior; retain improvements already shared and port only changes whose dependencies and behavior are understood.
+  4. Audit backend and target correctness (`src/arch/*`, `src/backend/*`, `src/os/*`, `src/ir/*), then runtime/platform and plugin behavior; retain improvements already shared and port only changes whose dependencies and behavior are understood.
   5. Reconcile release workflow, packaging, licenses, and documentation separately. Keep the devel5 TypeScript distribution and project-specific build/test infrastructure.
   6. Only after the source-alignment inventory is complete, perform a clean stage-1 bootstrap build, then the no-cache test suite and architecture-specific runtime/JIT checks. Do not treat test-wiring changes as evidence of test readiness.
 - **Validation state:** the source fixes above are confirmed by fresh branch fetches. GitHub returned no workflow runs and no commit statuses for commits `a255e2b` and `8c967e6`; no local build, stage-1 rerun, or test suite has been executed. The static-link `dlopen` warning remains a separate warning and was not addressed. No build/test success is claimed.
