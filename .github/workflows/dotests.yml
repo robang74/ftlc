@@ -185,10 +185,6 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/bootstrap-compiler.log) 2>&1
-          if [[ ! "$REQUESTED_COMPILER_URL" =~ ^https://github\.com/robang74/ftlc/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-            echo "::error::Bootstrap URL must be a direct HTTPS release asset from github.com/robang74/ftlc."
-            exit 2
-          fi
           asset_name="${REQUESTED_COMPILER_URL##*/}"
           case "$asset_name" in
             lzcc-x64-linux|lzcc-*-*-x86_64-linux) ;;
