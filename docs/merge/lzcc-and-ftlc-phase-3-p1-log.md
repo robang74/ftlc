@@ -1092,7 +1092,7 @@ A second, narrower pass checked the exact upstream runtime declarations against 
 - `src/rt/runtime/malloc.c` already declares the AArch64 `__ftl_find_u64` helper. Its different allocator/free strategy is intentional LZCC behavior; do not replace the deferred-free implementation with the upstream allocator as a side effect of this merge.
 - `src/rt/arch/a64.c` already contains the AArch64 fast string/memory routines. The NEON string search/equality routines previously thought to be outstanding are carried in the current branch.
 - `src/rt/runtime/math.c` retains the LZCC symbolic `__FTL_FE_INVALID` exception code instead of an upstream literal. Keep the symbolic definition so target-specific floating-point exception encoding stays centralized.
-- `src/rt/runtime/posix_more.c`, `stdio_out.c`, `threads.c`, `order.txt`, and `src/rt/os/linux.c` include differences tied to the intentionally disabled `dlopen`/glibc-bridge feature. These are not generic runtime deletions to copy: retain unsupported stubs and omit bridge-only startup/exit/thread integration until the complete feature group in §7.20 is designed and tested.
+- Before §7.24, `posix_more.c`, `stdio_out.c`, `threads.c`, `order.txt`, and `src/rt/os/linux.c` lacked the complete bridge wiring. §7.24 now records the source integration: runtime composition, Linux exit/thread/fork hooks and bridge dispatch are in place. Do not reinstate the old unsupported stubs; the new path still requires compiler and runtime validation.
 - The only confirmed missing runtime-prelude behavior from this comparison was the contiguous iterator integral-offset overload set ported in §7.21.
 
 **Correction to the preliminary runtime scope note:** the wide-memory macro and `__ftl_find_u64` declaration were described as candidates for attention before direct current-file inspection. Both are already present, and no new change was made to either file. The same applies to the AArch64 string fast paths.
@@ -1133,3 +1133,27 @@ This section supersedes the earlier disabled-gate snapshot in §7.20. The user h
 3. Ensure the callback conversion path covers all LZCC-supported pointer-to-function contexts, including nested function pointers and callback-taking system APIs, while preserving ABI limits and the existing diagnostic path for unsupported signatures.
 4. Review x64/A64 image startup and ELF conditions together; confirm Linux only and preserve non-Linux native loader behavior.
 5. Keep whole-program cache paths separated by FTLC/LZCC personality as detailed in the next integration phase; do not make vanilla FTLC depend on LZCC-only module state.
+### 7.25 Cache/personality separation and FTLC→LZCC build seam — checkpoint (2027-01-01)
+
+**Commits on `devel4`:**
+- `f311f6218418f076e1fc132daca378479121406d` — introduce explicit `Ftl::lzcc_build_mode` personality state.
+- `99d2543bf85e4a7e88a8166c163b818f7ccee21e` — set that state for `--driver=cc`, an `lzcc` invocation and the internal `LZCC_BACKEND` compiler subprocess; `--driver=ftlc` remains vanilla.
+
+**What the source audit established:**
+- `BuildCache` already provides result caching and program-image storage primitives (`lookup_program()`, `store()` with an optional program key, plus function-code packs).
+- Upstream `master` has `IR::module_key()` in `src/ir/pipeline.cpp` and calls it from the compile pipeline. That module key rejects open modules with host imports/exports and has no knowledge of LZCC's `fn_entries` representation.
+- Current `devel4` does not contain `IR::module_key()` or the whole-program reuse gate. LZCC adds `host_imports`, `host_exports`, `fn_ids`, `fn_entries`, native-object/PIC/external-runtime modes, glibc bridge mode and legacy loader mode. Reusing the vanilla key unchanged would be incomplete.
+- The explicit personality flag is preparatory plumbing only: no module key, program lookup/reuse, or personality-specific cache namespace is implemented yet. Do not describe whole-program cache reuse as active in either personality.
+
+**Required design:**
+- Vanilla FTLC should retain the upstream whole-program cache algorithm and its conservative eligibility rules.
+- LZCC should have a separate key/eligibility path. At minimum it must account for host import/export identity and names, `fn_ids`, every `fn_entries` slot including null slots and function identity, plus output personality/mode (normal executable, native object, PIC/shared, external runtime, module/runtime object, glibc bridge and legacy dynamic loading as applicable). Function-code cache reuse and whole-program executable reuse must have independently safe keys.
+- Cache data must not cross-hit between FTLC and LZCC personalities. Prefer a versioned personality namespace/key salt rather than relying on command-line spelling alone, and preserve the ability to reuse neutral function code only when its key proves the ABI and lowering context equivalent.
+
+**Target build/link architecture:**
+- Keep one smoothly merged FTLC source tree and common compiler/IR/backend core.
+- Make vanilla FTLC the default implementation set. LZCC should be assembled as a thin personality layer that substitutes selected driver, runtime, ABI/lowering, target-output and policy functions/objects at build/link time, rather than maintaining a second compiler core or scattering `if (lzcc)` branches throughout generic code.
+- Expose narrow, explicit substitution seams (stable function/object boundaries and shared contracts). The build composition should make the selected implementation set obvious; avoid duplicate symbol ambiguity or link-order-dependent accidental overrides.
+- The GCC-like LZCC driver remains a front-end/use-case layer over the common compiler, not a reason to fork the vanilla FTLC program-cache and output architecture.
+
+**Next work:** implement vanilla `module_key()` and the upstream driver reuse gate first, then add a separate LZCC module key and mode-aware eligibility. Only after those paths compile should the build/link substitution seams be factored. No cache tests or compiler build have been run in this checkpoint.
