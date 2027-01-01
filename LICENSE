@@ -9,7 +9,8 @@ LGPL-3.0-or-later), unless a file's header says otherwise. This includes
 files carrying the LGPL-3.0-or-later SPDX identifier and additions to files
 whose headers name the fork's authors. The LGPL text and the GPL v3 text it
 incorporates are in LICENSES/LGPL-3.0-or-later.txt and
-LICENSES/GPL-3.0-or-later.txt.
+LICENSES/GPL-3.0-or-later.txt. Both texts are also attached as separate
+assets to normal releases and to `dotests` releases.
 
 Files that contain both inherited FTLC code and lzcc fork additions remain
 available under the MIT License for the inherited code, with the fork
