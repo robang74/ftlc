@@ -85,7 +85,7 @@ check-test-submodule:
 	actual=$$(git -C tests rev-parse HEAD)
 	printf 'Expected tests commit: %s\nChecked out tests commit: %s\n' "$$expected" "$$actual"
 	test "$$actual" = "$$expected"
-	for f in tests/tests/run.sh tests/tests/driver.sh tests/tests/compat/check.sh tests/tests/cpp_object/check.sh tests/tests/daemon/check.sh tests/jit/check.sh tools/jit-api-check.sh tools/jit-api-smoke.cpp; do
+	for f in tests/tests/run.sh tests/tests/driver.sh tests/tests/compat/check.sh tests/tests/cpp_object/check.sh tests/tests/daemon/check.sh tests/tests/jit/check.sh tools/jit-api-check.sh tools/jit-api-smoke.cpp; do
 		test -f "$$f" || { echo "error: missing test runner: $$f" >&2; exit 2; }
 	done
 
@@ -209,7 +209,7 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3
 	else
 		echo failure >"$(TESTS_META)/daemon-status.txt"
 	fi
-	if bash tests/jit/check.sh "$(abspath $(BUILD_DIR)/ftlc)" "$(CURDIR)" >"$(TESTS_LOGS)/jit.log" 2>&1; then
+	if bash tests/tests/jit/check.sh "$(abspath $(BUILD_DIR)/ftlc)" "$(CURDIR)" >"$(TESTS_LOGS)/jit.log" 2>&1; then
 		echo success >"$(TESTS_META)/jit-status.txt"
 	else
 		echo failure >"$(TESTS_META)/jit-status.txt"

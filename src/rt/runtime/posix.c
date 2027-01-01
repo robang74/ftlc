@@ -1217,11 +1217,7 @@ long sysconf(int name) {
       return 4 * m > SIGSTKSZ ? 4 * m : SIGSTKSZ;
     }
     case 2: return 100;
-#if defined(__aarch64__) && defined(__linux__)
-    case 75: return 131072;
-#else
-    case 75: return 16384;
-#endif
+    /* _SC_THREAD_STACK_MIN is handled below through PTHREAD_STACK_MIN. */
     case 4: {
       unsigned long l[2];
       return __builtin_syscall(__FTL_NR_getrlimit, 7, (long)l) == 0 ? (long)l[0] : 256;

@@ -513,7 +513,7 @@ struct JitLoader {
                 if (type == jit_r_none) continue;
                 if (type >= jit_r_tls_first && type <= jit_r_tls_last)
                     return fail("JIT modules with thread-local storage are not supported yet");
-                usize width = type == jit_r_64 || type == jit_r_pc64 ? 8 : type == jit_r_32 || type == jit_r_32s ? 4 : 4;
+                usize width = (type == jit_r_64 || type == jit_r_pc64) ? 8 : 4;
                 if (r.r_offset > target.sh_size || width > target.sh_size - r.r_offset)
                     return fail("ELF relocation offset is out of bounds");
                 u8* at = reinterpret_cast<u8*>(target_base + usize(r.r_offset));

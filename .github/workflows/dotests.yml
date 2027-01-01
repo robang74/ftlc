@@ -152,7 +152,7 @@ jobs:
             tests/tests/compat/check.sh \
             tests/tests/cpp_object/check.sh \
             tests/tests/daemon/check.sh \
-            tests/jit/check.sh \
+            tests/tests/jit/check.sh \
             tools/jit-api-check.sh \
             tools/jit-api-smoke.cpp
           do
@@ -385,7 +385,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/jit.log) 2>&1
-          bash tests/jit/check.sh "$TEST_COMPILER" "$PWD"
+          bash tests/tests/jit/check.sh "$TEST_COMPILER" "$PWD"
           bash tools/jit-api-check.sh "$TEST_COMPILER" "$PWD"
 
       - name: Count passed and total test cases
