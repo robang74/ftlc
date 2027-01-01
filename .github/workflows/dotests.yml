@@ -41,6 +41,7 @@ jobs:
       FTLC_CACHE_DIR: ${{ github.workspace }}/.cache/ftlc
       FTLC_CACHE_SIZE: "1G"
       BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
+      CC: seed/ftlc
       BOOTSTRAP_COMPILER_PATH: seed/ftlc
       BOOTSTRAP_COMPILER_SOURCE: cached seed or GCC 14 fallback
 
@@ -196,8 +197,8 @@ jobs:
               ;;
           esac
           mkdir -p seed
-          # Keep basename "lzcc": this driver uses argv[0] to select its mode.
-          candidate=seed/lzcc
+          # Use the ftlc driver personality for bootstrapping the merged source.
+          candidate=ftlc
           rm -f "$candidate"
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
             --proto '=https' --proto-redir '=https' --tlsv1.2 "$REQUESTED_COMPILER_URL" -o "$candidate"
@@ -220,7 +221,8 @@ jobs:
           fi
           printf '%s\n' "$version_output"
           {
-            echo "BOOTSTRAP_COMPILER_PATH=seed/lzcc"
+            echo "CC=$PWD/ftlc"
+            echo "BOOTSTRAP_COMPILER_PATH=$PWD/ftlc"
             echo "BOOTSTRAP_COMPILER_SOURCE=$REQUESTED_COMPILER_URL"
           } >> "$GITHUB_ENV"
           {
@@ -228,6 +230,7 @@ jobs:
             echo "asset=$asset_name"
           } >> "$GITHUB_OUTPUT"
           printf 'Selected bootstrap compiler: %s\n' "$REQUESTED_COMPILER_URL"
+          printf 'CC=%s\n' "$PWD/ftlc"
 
       - name: Build host tools and generated sources
         id: host-tools
@@ -241,7 +244,8 @@ jobs:
 
           # Prefer the last successful stage-2 compiler; use GCC only if the
           # cache is absent or the cached compiler cannot build the current tree.
-          if test -x "$BOOTSTRAP_COMPILER_PATH" && "$BOOTSTRAP_COMPILER_PATH" -std=c++23 -O3 "${warn_flags[@]}" \
+          printf 'Host-tool compiler CC=%s\n' "$CC"
+          if test -x "$CC" && "$CC" -std=c++23 -O3 "${warn_flags[@]}" \
               src/tools/mkembed.cpp -o build/mkembed.new; then
             :
           elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
@@ -257,7 +261,7 @@ jobs:
           test -s build/gen/runtime_embed.cpp
           test -s build/gen/ftlc_src_digest.h
 
-          if test -x "$BOOTSTRAP_COMPILER_PATH" && "$BOOTSTRAP_COMPILER_PATH" -std=c++23 -O3 "${warn_flags[@]}" \
+          if test -x "$CC" && "$CC" -std=c++23 -O3 "${warn_flags[@]}" \
               -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; then
             :
           elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
@@ -293,7 +297,8 @@ jobs:
           test -s build/gen/libimage.bin
           test -s build/gen/libimage_embed.cpp
           test -s build/gen/libimage_embed_literal.inc
-          if test -x "$BOOTSTRAP_COMPILER_PATH" && "$BOOTSTRAP_COMPILER_PATH" "${flags[@]}" "${warn_flags[@]}" \
+          printf 'Stage-1 compiler CC=%s\n' "$CC"
+          if test -x "$CC" && "$CC" "${flags[@]}" "${warn_flags[@]}" \
               -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; then
             :
           elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
