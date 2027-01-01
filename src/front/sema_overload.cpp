@@ -4099,7 +4099,8 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
     if (u32 n = q.empty() ? 0 : interner().intern(q.substr(q.rfind(':') + 1)); n && n < table_.size())
         for (usize i = 0; i < table_[n].size(); ++i)
             if (const Entry& o = table_[n][i]; o.depth == 0 && (!o.rt || user_in(o)) && o.ns != ens
-                && (named_eff(o.ns) == named_eff(ens) || contains(nominated, o.ns))) {
+                && (named_eff(o.ns) == named_eff(ens) || contains(nominated, o.ns)
+                    || (e->ns != ens && o.ns != e->ns && named_eff(o.ns) == named_eff(e->ns)))) {
                 if (o.kind == EntryKind::Func && !explicit_args)
                     append_chain(cands, static_cast<Func*>(o.p), [](const Func*) { return true; });
                 if (o.kind == EntryKind::Template) add_template_cands(static_cast<TemplateDef*>(o.p), args, explicit_args, cands);
