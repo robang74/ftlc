@@ -21,9 +21,9 @@ on:
         type: boolean
 
 # Aggregate pass floor. Increase this as LZCC gains passing regression coverage.
-# Initial baseline: 13 language + 6 driver + 2 daemon cases.
+# Initial baseline: 414 existing cases; the JIT integration composite adds one required case.
 env:
-  EXPECTED_OK: "414"
+  EXPECTED_OK: "415"
 
 permissions:
   contents: read
@@ -151,7 +151,10 @@ jobs:
             tests/tests/driver.sh \
             tests/tests/compat/check.sh \
             tests/tests/cpp_object/check.sh \
-            tests/tests/daemon/check.sh
+            tests/tests/daemon/check.sh \\
+            tests/jit/check.sh \\
+            tools/jit-api-check.sh \\
+            tools/jit-api-smoke.cpp
           do
             if [[ ! -f "$path" ]]; then
               echo "Missing required test runner: $path"
@@ -371,6 +374,20 @@ jobs:
           exec > >(tee -a artifacts/logs/daemon.log) 2>&1
           bash tests/tests/daemon/check.sh "$TEST_COMPILER"
 
+
+      - name: In-memory raw-function and native JIT module tests
+        id: test-jit
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
+        continue-on-error: true
+        shell: bash
+        env:
+          FTLC_NOCACHE: "1"
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/jit.log) 2>&1
+          bash tests/jit/check.sh "$TEST_COMPILER" "$PWD"
+          bash tools/jit-api-check.sh "$TEST_COMPILER" "$PWD"
+
       - name: Count passed and total test cases
         id: test-counts
         if: always()
@@ -384,6 +401,7 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
+          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
@@ -478,6 +496,12 @@ jobs:
             add_counts 1 1
           fi
 
+          # JIT raw-function + native-module checks form one composite integration case.
+          case "$JIT_OUTCOME" in
+            success) add_counts 1 1 ;;
+            failure) add_counts 0 1 ;;
+          esac
+
           expected_ok=${EXPECTED_OK:-NA}
           stage_outcome() {
             case "$1" in
@@ -533,6 +557,7 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
+          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs artifacts/packages artifacts/meta
@@ -660,6 +685,7 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
+          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           BUILD_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
@@ -678,6 +704,7 @@ jobs:
             "C++ object|${CPP_OBJECT_OUTCOME}|artifacts/logs/cpp-object.log"
             "glibc dlopen|${DLOPEN_OUTCOME}|artifacts/logs/dlopen.log"
             "Daemon|${DAEMON_OUTCOME}|artifacts/logs/daemon.log"
+            "JIT raw-function/native-module|${JIT_OUTCOME}|artifacts/logs/jit.log"
             "Compiler build|${BUILD_OUTCOME}|artifacts/logs/stage3.log"
             "Release asset build|${ASSET_BUILD_OUTCOME}|artifacts/logs/asset-build.log"
           )
@@ -686,6 +713,10 @@ jobs:
             printf '%s: %s\n' "$name" "$outcome"
           done
 
+          if [[ "$JIT_OUTCOME" != success ]]; then
+            echo "::error::JIT raw-function/native-module suite did not complete successfully (outcome=$JIT_OUTCOME)."
+            failed=1
+          fi
           if [[ "$PREFLIGHT_OUTCOME" != success ]]; then
             echo "::error::Test preflight did not complete successfully (outcome=$PREFLIGHT_OUTCOME)."
             failed=1

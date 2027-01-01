@@ -325,3 +325,11 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Static review:** the imported loader has architecture-specific ELF parsing/relocation branches and explicit TLS relocation rejection; destruction removes image-owned `atexit` entries before unmapping. No dynamic module load/lookup/call/destroy test has yet run.
 - **Known lifecycle limitation from upstream implementation:** module `.fini_array` callbacks are not executed on `lzcc_jit_destroy()`. The API documentation calls this out; callers must ensure no thread is executing the image at destruction.
 - **Next:** add an x86-64 Linux smoke test for native JIT image compile/lookup/call/destroy and wire the existing raw-function expression test into `dotests.yml` and the Makefile.
+
+### 8.10 Implementation Checkpoint 5 — JIT Regression and CI Wiring (2027-01-01)
+
+- **Commit:** pending; CI/test integration is committed together with this checkpoint.
+- **Files:** `tools/jit-api-smoke.cpp`, `tools/jit-api-check.sh`, `.github/workflows/dotests.yml`, `Makefile`, and `include/lzcc/compile.hpp` (explicit `<utility>` include).
+- **Tests wired:** existing pinned `tests/jit/check.sh` exercises generated in-memory source plus x86-64 raw-function emission; the new native-module smoke test builds `liblzcc.so`, calls `lzcc_jit_compile()`, looks up an exported function, invokes it, and destroys the image. One aggregate suite case is added to the test pass floor (414 → 415).
+- **Architecture:** the existing raw-function shell test is x86-64-only. The native-module check recognizes x86-64/AArch64 Linux; AArch64 execution is not exercised by the current x86-64 GitHub runner and needs a dedicated arm64 runner/QEMU environment.
+- **Not yet verified:** no CI workflow has run after these changes. The test scripts and workflow wiring are committed for the next manual `workflow_dispatch`; no pass is claimed by this log entry.
