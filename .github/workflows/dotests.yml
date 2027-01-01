@@ -50,7 +50,7 @@ jobs:
       CC: seed/ftlc
       BOOTSTRAP_COMPILER_PATH: seed/ftlc
       BOOTSTRAP_COMPILER_SOURCE: cached seed or GCC 14 fallback
-      TEST_COMPILER: dist/lzcc-x64-linux
+      TEST_COMPILER: build/ftlc
 
     steps:
       - name: Checkout compiler source
@@ -262,6 +262,22 @@ jobs:
           asset_targets: x64-linux
           asset_variants: normal
           asset_dir: dist
+
+      - name: Prepare FTLC personality from the selected release asset
+        id: prepare-test-compiler
+        if: steps.compiler-build.outputs.asset_build_outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # FTLC/LZCC select their frontend from argv[0]. The release asset
+          # is named lzcc-x64-linux; tests/run.sh and tests/driver.sh exercise
+          # standalone FTLC and therefore must invoke the same bytes as "ftlc".
+          cp dist/lzcc-x64-linux build/ftlc
+          chmod +x build/ftlc
+          test -x build/ftlc
+          cmp build/ftlc build/stage2
+          cmp build/stage2 build/stage3
+          build/ftlc --version
 
       # Cache saving remains enabled when restore_build_cache is false.
       - name: Save compiler seed and incremental function cache
@@ -555,7 +571,7 @@ jobs:
             chmod +x "artifacts/packages/${PACKAGE_BASE}"
             file "artifacts/packages/${PACKAGE_BASE}"
             sha256sum "artifacts/packages/${PACKAGE_BASE}"
-            tested_binary_source="$TEST_COMPILER (selected x64-linux release asset; identical to stage2/stage3)"
+            tested_binary_source="dist/lzcc-x64-linux copied to build/ftlc for standalone FTLC argv[0]; byte-identical to stage2/stage3"
             compiler_ready=true
           else
             echo "No verified compiler binary is available for packaging."
@@ -627,10 +643,10 @@ jobs:
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
 
-          The standalone asset is the compiler actually used by the test suites.
-          With a bootstrap URL this is the downloaded compiler; otherwise it is
-          the selected x64-linux release asset, copied from the verified stage-2
-          build. Only LICENSE and checksums accompany the executable.
+          The asset bytes are those produced by the selected x64-linux release
+          build. Language tests invoke a copy named ftlc to select FTLC mode;
+          compatibility tests invoke the same bytes through an lzcc symlink to
+          select the GCC-compatible LZCC driver.
           EOF
           # Always package logs/status, even when the compiler build or tests fail.
           tar -czf "artifacts/packages/tests-${VERSION}-${SHORT_SHA}-logs.tgz" -C artifacts logs meta
