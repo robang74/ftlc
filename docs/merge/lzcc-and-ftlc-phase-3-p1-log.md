@@ -833,7 +833,7 @@ This small x64 codegen group ports three upstream refinements that were not yet 
 
 ### 7.9 x86-64 function-memo dependency and analysis-epoch correctness (2027-01-01)
 
-**Code commit:** 31857e0b617b131da492a7279c84de4b44b17b33.
+**Code commits:** 31857e0b617b131da492a7279c84de4b44b17b33 and b7ece6b2745db7578b7851803296cbd8a3b18451.
 
 **File:** src/arch/x64/codegen.cpp.
 
@@ -842,7 +842,7 @@ This ports the upstream 0.5.10 cache-key dependencies which affect whether a pre
 - key_callee_facts() now includes Function::may_hang, a property that can affect optimizer/codegen behavior.
 - Portable function-code keys now record whether dominator, RPO, loop, and reachability analyses are valid for the current CFG epoch. A dominator ID is included only when the dominator epoch is current; otherwise the key records the absence of trusted dominance data. This prevents a cache key from treating stale analysis metadata as current.
 - The exact memo dependency closure now records facts for function-pointer table targets reachable from callees and for the relevant runtime helper functions. This supplements the prior function-pointer-table size/name summary.
-- The immutable-global relocation traversal now adds reached string references to the CodeRefs ordinal table. Those ordinals are needed by the later memo encoder/decoder when serializing relocations to strings reached indirectly through global data.
+- The immutable-global relocation traversal now adds reached string references to the CodeRefs ordinal table and hashes each resulting ordinal into the memo key. This both preserves the encoder/decoder reference map and makes those indirectly reached string dependencies part of cache identity.
 - The change deliberately leaves the LZCC !f.local_consts.empty() memo bypass intact. The upstream local-constant/code-pool serialization changes are not needed while these functions are not eligible for memoization, and must be considered separately if that policy changes.
 - LZCC-specific relocation identity remains in the key/codec path, including GOT, GOTTP, TLS-GD, local, code, and image relocation distinctions. The edit did not replace LZCC's SymReloc representation or its encoder/decoder.
 
@@ -850,6 +850,6 @@ This ports the upstream 0.5.10 cache-key dependencies which affect whether a pre
 
 **Callback / glibc bridge decision — defer to one end-to-end group:** upstream x64 emits __ftl_glibc_bridge_* entries alongside raw function-pointer trampolines. LZCC has its own function-entry map and host import/export contracts, and the current fork intentionally keeps upstream dlopen support disabled pending runtime/manifest/target integration. Do not copy those machine-code byte sequences alone. Review the driver option, sema metadata, src/os/linux/elf.cpp, runtime order/embedding, native-object/shared-runtime output, and ABI entry/exit behavior together.
 
-**Verification boundary:** re-fetched the committed file and checked that the new may_hang fact, portable CFG epoch fields, dominance validity guard, reached-global string ordinals, and transitive callee/runtime facts are present. The upstream comparison contains the same dependency rules. LZCC relocation tags and the local_consts memo exclusion remain present. No build, cache-hit/miss replay, cache corruption test, or runtime equivalence test has been executed.
+**Verification boundary:** re-fetched the committed file and checked that the new may_hang fact, portable CFG epoch fields, dominance validity guard, hashed reached-global string ordinals, and transitive callee/runtime facts are present. The upstream comparison contains the same dependency rules. LZCC relocation tags and the local_consts memo exclusion remain present. No build, cache-hit/miss replay, cache corruption test, or runtime equivalence test has been executed.
 
 **Required validation:** test cache keys before/after changes to a function-pointer table target's attributes/body facts, runtime helper signatures/flags, immutable global relocation strings, and CFG analysis invalidation; verify a cached portable body does not reuse stale dominator state. Exercise cache pack and disk memo encode/decode with local/ordinary/global/string/GOT/TLS relocation forms. Then run x64 build and compile/cache replay tests before marking the change complete.
