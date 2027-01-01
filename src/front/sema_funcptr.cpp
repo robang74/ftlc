@@ -2177,7 +2177,7 @@ bool Parser::host_fp_callee(Func* f) const {
 }
 
 Func* Parser::raw_callback_thunk(Func* target, Type* fty, SrcLoc loc) {
-    if (c_abi_fn(target)) {
+    if (!glibc_bridge && c_abi_fn(target)) {
         Type* vt = visible_func_type(target);
         if (vt && sig_key(vt) == sig_key(fty)) return target;
     }
@@ -2206,6 +2206,9 @@ Func* Parser::raw_callback_thunk(Func* target, Type* fty, SrcLoc loc) {
     for (usize i = t->hidden; i < t->params.size(); ++i) args.push_back(var_ref(t->params[i], loc));
     Expr* c = call_func(target, std::move(args), loc);
     Stmt* body = mk_stmt(StmtKind::Block, loc);
+    if (glibc_bridge)
+        body->list().push_back(expr_stmt(
+            cast(call_func(runtime_func("__ftl_callback_enter"), {}, loc), void_type), loc));
     if (fty->base->is_aggregate() && t->hidden) {
         if (!same_type(c->ty, fty->base)) c = cast(c, fty->base);
         Expr* slot = un(ExprKind::Deref, fty->base, var_ref(t->params[0], loc));
@@ -2268,6 +2271,9 @@ Func* Parser::fp_to_raw_helper(Type* fty, SrcLoc loc) {
     fp_to_raw_[std::move(sk)] = h;
     Override in_h(fn_, h);
     Stmt* body = mk_stmt(StmtKind::Block, loc);
+    if (glibc_bridge)
+        body->list().push_back(expr_stmt(
+            call_func(runtime_func("__ftl_callback_prepare"), {var_ref(idv, loc)}, loc), loc));
     for (auto [id, target] : targets) {
         Func* raw = raw_callback_thunk(target, fty, loc);
         Var* slot = raw_fn_slot(raw, loc);
@@ -2276,7 +2282,11 @@ Func* Parser::fp_to_raw_helper(Type* fty, SrcLoc loc) {
         s->body = block_of({return_of(var_ref(slot, loc), loc)}, loc);
         body->list().push_back(s);
     }
-    body->list().push_back(return_of(var_ref(idv, loc), loc));
+    if (glibc_bridge)
+        body->list().push_back(return_of(
+            call_func(runtime_func("__ftl_callback_other"), {var_ref(idv, loc)}, loc), loc));
+    else
+        body->list().push_back(return_of(var_ref(idv, loc), loc));
     h->body = body;
     return h;
 }
