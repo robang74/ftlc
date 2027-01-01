@@ -451,6 +451,10 @@ bool fold_dominated_branches(Function& f, bool null_facts, bool* signs) {
     auto non_negative = [&](const Inst* x) {
         if (facts.empty()) return false;
         if (range_value(x, Op::Sge, 0) == 1) return true;
+        if (x->op == Op::Add && x->ops[1]->is_const() && !x->ops[0]->is_const() && (x->nsw || x->ops[1]->imm < 0)) {
+            i64 c = x->ops[1]->imm;
+            return c != (x->ty == Ty::I64 ? INT64_MIN : INT32_MIN) && range_value(x->ops[0], Op::Sge, -c) == 1;
+        }
         return x->op == Op::Sub && x->nsw && pair_value(Op::Sle, x->ops[1], x->ops[0]) == 1;
     };
     auto value_of = [&](const Inst* c) -> int {
@@ -991,9 +995,20 @@ bool sink_into_arms(Function& f) {
     bool any = false;
     for (Block* b : f.blocks)
         if (b->succs.size() >= 2)
-            for (Inst* i : b->insts)
-                if (movable(i)) slot[i->id] = ++m, any |= costly(i->op);
-    if (!any) return false;
+            for (usize k = b->insts.size(); k-- > 0;) {
+                const Inst* i = b->insts[k];
+                bool moves = movable(i);
+                any |= moves && costly(i->op);
+                if (moves && !slot[i->id]) {
+                    slot[i->id] = ++m;
+                } else {
+                    slot[i->id] = 0;
+                    if (i->op != Op::Phi)
+                        for (const Inst* o : i->ops)
+                            if (o->block == b) slot[o->id] = 1;
+                }
+            }
+    if (!any || !m) return false;
     compute_rpo(f);
     compute_dominators(f);
     Vec<u32> at(m + 2, 0);
