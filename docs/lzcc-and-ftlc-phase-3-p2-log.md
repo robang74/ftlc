@@ -291,3 +291,13 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Removed the blanket block-size >2048 skip. Phi-based recurrence scans now cover the remaining block; non-Phi cases use a bounded 2048-instruction horizon and are rejected when that horizon truncates the scan before the block end.
 - Preserved LZCC's narrower 256-instruction read_at() address-chain probe and its loop-induction/compare/successor-sinking logic.
 - **Not yet verified:** large-block stress tests, late Phi uses, truncated non-Phi ranges, memory-use chains, loop induction and compare rewrites. See detailed §7.12 in the p1 log.
+
+
+### 7.7 Frontend carry-overs — verified present, no duplicate port
+
+- include expansion, .incbin, plugin loading, and #embed already track input file stamps in devel4.
+- fn_template_value() already filters hidden specializations; static variable-template TU locality is also present.
+- The predef table already avoids the obsolete flat_map/flat_set feature claims.
+- include_expand.cpp intentionally uses the start-of-line offset for the opening guard span rather than the upstream inner-directive position. Preserve this LZCC source-location behavior.
+- parse_exprs.cpp and parse_decls.cpp contain extensive fork-specific lookup, reflection, char8, owning-container, ordering and declaration behavior. Upstream runtime throw/static-member-template hunks need per-function semantic review, not mechanical insertion.
+- This is a source audit, not a build/test result. See detailed §7.13 in the p1 log.
