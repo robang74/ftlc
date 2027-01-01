@@ -388,6 +388,7 @@ jobs:
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
           ASSET_BUILD_OUTCOME: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
+          ASSET_BUILD_OUTCOME: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
         run: |
           set -euo pipefail
           passed=0
