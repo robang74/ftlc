@@ -1,5 +1,5 @@
-name: Build FTLC compiler stages
-description: Build the host tools, stage 1, runtime memo, and reproducible stages 2/3.
+name: Build FTLC compiler and release assets
+description: Build host tools, stages 1/2/3, and the selected release target assets.
 inputs:
   seed_compiler:
     description: Optional cached compiler executable used to bootstrap the build.
