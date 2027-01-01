@@ -253,11 +253,11 @@ The checkpoints below document the earlier integration work. They are not, by th
 
 ### 7.3 x86-64 function-memo key dependencies — source port, validation pending
 
-- **Code commit:** 31857e0b617b131da492a7279c84de4b44b17b33.
+- **Code commits:** 31857e0b617b131da492a7279c84de4b44b17b33 and b7ece6b2745db7578b7851803296cbd8a3b18451.
 - **File:** src/arch/x64/codegen.cpp.
 - Added Function::may_hang to the hashed callee facts.
 - Portable memo keys now record CFG analysis epochs and include dominator IDs only when the dominator analysis matches the current CFG epoch.
-- Exact memo keys now include facts for reached function-pointer table targets and relevant runtime helpers. The immutable-global relocation traversal also registers string ordinals reached indirectly through global data.
+- Exact memo keys now include facts for reached function-pointer table targets and relevant runtime helpers. The immutable-global relocation traversal registers and hashes string ordinals reached indirectly through global data.
 - The LZCC memo bypass for functions with local_consts remains; upstream local-constant/code-pool serialization was not ported because those functions are not eligible for memoization in this branch.
 - LZCC's extra GOT/GOTTP/TLS-GD/local/code/image relocation distinctions remain in its own serializer. No replacement with upstream SymReloc layout was made.
 - **Whole-program cache reuse remains deferred:** cache.cpp already has lookup_program/store support, but current LZCC main.cpp does not enable it. Upstream module_key() does not account for LZCC fn_entries or the full native-object/runtime output state. Extend and test eligibility/keying before enabling; do not activate mechanically.
