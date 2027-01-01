@@ -206,8 +206,9 @@ jobs:
           printf '%s  %s\n' "$expected_sha256" seed/lzcc | sha256sum --check -
           chmod +x seed/lzcc
           file seed/lzcc
-          readelf -h seed/lzcc | tee artifacts/logs/bootstrap-elf-header.txt
-          readelf -h seed/lzcc | grep -Eq 'Machine:.*Advanced Micro Devices X86-64'
+          readelf -h seed/lzcc > artifacts/logs/bootstrap-elf-header.txt
+          cat artifacts/logs/bootstrap-elf-header.txt
+          grep -Eq 'Machine:.*Advanced Micro Devices X86-64' artifacts/logs/bootstrap-elf-header.txt
           # Preserve the lzcc argv[0] personality and smoke-test compiler execution.
           printf 'int main() { return 0; }\n' > build/bootstrap-smoke.cpp
           seed/lzcc -std=c++23 -O0 build/bootstrap-smoke.cpp -o build/bootstrap-smoke
