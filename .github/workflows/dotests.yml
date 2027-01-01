@@ -388,7 +388,6 @@ jobs:
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
           ASSET_BUILD_OUTCOME: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
-          ASSET_BUILD_OUTCOME: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
         run: |
           set -euo pipefail
           passed=0
@@ -524,6 +523,7 @@ jobs:
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
+          ASSET_BUILD_OUTCOME: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
           STAGE_SUMMARY: ${{ steps.test-counts.outputs.stage_summary }}
           PASSED_TESTS: ${{ steps.test-counts.outputs.passed }}
           TOTAL_TESTS: ${{ steps.test-counts.outputs.total }}
