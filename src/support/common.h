@@ -341,6 +341,7 @@ inline UnorderedMap<String, String> runtime_forward_symbols;
 }
 inline bool profiling = false;
 inline int stack_protector = 0;
+inline bool lzcc_build_mode = false;
 inline bool glibc_bridge = false;
 inline bool dynamic_loading = false;
 // A function pointer's value is a number, from first_fn. With non-PIC --native-object it is an address too, which the
