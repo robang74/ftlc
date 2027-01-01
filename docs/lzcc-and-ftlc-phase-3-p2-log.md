@@ -263,3 +263,13 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Whole-program cache reuse remains deferred:** cache.cpp already has lookup_program/store support, but current LZCC main.cpp does not enable it. Upstream module_key() does not account for LZCC fn_entries or the full native-object/runtime output state. Extend and test eligibility/keying before enabling; do not activate mechanically.
 - **Callback/glibc bridge remains deferred:** LZCC has its own function-entry and host import/export contracts, while upstream dlopen support remains disabled in this fork pending complete runtime/manifest/target integration. Review driver, sema metadata, ELF, runtime order, object/shared-runtime and ABI behavior together.
 - **Not yet verified:** x64 build, memo cache hit/replay, cache invalidation, global-string relocation round trip, function-pointer table dependency changes, or runtime equivalence. Detailed rationale and test checklist are in §7.9 of the p1 log.
+
+
+### 7.4 C++ preprocessor translation-unit classifier — source port, validation pending
+
+- **Code commit:** c585b05558e15963a0c895ab62265b8ac235ba96.
+- **File:** src/front/preprocess.cpp.
+- The token_state() classifier now tracks template declarations separately from general inline/shared state, treats top-level static template definitions conservatively, and forces conservative handling for selected nested type/array declarations in function-local C++ static contexts.
+- Preserved the LZCC-specific assignment transition that clears is_static after a top-level assignment.
+- The upstream #embed input stamp/fstat check was already present in devel4 and was not duplicated.
+- **Not yet verified:** preprocessing tests, multi-TU C++ builds, static template cases, nested local-static types/arrays, or incremental #embed/cache behavior. See detailed §7.10 in the p1 log.
