@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build release binaries for every supported target, including plugin variants.
-# Usage: tools/build-release.sh [--stage2 PATH] [--mkembed PATH] [--out DIR] [--gen-root DIR]
+# Build selected release binaries for the requested targets and variants.
+# Usage: tools/build-release.sh [--stage2 PATH] [--mkembed PATH] [--out DIR] [--gen-root DIR] [--targets LIST] [--variants LIST]
 # Run from any directory in the repository. The stage2 compiler must target x64-linux.
 set -euo pipefail
 
@@ -8,6 +8,8 @@ stage2="build/stage2"
 mkembed="build/mkembed"
 out="dist"
 gen_root="build/release-gen"
+target_list=""
+variant_list=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -15,6 +17,8 @@ while [ $# -gt 0 ]; do
         --mkembed) mkembed=${2:?}; shift 2 ;;
         --out) out=${2:?}; shift 2 ;;
         --gen-root) gen_root=${2:?}; shift 2 ;;
+        --targets) target_list=${2:?}; shift 2 ;;
+        --variants) variant_list=${2:?}; shift 2 ;;
         -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
         *) echo "build-release: unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -23,6 +27,35 @@ done
 cd "$(dirname "$0")/.."
 test -x "$stage2" || { echo "build-release: stage2 compiler not executable: $stage2" >&2; exit 2; }
 test -x "$mkembed" || { echo "build-release: mkembed not executable: $mkembed" >&2; exit 2; }
+
+default_targets=(x64-linux a64-linux a64-macos x64-windows wasm32-wasi wasm64-wasi)
+default_variants=(normal plugins)
+if [ -n "$target_list" ]; then
+    read -r -a targets <<< "${target_list//,/ }"
+else
+    targets=("${default_targets[@]}")
+fi
+if [ -n "$variant_list" ]; then
+    read -r -a variants <<< "${variant_list//,/ }"
+else
+    variants=("${default_variants[@]}")
+fi
+[ "${#targets[@]}" -gt 0 ] || { echo "build-release: empty target list" >&2; exit 2; }
+[ "${#variants[@]}" -gt 0 ] || { echo "build-release: empty variant list" >&2; exit 2; }
+for variant in "${variants[@]}"; do
+    case "$variant" in
+        normal|plugins) ;;
+        *) echo "build-release: unknown variant: $variant (expected normal and/or plugins)" >&2; exit 2 ;;
+    esac
+done
+contains() {
+    local needle=$1 value
+    shift
+    for value in "$@"; do
+        [ "$value" = "$needle" ] && return 0
+    done
+    return 1
+}
 
 flags=(-std=c++23 -O3 -Wall -Wextra)
 warn_flags=()
@@ -114,9 +147,8 @@ prepare_x64_memo() {
     memo=()
 }
 
-targets=(x64-linux a64-linux a64-macos x64-windows wasm32-wasi wasm64-wasi)
 assets=()
-ensure_plugin_manifest
+if contains plugins "${variants[@]}"; then ensure_plugin_manifest; fi
 rm -rf "$out" "$gen_root"
 mkdir -p "$out" "$gen_root" build/release
 
@@ -129,33 +161,57 @@ for target in "${targets[@]}"; do
     normal="$prefix-$target$ext"
     plugins="$prefix-$target-plugins$ext"
     gen="$gen_root/$target"
-    mkdir -p "$gen"
 
-    run_build "generate embedded sources" "$mkembed" src "$gen" "$target"
-    mkimage="build/release/mkimage-$target"
-    run_build "stage2 builds target mkimage" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/tools/mkimage.cpp -o "$mkimage"
-    run_build "generate embedded image source" "$mkimage" "$gen/libimage.bin" "$gen/libimage_embed.cpp"
+    # The native x64 normal asset is exactly stage2; no target image generation
+    # is needed unless the plugin asset is requested. Other targets need their
+    # target-specific embedded image before a compiler can be emitted.
+    need_generated=0
+    if [ "$target" != x64-linux ] || contains plugins "${variants[@]}"; then
+        need_generated=1
+    fi
+    if [ "$need_generated" = 1 ]; then
+        mkdir -p "$gen"
+        run_build "generate embedded sources" "$mkembed" src "$gen" "$target"
+        mkimage="build/release/mkimage-$target"
+        run_build "stage2 builds target mkimage" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/tools/mkimage.cpp -o "$mkimage"
+        run_build "generate embedded image source" "$mkimage" "$gen/libimage.bin" "$gen/libimage_embed.cpp"
+    fi
 
     if [ "$target" = x64-linux ]; then
-        cp "$stage2" "$out/$normal"
-        chmod +x "$out/$normal"
-        prepare_x64_memo "$gen"
-        run_build "stage2 builds x64 plugin compiler" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${memo[@]}" "${defines[@]}" -DFTLC_PLUGINS \
-            -Iplugins -Isrc -I"$gen" src/unity.cpp -static -o "$out/$plugins"
+        if contains normal "${variants[@]}"; then
+            cp "$stage2" "$out/$normal"
+            chmod +x "$out/$normal"
+            test -s "$out/$normal"
+            assets+=("$normal")
+            echo "    built $normal"
+        fi
+        if contains plugins "${variants[@]}"; then
+            prepare_x64_memo "$gen"
+            run_build "stage2 builds x64 plugin compiler" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${memo[@]}" "${defines[@]}" -DFTL_PLUGINS \
+                -Iplugins -Isrc -I"$gen" src/unity.cpp -static -o "$out/$plugins"
+            test -s "$out/$plugins"
+            assets+=("$plugins")
+            echo "    built $plugins"
+        fi
     else
         cross="build/release/cross-$target"
         run_build "stage2 generates target compiler" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -static -o "$cross"
-        run_build "target compiler self-builds normal compiler" "$cross" "${flags[@]}" "${warn_flags[@]}" "${hosted[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -o "$out/$normal"
-        run_build "target compiler self-builds plugin compiler" "$cross" "${flags[@]}" "${warn_flags[@]}" "${hosted[@]}" "${defines[@]}" -DFTLC_PLUGINS \
-            -Iplugins -Isrc -I"$gen" src/unity.cpp -o "$out/$plugins"
+        if contains normal "${variants[@]}"; then
+            run_build "target compiler self-builds normal compiler" "$cross" "${flags[@]}" "${warn_flags[@]}" "${hosted[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -o "$out/$normal"
+            test -s "$out/$normal"
+            assets+=("$normal")
+            echo "    built $normal"
+        fi
+        if contains plugins "${variants[@]}"; then
+            run_build "target compiler self-builds plugin compiler" "$cross" "${flags[@]}" "${warn_flags[@]}" "${hosted[@]}" "${defines[@]}" -DFTL_PLUGINS \
+                -Iplugins -Isrc -I"$gen" src/unity.cpp -o "$out/$plugins"
+            test -s "$out/$plugins"
+            assets+=("$plugins")
+            echo "    built $plugins"
+        fi
     fi
-
-    test -s "$out/$normal"
-    test -s "$out/$plugins"
-    assets+=("$normal" "$plugins")
-    echo "    built $normal and $plugins"
 done
-
+[ "${#assets[@]}" -gt 0 ] || { echo "build-release: no assets selected" >&2; exit 2; }
 version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
 test -n "$version"
 printf '%s\n' "$version" > "$out/latest.txt"
