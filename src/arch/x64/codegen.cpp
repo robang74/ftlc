@@ -9003,6 +9003,7 @@ Executable::~Executable() { delete s_; }
 
 void Executable::begin(IR::Module& m) {
     m_ = &m;
+    if (!opts_.emit_function.empty()) return;
     s_->img.mod = &m;
     s_->img.optimize = opts_.optimize && !m.optimize_size;
     s_->img.link.tcb = add_tcb_global(m);
@@ -9909,8 +9910,58 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
     return {u32(c.a.code.size()), c.frame_bytes, c.spill_slots};
 }
 
+static void write_emit_function(const char* path, IR::Module& m, StringView name) {
+    Unique<FuncCode> selected;
+    for (auto* f : m.funcs) {
+        Unique<FuncCode> code(static_cast<FuncCode*>(f->code));
+        f->code = nullptr;
+        if (f->is_runtime || f->name != name || !code || code->a.code.empty()) continue;
+        if (selected) fatal("ambiguous function '{}'", name);
+        selected = std::move(code);
+    }
+    if (!selected) fatal("no emitted function '{}'", name);
+    if (!selected->calls.empty()) fatal("'{}' requires a call relocation", name);
+    if (!selected->asm_calls.empty()) fatal("'{}' has an assembly relocation", name);
+    Vec<u8> out(selected->a.code.size());
+    if (!out.empty()) std::memcpy(out.data(), selected->a.code.data(), out.size());
+    Vec<u32> pool_at(selected->pool.size(), 0);
+    auto align_out = [&](usize a) {
+        while (out.size() % a) out.push_back(0);
+    };
+    for (usize i = 0; i < selected->pool.size(); ++i) {
+        const PoolReq& p = selected->pool[i];
+        align_out(p.kind >= PoolReq::AbsMask64 ? 16 : 8);
+        pool_at[i] = u32(out.size());
+        if (p.kind <= PoolReq::F32) {
+            u8 bytes[8] = {};
+            std::memcpy(bytes, &p.bits, 8);
+            out.insert(out.end(), bytes, bytes + 8);
+        } else {
+            bool abs = p.kind >= PoolReq::AbsMask64;
+            int top = p.kind & 1 ? 3 : 7;
+            Vec<u8> d(16, 0);
+            for (int k = 0; k <= top; ++k) d[k] = u8(k < top ? (abs ? 0xFF : 0) : abs ? 0x7F : 0x80);
+            if (top == 7) std::copy_n(d.begin(), 8, d.begin() + 8);
+            out.insert(out.end(), d.begin(), d.end());
+        }
+    }
+    for (const SymReloc& r : selected->abs) {
+        if (!r.pool) fatal("'{}' requires a data relocation", name);
+        if (!r.rel) fatal("'{}' requires an absolute data relocation", name);
+        if (r.at + 4 > selected->a.code.size()) fatal("internal: emitted relocation site is out of range");
+        if (r.index < 0 || usize(r.index) >= pool_at.size()) fatal("internal: invalid emitted constant pool index");
+        i64 target = i64(pool_at[usize(r.index)]) + r.addend;
+        i64 rel = target - i64(r.at + 4);
+        if (rel != i32(rel)) fatal("'{}' constant pool is too far from the function", name);
+        u32 v = u32(rel);
+        std::memcpy(out.data() + r.at, &v, 4);
+    }
+    write_output_file(path, {StringView(reinterpret_cast<const char*>(out.data()), out.size())}, false);
+}
+
 void Executable::write(const char* path) {
     IR::Module& m = *m_;
+    if (!opts_.emit_function.empty()) return write_emit_function(path, m, opts_.emit_function);
     Image& img = s_->img;
     usize code = img.a.code.size() + 512, relocs = img.link.relocs.size() + 16;
     auto code_of = [](const Function* f) -> FuncCode& { return *static_cast<FuncCode*>(f->code); };

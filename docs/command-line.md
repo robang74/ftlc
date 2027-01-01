@@ -45,9 +45,11 @@ An object file made by `ftlc -c` and an archive of them hold the source text, ab
 `-D` definitions: treat them as source; only `ftlc` can link them. `lzcc -c` instead produces native ELF
 objects for the system linker. To share a program without its source, ship the linked executable.
 
-### Experimental ARM64 function output
+### Experimental function output
 
 To get one function's machine code before executable linking, give its name and an explicit output path.
+Available on ARM64 and x86-64. On x86-64, constant-pool data referenced by the function is appended
+and RIP-relative displacements are patched; on ARM64 the function must have no data references.
 For example, put this in `margin.cpp` without a `main` function:
 
 ```cpp
@@ -60,13 +62,14 @@ extern "C" double margin(double price, double cost) {
 ftlc -O3 --emit-function=margin margin.cpp -o margin.bin
 ```
 
-The file contains just the emitted instructions, with no header, symbol table or runtime initialization.
-Use a unique, externally visible name. The compiler rejects missing or ambiguous emitted names and
-functions that still need call or data relocations after optimization. This check does not validate ABI
-compatibility, pointer use or runtime assumptions. The caller must supply the correct signature and
-alignment. This mode skips the build cache.
+The file contains just the emitted instructions (and constant data on x86-64), with no header, symbol
+table or runtime initialization. Use a unique, externally visible name. The compiler rejects missing or
+ambiguous emitted names and functions that still need call, external data, TLS or assembly relocations
+after optimization. This check does not validate ABI compatibility, pointer use or runtime assumptions.
+The caller must supply the correct signature and alignment. This mode skips the build cache.
 
-On Apple Silicon, the `emit-function.sh` case in the [lzcc-tests](https://github.com/KaruroChori/lzcc-tests) repository links the bytes into a native test
+On Apple Silicon and x86-64, the `emit-function.sh` and `tests/jit/check.sh` cases in the
+[lzcc-tests](https://github.com/KaruroChori/lzcc-tests) repository link or map the bytes into a native
 caller and check both the results and rejected inputs.
 
 ## Speed
