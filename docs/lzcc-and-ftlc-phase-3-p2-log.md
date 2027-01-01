@@ -273,3 +273,21 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Preserved the LZCC-specific assignment transition that clears is_static after a top-level assignment.
 - The upstream #embed input stamp/fstat check was already present in devel4 and was not duplicated.
 - **Not yet verified:** preprocessing tests, multi-TU C++ builds, static template cases, nested local-static types/arrays, or incremental #embed/cache behavior. See detailed §7.10 in the p1 log.
+
+
+### 7.5 IR branch reasoning and dependency-aware branch-arm sinking — source port, validation pending
+
+- **Code commit:** 76603a863f10b613820f02005b1603dcff353203.
+- **File:** src/ir/branches.cpp.
+- Added the upstream Add-based non-negative range proof, including a signed-minimum guard before negating the constant offset.
+- Changed branch-arm candidate slot construction to reverse dependency-aware scanning. Producers already marked as operands of later instructions are not independently moved; their same-block operands are marked as dependencies. Added the empty-slot guard.
+- Preserved LZCC's chain_node(), counter_offset(), and insertion behavior.
+- **Not yet verified:** boundary range proofs, Phi/non-movable dependency cases, branch-chain and counter-offset behavior, or optimizer differential tests. See detailed §7.11 in the p1 log.
+
+### 7.6 IR increment-sinking scan bounds and safety — source port, validation pending
+
+- **Code commit:** a954616bd059d3fb1a6650a45982619f99a430bd.
+- **File:** src/ir/branches.cpp.
+- Removed the blanket block-size >2048 skip. Phi-based recurrence scans now cover the remaining block; non-Phi cases use a bounded 2048-instruction horizon and are rejected when that horizon truncates the scan before the block end.
+- Preserved LZCC's narrower 256-instruction read_at() address-chain probe and its loop-induction/compare/successor-sinking logic.
+- **Not yet verified:** large-block stress tests, late Phi uses, truncated non-Phi ranges, memory-use chains, loop induction and compare rewrites. See detailed §7.12 in the p1 log.
