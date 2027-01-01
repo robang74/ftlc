@@ -470,7 +470,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/language-issue-multifile-reject.log) 2>&1
-          bash -x tests/tests/run.sh "$TEST_COMPILER"
+          bash tests/tests/run.sh "$TEST_COMPILER"
 
       - name: GCC-compatible driver tests
         id: test-driver
@@ -482,7 +482,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/driver.log) 2>&1
-          bash -x tests/tests/driver.sh "$TEST_COMPILER"
+          bash tests/tests/driver.sh "$TEST_COMPILER"
 
       - name: C ABI and compatibility tests
         id: test-compat
@@ -494,7 +494,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/compat.log) 2>&1
-          bash -x tests/tests/compat/check.sh "$TEST_COMPILER"
+          bash tests/tests/compat/check.sh "$TEST_COMPILER"
 
       - name: C++ multi-translation-unit object tests
         id: test-cpp-object
@@ -506,7 +506,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/cpp-object.log) 2>&1
-          bash -x tests/tests/cpp_object/check.sh "$TEST_COMPILER"
+          bash tests/tests/cpp_object/check.sh "$TEST_COMPILER"
 
       - name: glibc dynamic-loading tests
         id: test-dlopen
@@ -559,7 +559,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/daemon.log) 2>&1
-          bash -x tests/tests/daemon/check.sh "$TEST_COMPILER"
+          bash tests/tests/daemon/check.sh "$TEST_COMPILER"
 
       - name: Count passed and total test cases
         id: test-counts
