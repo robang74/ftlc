@@ -328,3 +328,13 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Preserved LZCC's additional FFma Phi-web case.
 - Direct re-check confirmed alias.cpp already has may_hang analysis/propagation and builtins.cpp already lowers fminnum/fmaxnum plus AArch64 literal strlen; those were not changed.
 - **Not yet verified:** F32/F64 narrowing, NaN and signed-zero behavior, mixed Phi webs, or optimized/unoptimized runtime equivalence. See detailed §7.16 in the p1 log.
+
+
+### 7.11 AArch64 NEON runtime-template ABI and VToInt gate — source port, validation pending
+
+- **Code commit:** da3508f19c1a4150a59b4a758e37ff9a7d7cb58b.
+- **File:** src/ir/lower.cpp.
+- Runtime template instantiations on NEON targets now participate in reference/copy-in argument-piece lowering, while other runtime, variadic and dispatcher functions stay excluded.
+- __builtin_ftl_vtoint is rejected on non-x86 targets only when NEON is unavailable; the AArch64 backend already implements Op::VToInt.
+- Preserved LZCC C++ ABI / C runtime ABI gates, host imports, and the __ftl_fnptr_raw helper identity. Did not copy upstream __ftl_fnptr_raw_wide handling because the helper is not present in this fork.
+- **Not yet verified:** AArch64 runtime-template argument layout, aggregate/scalar copy-in references, VToIntKind coverage, or no-NEON rejection. See detailed §7.17 in the p1 log.
