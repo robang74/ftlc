@@ -338,3 +338,13 @@ The checkpoints below document the earlier integration work. They are not, by th
 - __builtin_ftl_vtoint is rejected on non-x86 targets only when NEON is unavailable; the AArch64 backend already implements Op::VToInt.
 - Preserved LZCC C++ ABI / C runtime ABI gates, host imports, and the __ftl_fnptr_raw helper identity. Did not copy upstream __ftl_fnptr_raw_wide handling because the helper is not present in this fork.
 - **Not yet verified:** AArch64 runtime-template argument layout, aggregate/scalar copy-in references, VToIntKind coverage, or no-NEON rejection. See detailed §7.17 in the p1 log.
+
+
+### 7.12 IR optimizer carry-overs — keep current LZCC implementations
+
+- `alias.cpp` already has endless-loop detection and `may_hang` propagation; `builtins.cpp` already lowers FMinNum/FMaxNum and folds AArch64 literal `strlen`.
+- `simplify.cpp` already contains the carry/known-zero/FMinNum, bit-mask, constant-difference and AArch64 reciprocal-division refinements.
+- `unroll.cpp` already has short-tail and AArch64 vectorization logic, with LZCC-specific `v2f64` support beyond upstream.
+- `slp.cpp` already includes product pairing and integer sums; LZCC additionally has `Node::Alternate` and extra costing/selection logic.
+- `constants.cpp` uses LZCC's `__ftl_dl_dlsym` rather than the upstream bridge symbol. `cfg.cpp` already has branch-weight and cold/likely handling.
+- These items were inspected and intentionally not changed. Always verify current branch file contents before treating cumulative compare-patch lines as missing code. See detailed §7.18 in the p1 log.
