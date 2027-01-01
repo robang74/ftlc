@@ -363,3 +363,13 @@ The checkpoints below document the earlier integration work. They are not, by th
 - The feature is intentionally gated off: `target_has_dlopen = false`, the driver rejects `-fdlopen`, and `order.txt` omits `dlopen.c` and `glibc_bridge.c` from the default runtime.
 - Keep it disabled for this merge. Safe activation needs a complete frontend/IR callback + `host_imports`/`host_exports`/`fn_entries`, bridge ABI, ELF, startup/exit/thread, runtime-order and driver integration with tests; do not flip one feature flag or mechanically add the runtime sources.
 - No `-fdlopen` build or system-loader runtime test has been performed. See detailed §7.20.
+
+
+### 7.15 Contiguous prelude iterator arithmetic — source port, validation pending
+
+- **Code commit:** fce896c00f2b5d49b8fb0df195e19a8ddc1dd65a.
+- **File:** src/rt/prelude/array_optional.hpp.
+- Added the int and unsigned long overload sets to __ftl_contig_iter: operator[], +=, -=, +, -, and symmetric friend n + iterator. The existing long overloads remain.
+- Preserved const conversion and mixed const/non-const comparison/difference support.
+- Other runtime differences remain deliberate: dual-ABI __ftl_va_view, deferred-free allocator, dynamic-loading stubs while dlopen is disabled, and symbolic __FTL_FE_INVALID exception code.
+- **Not yet verified:** C++ prelude build, iterator concepts, string/array view ranges algorithms, or target execution. See detailed §7.21.
