@@ -26,6 +26,20 @@ test -x "$mkembed" || { echo "build-release: mkembed not executable: $mkembed" >
 
 flags=(-std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter -Wno-padding -Wno-unused-function)
 memo=()
+
+# Emit the compiler role, target and exact argv when FTLC_BUILD_TRACE=1.
+run_build() {
+    local phase=$1
+    shift
+    if [ "${FTLC_BUILD_TRACE:-0}" = 1 ]; then
+        printf 'build-release: runner=%s target=%s phase=%s executable=%s\n' \
+            "$(uname -m)" "${target:-setup}" "$phase" "$1"
+        printf 'build-release: argv:'
+        printf ' %q' "$@"
+        printf '\n'
+    fi
+    "$@"
+}
 if [ -n "${MEMO:-}" ]; then
     read -r -a memo <<< "$MEMO"
 fi
@@ -114,10 +128,10 @@ for target in "${targets[@]}"; do
     gen="$gen_root/$target"
     mkdir -p "$gen"
 
-    "$mkembed" src "$gen" "$target"
+    run_build "generate embedded sources" "$mkembed" src "$gen" "$target"
     mkimage="build/release/mkimage-$target"
-    "$stage2" "${flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/tools/mkimage.cpp -o "$mkimage"
-    "$mkimage" "$gen/libimage.bin" "$gen/libimage_embed.cpp"
+    run_build "stage2 builds target mkimage" "$stage2" "${flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/tools/mkimage.cpp -o "$mkimage"
+    run_build "generate embedded image source" "$mkimage" "$gen/libimage.bin" "$gen/libimage_embed.cpp"
 
     if [ "$target" = x64-linux ]; then
         cp "$stage2" "$out/$normal"
@@ -127,9 +141,9 @@ for target in "${targets[@]}"; do
             -Iplugins -Isrc -I"$gen" src/unity.cpp -static -o "$out/$plugins"
     else
         cross="build/release/cross-$target"
-        "$stage2" "${flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -static -o "$cross"
-        "$cross" "${flags[@]}" "${hosted[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -o "$out/$normal"
-        "$cross" "${flags[@]}" "${hosted[@]}" "${defines[@]}" -DFTLC_PLUGINS \
+        run_build "stage2 generates target compiler" "$stage2" "${flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -static -o "$cross"
+        run_build "target compiler self-builds normal compiler" "$cross" "${flags[@]}" "${hosted[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -o "$out/$normal"
+        run_build "target compiler self-builds plugin compiler" "$cross" "${flags[@]}" "${hosted[@]}" "${defines[@]}" -DFTLC_PLUGINS \
             -Iplugins -Isrc -I"$gen" src/unity.cpp -o "$out/$plugins"
     fi
 
