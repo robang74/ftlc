@@ -239,7 +239,10 @@ void __ftl_exit(int code) {
   if (__builtin_ftl_native_object()) __ftl_libc_exit(code);
   else __builtin_syscall(__FTL_NR_exit_group, code);
 }
-void exit(int code) { __ftl_exit(code); }
+void exit(int code) {
+  if (__builtin_ftl_glibc_bridge()) __builtin_ftl_glibc_bridge_exit(code);
+  __ftl_exit(code);
+}
 
 void __ftl_str_push(struct __ftl_string* s, int c);
 void __ftl_str_append_raw(struct __ftl_string* s, const char* p, long n);
