@@ -345,7 +345,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 - `alias.cpp` already has endless-loop detection and `may_hang` propagation; `builtins.cpp` already lowers FMinNum/FMaxNum and folds AArch64 literal `strlen`.
 - `simplify.cpp` already contains the carry/known-zero/FMinNum, bit-mask, constant-difference and AArch64 reciprocal-division refinements.
 - `unroll.cpp` already has short-tail and AArch64 vectorization logic, with LZCC-specific `v2f64` support beyond upstream.
-- `slp.cpp` already includes product pairing and integer sums; LZCC additionally has `Node::Alternate` and extra costing/selection logic.
+- `slp.cpp` already includes product pairing and integer sums; LZCC additionally has `Node::Alternate`, retains `Node::Unary` vectorization for `FSqrt`/`FAbs` that upstream no longer carries, and has extra costing/selection logic.
 - `constants.cpp` uses LZCC's `__ftl_dl_dlsym` rather than the upstream bridge symbol. `cfg.cpp` already has branch-weight and cold/likely handling.
 - These items were inspected and intentionally not changed. Always verify current branch file contents before treating cumulative compare-patch lines as missing code. See detailed §7.18 in the p1 log.
 
