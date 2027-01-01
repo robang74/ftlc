@@ -1,7 +1,7 @@
 # LZCC-on-FTLC Integration Guide (Condensed)
 
 **Repo:** `robang74/ftlc` | **Goal:** Maintain LZCC as a low-divergence fork on top of upstream FTLC releases.
-**Active Integration Branch:** `devel3` (the current writable integration line; earlier `devel` / `devel2` work is historical input and checkpoint evidence).
+**Active Integration Branch:** `devel4` (the only writable integration line for this work; `devel3`, `devel2`, and earlier branches are historical lineage and reference material).
 
 ---
 
@@ -34,10 +34,10 @@ Do not confuse native C object compatibility with full C++ ABI compatibility:
 
 ## 2. Human Decisions (Keep As-Is)
 
-1. `master` branch `HEAD` has been aligned with v0.5.8 also because the previous versions remain available on the same branch within the same repository.
-2. `lzcc` and `master` branches are human-only changes, AI should leave that branches untouched because they work as codebases references.
-3. `develop` branch, as its name indicates, can be continued, AI should perform `git pull --rebase` before doing a `git push` and avoid (unless human operator asked for and ok-go granted) using the `--force` option.
-4. A local off-line repository made by the human operator is providing a back-up for the project in all their branches, so far adding more commits in `devel` branch is not going to destroy information even when `--force` option is granted to be used.
+1. `master` is the upstream reference and currently points to FTLC v0.5.10; earlier release tags remain available.
+2. `master`, `lzcc`, and every integration branch other than `devel4` are read-only for this work. Do not attempt writes to them.
+3. `devel4` is the sole authorized writable target. Re-fetch its head before each write; use ordinary fast-forward commits and no force-pushes.
+4. The maintainer has an offline backup, but that is a recovery measure, not permission to modify other branches or bypass normal Git safeguards.
 
 ### Update n.1
 
@@ -85,7 +85,7 @@ Hence it seems reasonable to take n.2 as reference and n.1 when how to resolve a
 
 ## 5. Carried-Forward Work from `devel2` (Checkpoints 1–25)
 
-The checkpoints below document the earlier integration work. They are not, by themselves, proof that every item is present and correct on `devel3`; the active branch must be audited against its own tree before treating them as current implementation facts.
+The checkpoints below document the earlier integration work. They are not, by themselves, proof that every item is present and correct on `devel4`; the active branch must be audited against its own tree before treating them as current implementation facts.
 
 ### Completed Source-Level Commits
 
@@ -127,7 +127,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 
 ---
 
-## 6. Integration of upstream FTLC 0.5.8–0.5.10 into `devel3`
+## 6. Historical integration of upstream FTLC 0.5.8–0.5.10 on `devel3` (carried forward as history on `devel4`)
 
 ### 6.1–6.4 Baseline, Docs & Scope (2026-12-31)
 
@@ -194,7 +194,8 @@ The checkpoints below document the earlier integration work. They are not, by th
 
 - **Done (source-only, no CI/build):** x64 carry/EFLAGS work (`ea3c995`, `c2fedd5`, `3a96934` BLS placeholder fix), AArch64 `vectorize_records()` under `full && !small` (6.44), and SHA audit corrections (`regalloc.cpp/.h`, `cache.cpp`, `run.cpp` identical; `funcalloc.h` whitespace-only). Protected branches untouched.
 - **Pending:** (1) AArch64 call-preservation/codegen ordering (`pipeline.cpp` callee-first scheduling + `FuncCode::clobbers`/tables/literal-pool boundaries); (2) remaining x64 0.5.10 delta (448+/106-, BMI2/low-bit review); (3) `driver/main.cpp` (152+/33-) + `glibc_bridge` end-to-end; (4) `sema_funcptr.cpp`, `sema_library.cpp`, `preprocess.cpp`, `targets.h` (recheck `libimage.cpp`/plugins); (5) `release.yml` + FTL TS/QEMU/archive/checksums; (6) full x64/AArch64 bootstrap, runtime, cache, and CI validation.
-- **Next:** Review `ea3c995`, `c2fedd5`, `3a96934`, 6.44 commits; port AArch64 call-preservation/ordering as one unit.
+- **Carry-forward corrections:** checkpoint 6.25 already ports `low_bits_read()` and a guarded constant-shift `RORX` case; 6.26 ports AArch64 near-data addressing with a far-range fallback; 6.44 wires record vectorization. These do not complete the remaining x64 codegen or AArch64 call-preservation work.
+- **Next:** Review the actual `devel4` tree, then port AArch64 call-preservation/ordering as one dependency-complete unit.
 
 ### 6.47 Stage-1 Compile Fixes (2026-12-31)
 
@@ -209,36 +210,17 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **`24c0f0f` (corrects 6.49):** Gated x86 intrinsics in `src/rt/prelude/intrinsics.hpp` with `#if defined(__x86_64__) && !defined(FTL_ARCH_A64)` (host is x64 during AArch64 cross-compiles, so `__aarch64__` wasn't enough).
 - Double-free / SIGABRT (signal 6) left unclassified pending post-fix rerun; source-level check only.
 
-
 ---
 
-### 6.46 Session hand-off: remaining integration work and review boundary (2026-12-31)
+## 7. Phase 3 part 2 — FTLC 0.5.10 integration on `devel4` (2027-01-01)
 
-At this checkpoint, the source-level integration work completed in sections 6.41–6.44 is committed, and the path-level corrections in 6.45 have been applied. I am stopping before making further speculative code changes so the current state can be reviewed as a coherent checkpoint.
-
-#### Completed in this session
-
-- x64 carry-aware allocation/folding and EFLAGS-preserving instruction selection are recorded in 6.41–6.43. The accidental BLS placeholder was corrected in its own commit; the current file was re-fetched and checked for the restored branch.
-- AArch64 record vectorization is now connected to the optimization pipeline under the upstream-equivalent `full && !small` gate (6.44).
-- The allocator/cache path classification was corrected using blob-SHA comparison (6.45): `regalloc.cpp/.h`, `cache.cpp`, and `run.cpp` are identical to upstream; the remaining `funcalloc.h` textual difference is whitespace only. The earlier claims that these were substantive pending ports are withdrawn.
-
-#### Still pending — do not treat as completed
-
-1. **AArch64 call-preservation and codegen ordering.** Upstream 0.5.10's `src/ir/pipeline.cpp` adds a callee-first scheduling helper and records per-function codegen ordering; `src/arch/a64/codegen.cpp` adds `FuncCode::clobbers`, `tables`, and literal-pool boundary metadata, decodes generated instructions to derive clobber masks, and uses the known callee masks plus ABI argument-register allocation to preserve values across calls. The current LZCC tree does not yet have the complete dependency chain. The `vectorize_records()` gate fixed in 6.44 is only one independent AArch64 optimizer omission; it does **not** complete the 0.5.10 AArch64 integration. This is the highest-priority remaining performance/correctness group.
-
-2. **x64 0.5.10 optimizer/codegen delta.** The current `src/arch/x64/codegen.cpp` still differs materially from upstream (the compare reports 448 additions and 106 deletions on the upstream side). The carry/EFLAGS work in 6.41–6.43 covers only a subset. In particular, the upstream low-bit-read analysis and BMI2 shift-selection changes previously inspected have not been ported in this session. They need a focused review and tests for variable and constant shifts, flags liveness, and low-bit consumers before being considered complete.
-
-3. **Driver and glibc bridge integration.** `src/driver/main.cpp` still has a substantial delta (152 additions, 33 deletions), including the `glibc_bridge` option path. `src/os/linux/elf.cpp` and `src/rt/runtime/order.txt` contain related bridge/runtime changes. The missing `glibc_bridge.h` was part of the earlier missing-file repair, but the complete option → frontend/sema → linker/runtime behavior still needs end-to-end review, including the intended glibc loader restrictions.
-
-4. **Frontend/plugin and platform deltas.** `src/front/sema_funcptr.cpp` and `src/front/sema_library.cpp` carry variadic function-pointer and dynamic-library bridge behavior. `src/front/preprocess.cpp` includes a file-open/stat race check. `src/targets.h` differs for target feature selection. These must be checked against LZCC's own language and target behavior rather than copied mechanically. Recheck the current tree before relying on earlier tentative classifications of `libimage.cpp` and plugin files; the latest compare response did not list them as changed paths.
-
-5. **Release and FTL TS wiring.** FTL TS remains a project component/tool, not part of the GCC-like C/C++ compiler core. Its source/build/release workflow should be reviewed as a separate feature group. Confirm the `release.yml` artifact names, QEMU ARM execution, source archive/checksum reproducibility, and install/upgrade semantics against the current branch before changing release behavior.
-
-6. **Integration-wide validation.** After the above code groups are integrated, run the full x64 bootstrap/self-hosting checks, AArch64 QEMU bootstrap and runtime tests, dynamic-library/glibc bridge tests, cache tests, and release workflow checks. The present commits are source-level integration only; they do not establish successful compilation or runtime correctness.
-
-#### Review notes / safe next sequence
-
-- Review commits `ea3c995`, `c2fedd5`, `3a96934`, and the two 6.44 code commits first. The log-only corrections are `6.45` and this hand-off entry.
-- Next code group should be **AArch64 call-preservation/codegen ordering**, kept separate from x64 BMI2 and driver/glibc bridge work. It spans IR scheduling metadata, AArch64 emitted-code analysis, and ABI-aware argument-register allocation; do not cherry-pick only the allocator call-mask fields.
-- No changes were made to `master` or any branch other than `devel3`. No build/test result is claimed in this entry.
-
+- **Writable target:** `devel4` only. Initial inspected head: `6d19a23e1af51f4d96d7a2de50c34804f050985c`. Do not write to `master`, `lzcc`, `devel3`, or any other branch.
+- **Upstream:** `master` at `7233e2ee3a1d51f7301efe9fee13c26480c48b9e` (FTLC 0.5.10). Common ancestor: `b4d0130073301882fcef1bbd54048f210fa94761` (FTLC 0.5.7). The upstream side has three release commits after the base; the fork side has its own integration history. This requires semantic porting, not a fast-forward.
+- `src/version.h` already declares `0.5.10`; that is a version label, not evidence that every upstream behavior is present. The 300-path branch comparison includes both-side differences and 177 FTL TS paths; do not treat that count as an unported compiler-file count.
+- **Keep distinct:** FTLC standalone/static compilation; LZCC's GCC-compatible driver and native object output; LZCC's `-shared -fPIC` / shared-runtime workflow; FTLC's upstream `dlopen` support; and the separate Linux `glibc_bridge` mechanism.
+- **Prior source ports recorded in §6:** x64 carry/EFLAGS work (6.38–6.43); narrow low-bit/BMI2 constant-shift `RORX` selection (6.25); AArch64 near-data addressing with a far-range fallback (6.26); AArch64 record vectorization (6.44); plus frontend, cache, runtime, and build fixes. These are source-level checkpoints, not test results.
+- **Remaining high-risk integration groups:** AArch64 callee-first ordering and call-preservation/clobber analysis; remaining x64 instruction selection/use analysis beyond the narrow 6.25 case; dynamic-loader and callback-entry metadata + ELF/runtime support; driver/upgrade/release behavior; and a deliberate FTL TS inclusion/distribution decision.
+- **LZCC's structural value:** two compiler personalities selected by executable name / `--driver`; a compatibility driver and system-linker boundary; native-object and runtime modes; forwarding profiles; ABI bridges with explicit limitations; plugins, generated code, library API, daemon, Git includes, freestanding and Xmake workflows. Preserve these as connected product/architecture behavior, not just individual patches.
+- **Post-merge direction (record only):** keep upstream FTLC as baseline and reapply LZCC as dependency-ordered patch groups plus explicit injection seams. For static executable vs `.o` vs `.so`, prefer mode-aware backend/object, relocation, runtime, and driver interfaces or narrow compile-time gates/adapters over scattered path-string rerouting. Do not implement this architecture during the current merge.
+- **Verification:** repository and source inspection only. No bootstrap, runtime/ABI suite, cross-target execution, or CI success is claimed. Every next commit must append its exact change, rationale, verification boundary, and follow-up to this log and the detailed p1 log when the handover changes.
+- **Detailed source of truth:** [`docs/merge/lzcc-and-ftlc-phase-3-p1-log.md`](merge/lzcc-and-ftlc-phase-3-p1-log.md). This file remains the compact handover; keep its current branch and pending-work summary synchronized with the detailed log.
