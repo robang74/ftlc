@@ -348,3 +348,10 @@ The checkpoints below document the earlier integration work. They are not, by th
 - `slp.cpp` already includes product pairing and integer sums; LZCC additionally has `Node::Alternate` and extra costing/selection logic.
 - `constants.cpp` uses LZCC's `__ftl_dl_dlsym` rather than the upstream bridge symbol. `cfg.cpp` already has branch-weight and cold/likely handling.
 - These items were inspected and intentionally not changed. Always verify current branch file contents before treating cumulative compare-patch lines as missing code. See detailed §7.18 in the p1 log.
+
+
+### 7.13 Memory/support carry-overs — verified present
+
+- `memory.cpp` already contains `widen_local_fields()` and the upstream AArch64 load-forwarding guards (missing predecessors, back-edge stores/traps, bounded scan/call barriers).
+- `support.cpp` already has `parallel_graph_erased()` and `read_regular_file()` with `O_NONBLOCK` for unknown-kind inputs unless explicitly allowed; LZCC adds further support helpers.
+- No source change was needed. Verification was source-only; no memory optimizer, special-file, parallel scheduler, or compiler tests have run. See detailed §7.19.
