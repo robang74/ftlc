@@ -584,11 +584,13 @@ jobs:
             done
           fi
           if [[ -f LICENSE ]]; then cp LICENSE artifacts/packages/LICENSE; else echo "::warning::LICENSE is missing"; fi
-          if [[ -f LICENSES/apache-2.0.txt ]]; then
-            cp LICENSES/apache-2.0.txt artifacts/packages/apache-2.0.txt
-          else
-            echo "::warning::LICENSES/apache-2.0.txt is missing"
-          fi
+          for license in apache-2.0.txt LGPL-3.0-or-later.txt GPL-3.0-or-later.txt; do
+            if [[ -f "LICENSES/$license" ]]; then
+              cp "LICENSES/$license" "artifacts/packages/$license"
+            else
+              echo "::warning::LICENSES/$license is missing"
+            fi
+          done
           {
             echo "FTLC/LZCC dotests compiler package"
             echo "version=$VERSION"
@@ -641,7 +643,7 @@ jobs:
           (
             cd artifacts/packages
             shopt -s nullglob
-            files=(./*.tar.gz ./LICENSE ./apache-2.0.txt)
+            files=(./*.tar.gz ./LICENSE ./apache-2.0.txt ./LGPL-3.0-or-later.txt ./GPL-3.0-or-later.txt)
             if [[ -f "./${PACKAGE_BASE}" ]]; then files+=("./${PACKAGE_BASE}"); fi
             (( ${#files[@]} > 0 ))
             sha256sum "${files[@]}" > checksums.txt
@@ -749,7 +751,9 @@ jobs:
 
           # License assets remain separate from the direct-download compiler.
           if [[ -f LICENSE ]]; then cp LICENSE artifacts/packages/LICENSE; fi
-          if [[ -f LICENSES/apache-2.0.txt ]]; then cp LICENSES/apache-2.0.txt artifacts/packages/apache-2.0.txt; fi
+          for license in apache-2.0.txt LGPL-3.0-or-later.txt GPL-3.0-or-later.txt; do
+            if [[ -f "LICENSES/$license" ]]; then cp "LICENSES/$license" "artifacts/packages/$license"; fi
+          done
 
           assets=()
           while IFS= read -r -d '' candidate; do
@@ -758,7 +762,7 @@ jobs:
           (
             cd artifacts/packages
             shopt -s nullglob
-            files=(./*.tar.gz ./LICENSE ./apache-2.0.txt)
+            files=(./*.tar.gz ./LICENSE ./apache-2.0.txt ./LGPL-3.0-or-later.txt ./GPL-3.0-or-later.txt)
             if [[ -f "./${PACKAGE_BASE}" ]]; then files+=("./${PACKAGE_BASE}"); fi
             (( ${#files[@]} > 0 ))
             sha256sum "${files[@]}" > checksums.txt
