@@ -151,9 +151,9 @@ jobs:
             tests/tests/driver.sh \
             tests/tests/compat/check.sh \
             tests/tests/cpp_object/check.sh \
-            tests/tests/daemon/check.sh \\
-            tests/jit/check.sh \\
-            tools/jit-api-check.sh \\
+            tests/tests/daemon/check.sh \
+            tests/jit/check.sh \
+            tools/jit-api-check.sh \
             tools/jit-api-smoke.cpp
           do
             if [[ ! -f "$path" ]]; then
