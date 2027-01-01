@@ -8911,6 +8911,28 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
         for (u8 b : {0x48, 0x83, 0xC4, 0x08, 0xC3}) out.a.byte(b);
         return;
     }
+    if (f->is_runtime && f->name == "__ftl_glibc_bridge_call") {
+        for (u8 b : {0x41, 0xFF, 0xE0}) out.a.byte(b);
+        return;
+    }
+    if (f->is_runtime && f->name == "__ftl_glibc_bridge_entry") {
+        for (u8 b : {0x48, 0x8D, 0x05, 0x01, 0x00, 0x00, 0x00, 0xC3, 0x48, 0x83, 0xEC, 0x08}) out.a.byte(b);
+        if (Function* g = find_function(m, "__ftl_glibc_bridge_thread_main")) out.calls.push_back({out.a.call(), g});
+        for (u8 b : {0x48, 0x83, 0xC4, 0x08, 0xC3}) out.a.byte(b);
+        return;
+    }
+    if (f->is_runtime && f->name == "__ftl_glibc_bridge_main_entry") {
+        for (u8 b : {0x48, 0x8D, 0x05, 0x01, 0x00, 0x00, 0x00, 0xC3, 0x48, 0x83, 0xEC, 0x08}) out.a.byte(b);
+        if (m.main) out.calls.push_back({out.a.call(), m.main});
+        for (u8 b : {0x48, 0x83, 0xC4, 0x08, 0xC3}) out.a.byte(b);
+        return;
+    }
+    if (f->is_runtime && f->name == "__ftl_glibc_bridge_start_main") {
+        for (u8 b : {0x48, 0x89, 0xC8, 0x31, 0xC9, 0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9, 0x48, 0x83, 0xEC, 0x18, 0x48,
+                     0x89, 0x24, 0x24, 0xFF, 0xD0, 0x0F, 0x0B})
+            out.a.byte(b);
+        return;
+    }
     if (f->is_runtime && f->name == "__ftl_vdso_call") {
         out.a.byte(0xFF), out.a.byte(0xE2);
         return;
@@ -9153,7 +9175,9 @@ static void emit_start(Image& img, const Module& m, bool stack_protector) {
         img.add_call(img.a.call(), exit_fn);
         return img.a.ud2();
     }
-    if (!dynamic_loading) {
+    if (glibc_bridge) {
+        img.a.mov_rr(R12, RDX, true);
+    } else if (!dynamic_loading) {
         img.a.mov_r_i32(RDI, 0x1002);
         img.a.byte(0xBE);
         img.add_abs({u32(img.a.pos()), img.link.tcb, 0, false});
@@ -9182,12 +9206,23 @@ static void emit_start(Image& img, const Module& m, bool stack_protector) {
             img.add_abs({u32(img.a.last_abs_disp), i32(g), 0, false});
         }
     if (stack_protector) {
-        if (Function* f = find_function(m, "__ftl_ssp_init"); f && !dynamic_loading) img.add_call(img.a.call(), f);
+        if (Function* f = find_function(m, "__ftl_ssp_init"); f && !dynamic_loading && !glibc_bridge)
+            img.add_call(img.a.call(), f);
         img.a.mov_rm(RDI, Mem{RSP, NoReg, 1, 0}, false);
         img.a.lea(RSI, Mem{RSP, NoReg, 1, 8});
     }
     img.a.lea(RDX, Mem{RSP, RDI, 8, 16});
-    if (m.main) img.add_call(img.a.call(), m.main);
+    if (glibc_bridge) {
+        img.a.alu_ri(Alu::And, RSP, -16, true);
+        if (Function* f = find_function(m, "__ftl_glibc_bridge_start")) {
+            img.a.mov_rr(RDX, R12, true);
+            img.add_call(img.a.call(), f);
+        } else {
+            fatal("internal: missing __ftl_glibc_bridge_start entry");
+        }
+    } else if (m.main) {
+        img.add_call(img.a.call(), m.main);
+    }
     img.a.mov_rr(RDI, RAX, false);
     img.add_call(img.a.call(), exit_fn);
     img.a.ud2();
