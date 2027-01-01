@@ -275,7 +275,7 @@ jobs:
 
       - name: Language, issue, multi-file and reject tests
         id: test-language
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -287,7 +287,7 @@ jobs:
 
       - name: GCC-compatible driver tests
         id: test-driver
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -299,7 +299,7 @@ jobs:
 
       - name: C ABI and compatibility tests
         id: test-compat
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -311,7 +311,7 @@ jobs:
 
       - name: C++ multi-translation-unit object tests
         id: test-cpp-object
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -323,7 +323,7 @@ jobs:
 
       - name: glibc dynamic-loading tests
         id: test-dlopen
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -364,7 +364,7 @@ jobs:
 
       - name: Daemon bounded-memory tests
         id: test-daemon
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -390,6 +390,7 @@ jobs:
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
+          ASSET_BUILD_OUTCOME: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
         run: |
           set -euo pipefail
           passed=0
@@ -537,8 +538,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs artifacts/packages artifacts/meta
-          # Only the tested stage-2 compiler is a binary asset. Bootstrap tools
-          # and stages 0/1 are intermediate and are deliberately excluded.
+          # Package exactly the compiler asset produced by build-release.sh.
+          # The test workflow requests only x64-linux/normal, not plugin or cross assets.
           compiler_ready=false
           tested_binary_source=not-available
           if [[ -n "$BOOTSTRAP_COMPILER_URL" && -x "$BOOTSTRAP_COMPILER_PATH" ]]; then
@@ -584,6 +585,7 @@ jobs:
               echo "stage1=$STAGE1_OUTCOME"
               echo "stage2=$STAGE2_OUTCOME"
               echo "stage3=$STAGE3_OUTCOME"
+              echo "asset_build=$ASSET_BUILD_OUTCOME"
             fi
             echo "Stage 1/2/3 outcomes: $STAGE_SUMMARY"
             echo "tests suite: $PASSED_TESTS/$TOTAL_TESTS passed (expected $EXPECTED_OK/$TOTAL_TESTS)"
@@ -599,6 +601,7 @@ jobs:
               echo "Stage 3: ${STAGE3_OUTCOME:-unknown}"
             fi
             echo "Stage 1/2/3 outcomes: ${STAGE_SUMMARY:-not-run}"
+            echo "Release asset build: ${ASSET_BUILD_OUTCOME:-not-run}"
             echo "tests suite: ${PASSED_TESTS:-0}/${TOTAL_TESTS:-0} passed (expected ${EXPECTED_OK:-NA}/${TOTAL_TESTS:-0})"
             echo "Bootstrap compiler: ${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
             echo "Bootstrap CC: ${CC:-not-set}"
@@ -661,6 +664,7 @@ jobs:
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           BUILD_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
+          ASSET_BUILD_OUTCOME: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
           PASSED_TESTS: ${{ steps.test-counts.outputs.passed }}
           TOTAL_TESTS: ${{ steps.test-counts.outputs.total }}
           STAGE_SUMMARY: ${{ steps.test-counts.outputs.stage_summary }}
@@ -796,6 +800,7 @@ jobs:
               echo "stage1_outcome=${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}"
               echo "stage2_outcome=${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}"
               echo "stage3_outcome=${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}"
+              echo "asset_build_outcome=${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}"
               echo "preflight_outcome=${{ steps.test-preflight.outcome }}"
             } > artifacts/meta/upload-fallback.txt
             tar -czf "$logs_archive" -C artifacts logs meta
@@ -881,6 +886,7 @@ jobs:
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
           PUBLISH_RELEASE: ${{ inputs.publish_release }}
           BUILD_RESULT: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
+          ASSET_BUILD_RESULT: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
           STAGE_SUMMARY: ${{ steps.test-counts.outputs.stage_summary }}
           BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
           PREFLIGHT_RESULT: ${{ steps.test-preflight.outcome }}
@@ -896,6 +902,7 @@ jobs:
               echo "- Compiler stages: not required (downloaded compiler selected)"
             else
               echo "- Compiler stage 3: \`${BUILD_RESULT:-not-run}\`"
+              echo "- Release asset build: \`${ASSET_BUILD_RESULT:-not-run}\`"
             fi
             echo "- Stage 1/2/3 outcomes: $STAGE_SUMMARY"
             echo "- Test preflight: \`${PREFLIGHT_RESULT:-not-run}\`"
