@@ -318,3 +318,13 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Upstream master has a different commit-triggered source-archive and FTL TS release pipeline; do not replace the LZCC release contract mechanically. FTL TS packaging needs a separate scope decision.
 - **Verification:** re-fetched workflow and checked tag logic, unprefixed version export, one Summary, one Publish, -Wno-padding, and build-release.sh invocation. No workflow run or release upload was executed.
 - See detailed §7.15 in the p1 log for rationale and follow-up checks.
+
+
+### 7.10 IR float narrowing for FMinNum/FMaxNum — source port, validation pending
+
+- **Code commit:** eb52f52d36451de82630cd788979a7ed7e77b1e0.
+- **File:** src/ir/narrow.cpp.
+- Added FMinNum/FMaxNum to floatish operand analysis, recursive narrowing, F64 candidate selection, and floating Phi-web arithmetic classification.
+- Preserved LZCC's additional FFma Phi-web case.
+- Direct re-check confirmed alias.cpp already has may_hang analysis/propagation and builtins.cpp already lowers fminnum/fmaxnum plus AArch64 literal strlen; those were not changed.
+- **Not yet verified:** F32/F64 narrowing, NaN and signed-zero behavior, mixed Phi webs, or optimized/unoptimized runtime equivalence. See detailed §7.16 in the p1 log.
