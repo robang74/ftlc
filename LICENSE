@@ -20,15 +20,17 @@ additions licensed under LGPL-3.0-or-later.
 Project lineage and fork attribution
 ------------------------------------
 
-The `lzcc` fork was originally developed from FTLC and published by KaruroChori at https://github.com/KaruroChori/lzcc. The present `ftlc` repository
-and release line is a merged development fork combining FTLC and `lzcc`,
-integrated and maintained by Roberto A. Foglietta.
-
-The `lzcc` licensing split follows the model stated below: code inherited
-from upstream FTLC remains under its MIT License, while additions and
+The `lzcc` line in this merged project descends from the fork published
+by KaruroChori at https://github.com/KaruroChori/lzcc. That project is itself
+based on upstream FTLC. Its licensing follows the same split described here:
+code inherited from FTLC remains under the MIT License, while additions and
 modifications made in the `lzcc` fork are licensed under LGPL-3.0-or-later,
-unless a source-file header says otherwise. Individual file headers and
-third-party notices remain authoritative for their respective code.
+unless a source-file header says otherwise.
+
+The present `ftlc` repository and release line is a merged development fork
+combining FTLC and `lzcc`, integrated and maintained by Roberto A. Foglietta.
+Individual file headers and third-party notices remain authoritative for
+their respective code.
 
 Test-suite provenance
 ---------------------
