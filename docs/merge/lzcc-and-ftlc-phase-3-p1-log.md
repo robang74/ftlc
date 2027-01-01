@@ -1,7 +1,7 @@
 # LZCC-on-FTLC Integration Guide (Condensed)
 
 **Repo:** `robang74/ftlc` | **Goal:** Maintain LZCC as a low-divergence fork on top of upstream FTLC releases.
-**Active Integration Branch:** `devel3` (the current writable integration line; earlier `devel` / `devel2` work is historical input and checkpoint evidence).
+**Active Integration Branch:** `devel4` (the only writable integration line for this work; `devel3`, `devel2`, and earlier branches are historical lineage and reference material).
 
 ---
 
@@ -29,10 +29,10 @@ Do not confuse native C object compatibility with full C++ ABI compatibility:
 
 ## 2. Human Decisions (Keep As-Is)
 
-1. `master` branch `HEAD` has been aligned with v0.5.8 also because the previous versions remain available on the same branch within the same repository.
-2. `lzcc` and `master` branches are human-only changes, AI should leave that branches untouched because they work as codebases references.
-3. `develop` branch, as its name indicates, can be continued, AI should perform `git pull --rebase` before doing a `git push` and avoid (unless human operator asked for and ok-go granted) using the `--force` option.
-4. A local off-line repository made by the human operator is providing a back-up for the project in all their branches, so far adding more commits in `devel` branch is not going to destroy information even when `--force` option is granted to be used.
+1. `master` is the upstream reference and currently points to FTLC v0.5.10; earlier release tags remain available.
+2. `master`, `lzcc`, and every integration branch other than `devel4` are read-only for this work. Do not attempt writes to them.
+3. `devel4` is the sole authorized writable target. Re-fetch its head before each write and use ordinary fast-forward commits; do not force-push or rewrite history.
+4. The maintainer has an offline backup, but that is a recovery measure, not permission to modify other branches or bypass normal Git safeguards.
 
 ### Update n.1
 - `lzcc` branch contains now the lzcc v0.5.6 which in minimal part has already been integrated into `devel` branch. Before proceeding with the integration with `ftlc` a porting is necessary.
@@ -77,7 +77,7 @@ Hence it seems reasonable to take n.2 as reference and n.1 when how to resolve a
 
 ## 5. Carried-Forward Work from `devel2` (Checkpoints 1–25)
 
-The checkpoints below document the earlier integration work. They are not, by themselves, proof that every item is present and correct on `devel3`; the active branch must be audited against its own tree before treating them as current implementation facts.
+The checkpoints below document the earlier integration work. They are not, by themselves, proof that every item is present and correct on `devel4`; the active branch must be audited against its own tree before treating them as current implementation facts.
 
 ### Completed Source-Level Commits
 - **CP1 (`a4010be`):** `src/arch/x64/att_asm.cpp` (wider cr/dr range + prefix validation) & `codegen.cpp` (FTLC lambda cache key + LZCC ISA/opt/PIC/protector/FP fingerprint).
@@ -116,12 +116,12 @@ The checkpoints below document the earlier integration work. They are not, by th
 
 ---
 
-## 6. Integration of upstream FTLC 0.5.8–0.5.10 into `devel3`
+## 6. Historical integration of upstream FTLC 0.5.8–0.5.10 on `devel3` (carried forward as history on `devel4`)
 
 ### 6.1 Baseline and branch discipline (2026-12-31)
 
-- Active target: `devel3` only. Do not write to `master`, `lzcc`, `devel`, or `devel2`.
-- Upstream source of changes: `master`, currently carrying FTLC 0.5.10.
+- Historical target for this section: `devel3` only. These entries record the branch name used during the 2026-12-31 work; they are not current write instructions.
+- Upstream source of changes: `master`, now carrying FTLC 0.5.10. The current authorized integration target is `devel4`.
 - The branch comparison reports `devel3` and `master` as diverged, with their common ancestor at `b4d0130` (the FTLC 0.5.7-era baseline). This is an integration of upstream changes on top of the LZCC fork, not a fast-forward.
 - The upstream release notes identify material changes in 0.5.8 (dynamic shared-library loading and callback bridging; multi-source TU static-entity handling), 0.5.9 (FTL TS tooling and source-based upgrades), and 0.5.10 (AArch64 code generation, register allocation/instruction selection, optimizer correctness, cache invalidation/reuse, and macOS thread-local destructors).
 - The comparison also shows a large upstream-only `ts/` subtree introduced with FTL TS. It must be treated as an upstream feature with its own build/release implications, not copied blindly into the LZCC driver or assumed compatible.
@@ -690,7 +690,7 @@ At this checkpoint, the source-level integration work completed in sections 6.41
 
 - Review commits `ea3c995`, `c2fedd5`, `3a96934`, and the two 6.44 code commits first. The log-only corrections are `6.45` and this hand-off entry.
 - Next code group should be **AArch64 call-preservation/codegen ordering**, kept separate from x64 BMI2 and driver/glibc bridge work. It spans IR scheduling metadata, AArch64 emitted-code analysis, and ABI-aware argument-register allocation; do not cherry-pick only the allocator call-mask fields.
-- No changes were made to `master` or any branch other than `devel3`. No build/test result is claimed in this entry.
+- At this historical checkpoint no changes were made to `master` or any branch other than `devel3`. No build/test result was claimed in this entry.
 
 ### 6.47 Fix two bootstrap compile errors (2026-12-31)
 
@@ -722,3 +722,66 @@ At this checkpoint, the source-level integration work completed in sections 6.41
 - The reported double-free / signal 6 remains unclassified. It may be a secondary failure during diagnostic recovery, but only a successful rerun after the intrinsic fix can establish whether it persists independently.
 - **Verification:** source-level checks confirm the release-asset flags now include `-Wno-padding` and the x86 prelude condition excludes `FTL_ARCH_A64`. No release workflow or AArch64 build has been executed in this session.
 
+
+
+---
+
+## 7. Phase 3 part 2 — FTLC 0.5.10 integration on `devel4` (2027-01-01)
+
+### 7.1 Active baseline and branch discipline
+
+- **Only writable branch:** `devel4`. Its inspected head at the start of this phase was `6d19a23e1af51f4d96d7a2de50c34804f050985c`.
+- **Upstream reference:** `master`, at `7233e2ee3a1d51f7301efe9fee13c26480c48b9e`, tagged/reported as FTLC 0.5.10. This branch is read-only.
+- **Common ancestor:** `b4d0130073301882fcef1bbd54048f210fa94761`, FTLC 0.5.7. The upstream line has three release commits after this base (0.5.8, 0.5.9, 0.5.10); the LZCC integration line has its own independent history. This is a semantic integration, not a fast-forward.
+- The version declaration in `devel4/src/version.h` already reads `0.5.10`. A version string alone does not demonstrate that all 0.5.8–0.5.10 behavior is integrated.
+- The comparison between `devel4` and `master` reports 300 changed paths. That set includes differences in both directions, LZCC-only implementation, upstream-only FTL TS, documentation, build/release tooling, and files modified on both sides. It must not be interpreted as 300 unported upstream files.
+- Keep the 2026-12-31 `devel3` entries above as historical checkpoint records. Do not silently change their branch names or commit provenance.
+
+### 7.2 Documentation corrections and source-of-truth policy
+
+- This document preserves the detailed rationale, integration playbook, and checkpoint history. The condensed companion `docs/lzcc-and-ftlc-phase-3-p2-log.md` is a navigation/handover summary, not an independent authority: keep its current branch, completion status, and pending-work summary consistent with this file.
+- The old handover text contained stale active-branch instructions and repeated a `devel3` handover after later checkpoints. The active target is now unambiguously `devel4`.
+- `docs/fork.md` is the primary description of the LZCC personality, native-object workflows, runtime forwarding, plugins, and freestanding behavior. `docs/interoperability.md` defines the ABI boundaries and limitations. `docs/build.md` describes the self-hosted build and Xmake entry points. Preserve these distinctions while integrating upstream docs.
+- Upstream shared-library loading (`dlopen`) is not the same feature as LZCC's native shared-library output (`-shared -fPIC`) or its shared FTLC runtime. Keep those three concepts separate in code and documentation.
+
+### 7.3 First current-state classification
+
+The following is an initial scope classification, not a declaration that these items have passed review:
+
+| Area | Current interpretation | Integration rule |
+|---|---|---|
+| FTLC 0.5.8–0.5.10 compiler core | Several upstream changes have already been ported in the carried-forward checkpoints, while substantial AArch64, x86-64, IR, driver, runtime, and frontend differences remain. | Re-audit the actual `devel4` files and their call sites; do not infer completion from an old commit note or blob-level equality. |
+| x86-64 carry / EFLAGS | The carry pass and EFLAGS preservation work in checkpoints 6.38–6.43 are recorded as source-level ports. | Treat this as a connected IR-to-emitter change. Validate all flag-clobbering paths and arithmetic results before calling it complete. |
+| x86-64 low-bit / BMI2 | Checkpoint 6.25 ports `low_bits_read()` and a guarded constant-shift `RORX` selection. | Do not describe the whole x86-64 0.5.10 delta as unported; review remaining instruction-selection and use-analysis changes separately. |
+| AArch64 near data / record vectorization | Checkpoints 6.26 and 6.44 record near-data addressing with far-range fallback and the `vectorize_records()` gate. | These do not replace the separate call-preservation/codegen-ordering work. |
+| Dynamic loading and glibc bridge | The 6.18–6.19 checkpoints deliberately restored an unsupported-loader fallback rather than activating an incomplete loader. | Reconcile the 0.5.10 loader, callback-entry, ELF, and runtime work as one dependency group; do not copy runtime files without the compiler-side metadata and target gates. |
+| Driver / runtime forwarding | LZCC's native-object driver and symbol-forwarding profiles are distinct from FTLC's standalone dynamic loader and from the `glibc_bridge` mechanism. | Keep command-line behavior, runtime selection, linker invocation, and ELF layout consistent across both compiler personalities. |
+| FTL TS | Upstream introduces a substantial separate `ts/` tree. | Treat it as a separate product/tooling decision with independent build, license, distribution, and release consequences. Do not blend it into the C/C++ compiler core by default. |
+| Build and release | `devel4` already contains LZCC-specific release/build work; upstream also changed release, source-upgrade, docs, and packaging behavior. | Compare workflow semantics and asset names; preserve LZCC outputs and ensure every warning/flag change reaches the actual asset builder as well as CI commands. |
+
+### 7.4 LZCC's contribution: structure and user-facing surface
+
+The integration must preserve more than isolated code patches. The LZCC contribution is also a product and architecture model:
+
+1. **Two compiler personalities in one source tree.** Invocation name and explicit `--driver=ftlc` / `--driver=cc` selection separate the standalone FTLC path from the GCC/Clang-compatible LZCC driver. Upstream improvements must not accidentally force LZCC behavior onto standalone FTLC users.
+2. **A real toolchain boundary.** LZCC adds command-line parsing and dispatch, native-object emission, linker orchestration, runtime-object and external-runtime modes, shared-runtime construction, host-symbol forwarding, and platform-specific ELF/Mach-O handling. Those features form a workflow, not a bag of independent patches.
+3. **A documented interoperability contract.** The supported C ABI and its limits, function-pointer trampolines, variadic handling, aggregate classification, and C++ ABI isolation are part of the product contract. A patch that changes one side of the boundary must be reviewed against the others.
+4. **Extension and service surfaces.** Plugins/generated code, Git includes, the library API, daemon operation, freestanding mode, and Xmake integration affect how users consume and extend the compiler. Their dispatch and build wiring matter as much as their implementation files.
+5. **Command-line UX is part of the architecture.** Executable naming, driver selection, help text, option validation, mode conflicts, diagnostics, output naming, and linker selection are stable user-facing interfaces. Integrating upstream parser/driver changes must preserve those behaviors intentionally.
+
+### 7.5 Post-merge patch-and-injection direction (record only; do not implement during this merge)
+
+After the 0.5.10 integration is complete, the intended maintenance model is to keep upstream FTLC as the clean baseline and reapply LZCC capabilities through a small number of documented, dependency-ordered patch groups plus explicit injection points.
+
+The key design pressure is output-mode selection. FTLC's default whole-program path is static and self-contained; LZCC needs relocatable object and shared-library workflows. Those modes should be selected at stable compiler seams (for example, backend/object emission, symbol and relocation handling, runtime selection, and driver/link orchestration), not by fragile path-string rerouting scattered through the source.
+
+Candidate mechanisms include compile-time feature gates (`#if / #else / #endif`), target/mode traits, narrowly scoped overloads or adapter functions, and explicit backend/driver interfaces. The final choice should follow the actual dependency graph uncovered during this merge. Avoid designing a generic injection framework prematurely.
+
+For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (b) current implementation locations, (c) upstream files/functions it must interact with, (d) stable injection seam, (e) mode/target conditions, and (f) tests proving both FTLC-default and LZCC-compatible behavior. No code change for this future model is authorized by this note; finish and verify the current merge first.
+
+### 7.6 Verification boundary and next sequence
+
+- The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
+- Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
+- Review next in dependency order: (1) AArch64 call-preservation and codegen ordering; (2) remaining x86-64 0.5.10 codegen/use-analysis differences; (3) compiler-side dynamic loading and callback metadata with Linux ELF/runtime support; (4) driver, upgrade, and build/release behavior; (5) FTL TS inclusion/exclusion decision; (6) end-to-end bootstrap, object/shared-library, runtime, and target validation.
+- Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
