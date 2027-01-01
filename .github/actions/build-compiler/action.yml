@@ -13,6 +13,18 @@ inputs:
     description: Warning flags passed to the compiler.
     required: false
     default: -Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field
+  asset_targets:
+    description: Space- or comma-separated release targets; empty selects all supported targets.
+    required: false
+    default: ""
+  asset_variants:
+    description: Space- or comma-separated asset variants (normal, plugins); empty selects both.
+    required: false
+    default: ""
+  asset_dir:
+    description: Output directory for selected release assets.
+    required: false
+    default: dist
 outputs:
   host_tools_outcome:
     description: Result of the host tools and generated-source stage.
@@ -32,6 +44,12 @@ outputs:
   self_seconds:
     description: Wall time for the stage-2 self-build, in seconds.
     value: ${{ steps.result.outputs.self_seconds }}
+  asset_build_outcome:
+    description: Result of the selected release-asset build.
+    value: ${{ steps.result.outputs.asset_build_outcome }}
+  asset_dir:
+    description: Directory containing the selected release assets.
+    value: ${{ steps.result.outputs.asset_dir }}
 runs:
   using: composite
   steps:
@@ -179,6 +197,8 @@ runs:
         done
         build/mkembed --rtmemo build/rtmemo build/gen
         test -s build/gen/rtmemo.inc
+        memo="-DFTLC_RTMEMO_IMAGE=$(sha256sum build/gen/rtmemo.inc | cut -c1-64)"
+        echo "MEMO=$memo" >> "$GITHUB_ENV"
         test -x build/stage1
         test -x build/mkembed
         test -x build/mkimage
@@ -276,6 +296,28 @@ runs:
         file build/stage1 build/stage2 build/stage3
         sha256sum build/stage1 build/stage2 build/stage3
 
+    - name: Build selected release assets
+      id: asset-build
+      if: steps.stage3.outcome == 'success'
+      shell: bash
+      continue-on-error: true
+      env:
+        ASSET_TARGETS: ${{ inputs.asset_targets }}
+        ASSET_VARIANTS: ${{ inputs.asset_variants }}
+        ASSET_DIR: ${{ inputs.asset_dir }}
+        WARN_FLAGS: ${{ inputs.warn_flags }}
+      run: |
+        set -euo pipefail
+        exec > >(tee -a artifacts/logs/asset-build.log) 2>&1
+        args=(--stage2 build/stage2 --mkembed build/mkembed --out "$ASSET_DIR")
+        if [[ -n "$ASSET_TARGETS" ]]; then args+=(--targets "$ASSET_TARGETS"); fi
+        if [[ -n "$ASSET_VARIANTS" ]]; then args+=(--variants "$ASSET_VARIANTS"); fi
+        tools/build-release.sh "${args[@]}"
+        test -s "$ASSET_DIR/latest.txt"
+        test -s "$ASSET_DIR/checksums.txt"
+        (cd "$ASSET_DIR" && sha256sum -c checksums.txt)
+        echo "asset_dir=$ASSET_DIR" >> "$GITHUB_OUTPUT"
+
     - name: Export compiler build outcomes
       id: result
       if: always()
@@ -288,6 +330,8 @@ runs:
         STAGE2_OUTCOME: ${{ steps.stage2.outcome }}
         STAGE3_OUTCOME: ${{ steps.stage3.outcome }}
         SELF_SECONDS: ${{ steps.stage2.outputs.self_seconds }}
+        ASSET_BUILD_OUTCOME: ${{ steps.asset-build.outcome }}
+        ASSET_DIR: ${{ inputs.asset_dir }}
       run: |
         set -euo pipefail
         {
@@ -297,13 +341,15 @@ runs:
           echo "stage2_outcome=${STAGE2_OUTCOME:-skipped}"
           echo "stage3_outcome=${STAGE3_OUTCOME:-skipped}"
           echo "self_seconds=${SELF_SECONDS:-}"
+          echo "asset_build_outcome=${ASSET_BUILD_OUTCOME:-skipped}"
+          echo "asset_dir=${ASSET_DIR:-dist}"
         } >> "$GITHUB_OUTPUT"
         failed=0
         for outcome in "$PREPARE_OUTCOME" "$HOST_TOOLS_OUTCOME" "$STAGE1_OUTCOME" \
-                       "$RUNTIME_MEMO_OUTCOME" "$STAGE2_OUTCOME" "$STAGE3_OUTCOME"; do
+                       "$RUNTIME_MEMO_OUTCOME" "$STAGE2_OUTCOME" "$STAGE3_OUTCOME" "$ASSET_BUILD_OUTCOME"; do
           [[ "$outcome" == success ]] || failed=1
         done
         if [[ "$failed" == 1 ]]; then
-          echo "One or more shared compiler build stages failed."
+          echo "One or more shared compiler build or asset-build stages failed."
           exit 1
         fi
