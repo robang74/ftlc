@@ -4647,8 +4647,8 @@ struct ExecutableState {
 #endif
 
 Executable::Executable(const CodegenOptions& opts) : opts_(opts), s_(new ExecutableState) {
-    copies = true;
     bottom_up = opts.optimize && !target_os_macos;
+    copies = !bottom_up;
 }
 Executable::~Executable() { delete s_; }
 
