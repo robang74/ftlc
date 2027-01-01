@@ -1,8 +1,11 @@
 # Local equivalent of the GitHub Actions release.yml and dotests.yml workflows.
 #
 # Bootstrap compiler downloads:
-#   Static x86-64 FTLC/LZCC compiler: https://github.com/robang74/ftlc/releases/latest
-#   Self-contained GCC C++ toolchain (g++ 14+): https://anaconda.org/conda-forge/gxx_linux-64
+#
+#   Static x86-64 FTLC/LZCC compiler:
+#     - https://github.com/robang74/ftlc/releases/latest
+#   Self-contained GCC C++ toolchain (g++ 14+):
+#     - https://anaconda.org/conda-forge/gxx_linux-64
 #
 # Use CXX=/path/to/g++-14 (or newer). A static FTLC/LZCC binary may also be
 # selected as CXX when its compiler interface is suitable for the host build.
