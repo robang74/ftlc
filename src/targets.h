@@ -104,6 +104,7 @@ constexpr T per_arch(T x64, T a64, T riscv64, T wasm) {
 inline constexpr bool target_os_linux = os_info.name == "linux", target_os_macos = os_info.name == "macos",
                       target_os_windows = os_info.name == "windows", target_os_wasi = os_info.name == "wasi";
 inline constexpr bool target_os_unix = target_os_linux || target_os_macos || target_os_windows;
+inline constexpr bool target_native_object = target_os_linux && (target_is_x64 || arch_info.arch == Arch::A64);
 inline constexpr bool host_is_experimental = !(target_is_x64 && target_os_linux);
 inline constexpr const char* experimental_host_name = !host_is_experimental ? ""
                                                       : target_os_macos     ? "macOS (Apple silicon)"

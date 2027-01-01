@@ -299,3 +299,19 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Preserved existing AArch64 behavior:** `devel5` already had the AArch64 raw-function selection path, which accepts only the relocation-free subset. Documentation now distinguishes x86-64 constant-pool support from the stricter AArch64 restriction.
 - **Static review performed:** compared the patch against original-author commit `3b35cfd`; checked `SymReloc` members (`pool`, `rel`, `index`, `addend`), `PoolReq` kinds, `FuncCode` code/pool/call vectors, and existing `write_output_file` API on `devel5`. The branch already handled `--emit-function` command-line parsing and AArch64 function output.
 - **Not yet verified:** no x86-64 binary build/run, executable mapping test, relocation rejection test, or `tests/jit/check.sh` run yet. The code follows the original-author implementation, but dynamic validation remains mandatory.
+
+
+### 8.8 Implementation Checkpoint 3 — AArch64 Native Object Support and Cross-Arch Driver Alignment (2027-01-01)
+
+- **Commit:** pending in this checkpoint; the following changes are being committed together to `devel5`.
+- **Files:** `src/targets.h`, `src/os/linux/native.h`, `src/os/linux/elf.cpp`, `src/driver/main.cpp`, `src/ir/lower.cpp`, `src/arch/a64/codegen.cpp`.
+- **Ported from original-author commit `3b35cfd`:**
+  - Added `target_native_object` for x86-64/AArch64 Linux.
+  - Extended the Linux ELF writer gate to both architectures.
+  - Added AArch64 ELF relocation types and mappings for call/jump26, ADRP, low-12 address operations, and explicit TLS rejection; ELF machine is selected from `arch_info.elf_machine`.
+  - Kept x86-64-only function-pointer trampoline slots behind an x86-64 build guard.
+  - Updated driver availability checks for native/runtime/external/module objects, enabled x86-64 `--emit-function` parsing/help alongside AArch64, and aligned root selection to retain normal non-constexpr functions while excluding constexpr builtins.
+  - Adapted the undefined-variable diagnostic guard so unresolved variables are deferred to the linker for native-object output on supported targets.
+  - Updated AArch64 backend setup so PIC/native-object builds enable PIE and module/runtime-object builds do not emit an executable entry sequence.
+- **Static review:** all original-author native-object hunks applied cleanly except `src/ir/lower.cpp`, whose newer/different code shape required a one-line semantically equivalent adaptation. The AArch64 codegen change was applied against the current branch's additional `data_span`/branch-range initialization. No full build or AArch64 linker/QEMU test has yet run.
+- **Next:** add the JIT module loader with its API adapted to the new size-safe v3 request, then connect and execute x86-64 JIT and AArch64 module tests.

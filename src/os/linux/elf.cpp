@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #include "backend/backend.h"
-#if defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX)
+#if (defined(FTL_ARCH_X64) || defined(FTL_ARCH_A64)) && defined(FTL_OS_LINUX)
 #include <elf.h>
 #include "os/linux/native.h"
 #endif
@@ -787,7 +787,7 @@ void write_executable_legacy(const char* path, LinkImage& img, IR::Module& m) {
         ro_glob[i] = m.globals[i].readonly && !m.globals[i].zero && !m.globals[i].tls
             && !(Ftl::pic && !m.globals[i].relocs.empty());
     for (i32 g : m.const_pool) ro_glob[g] = 1;
-#if defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX)
+#if (defined(FTL_ARCH_X64) || defined(FTL_ARCH_A64)) && defined(FTL_OS_LINUX)
     if (native_object) return write_native_object(path, img, m, glob_live, str_live, ro_glob);
 #endif
     Vec<u8> ro, data;

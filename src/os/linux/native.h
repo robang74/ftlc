@@ -5,6 +5,16 @@
 #pragma once
 namespace Ftl::Backend {
 
+#if defined(FTL_ARCH_A64)
+constexpr u32 nat_abs64 = 257, nat_abs32 = 258, nat_prel32 = 261, nat_adr_prel_pg_hi21 = 275,
+              nat_add_lo12 = 277, nat_ldst8_lo12 = 278, nat_ldst16_lo12 = 284, nat_ldst32_lo12 = 285,
+              nat_ldst64_lo12 = 286, nat_ldst128_lo12 = 299, nat_call26 = 283, nat_jump26 = 282,
+              nat_tls_unsupported = 562;
+#else
+constexpr u32 nat_abs64 = 1, nat_pc32 = 2, nat_plt32 = 4, nat_gotpc = 9, nat_abs32 = 11,
+              nat_tlsgd = 19, nat_gottpoff = 22, nat_tpoff32 = 23;
+#endif
+
 // Whole-program ELF object. Keep FTLC's runtime private to avoid interposing on libc.
 static void write_native_object(const char* path, const LinkImage& img, const IR::Module& m,
                                 const Vec<u8>& live, const Vec<u8>& strings, const Vec<u8>& ro_glob) {
@@ -153,7 +163,6 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
     auto fix = [&](u32 k, u64 at, u32 type, Address a, i64 addend) {
         rel[k].push_back({at, (u64(a.symbol) << 32) | type, a.offset + addend});
     };
-    constexpr u32 abs64 = 1, pc32 = 2, plt32 = 4, gotpc = 9, abs32 = 11, tlsgd = 19, gottpoff = 22, tpoff32 = 23;
     // Imported functions are undefined ELF symbols, just like calls to them. Data relocations need
     // the same symbol so an address taken in a static initializer can be resolved by the linker.
     UnorderedMap<String, u32> imported_functions;
@@ -183,7 +192,7 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         const String& sym = m.globals[i].link_name.empty() ? m.globals[i].name : m.globals[i].link_name;
         named[i] = {u32(symbols.size()), 0};
         symbols.push_back({name(sym), ELF64_ST_INFO(STB_GLOBAL, STT_NOTYPE), 0, SHN_UNDEF, 0, 0});
-        fix(globals[i].symbol, u64(globals[i].offset), abs64, named[i], 0);
+        fix(globals[i].symbol, u64(globals[i].offset), nat_abs64, named[i], 0);
     }
     bool module_init = false, module_fini = false;
     Vec<u8> init_bytes, fini_bytes;
@@ -196,13 +205,13 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         if (init_fn) {
             module_init = true;
             init_bytes.assign(8, 0);
-            fix(Init, 0, abs64, {Text, init_fn->text_pos}, 0);
+            fix(Init, 0, nat_abs64, {Text, init_fn->text_pos}, 0);
             sh[Init].sh_addralign = 8;
         }
         if (fini_fn) {
             module_fini = true;
             fini_bytes.assign(8, 0);
-            fix(Fini, 0, abs64, {Text, fini_fn->text_pos}, 0);
+            fix(Fini, 0, nat_abs64, {Text, fini_fn->text_pos}, 0);
             sh[Fini].sh_addralign = 8;
         }
     }
@@ -217,22 +226,23 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             if (!r.func_name.empty()) {
                 const Function* fn = find_fn(r.func_name);
                 if (fn && fn->text_pos >= 0) {
-                    fix(globals[i].symbol, globals[i].offset + r.offset, abs64, {Text, fn->text_pos}, r.addend);
+                    fix(globals[i].symbol, globals[i].offset + r.offset, nat_abs64, {Text, fn->text_pos}, r.addend);
                 } else {
                     if (!fn) fn = find_imported_function(r.func_name);
                     if (!fn) fatal("native object: missing function address target '{}'", r.func_name);
                     u32 sym = import_function_symbol(fn);
-                    fix(globals[i].symbol, globals[i].offset + r.offset, abs64, {sym, 0}, r.addend);
+                    fix(globals[i].symbol, globals[i].offset + r.offset, nat_abs64, {sym, 0}, r.addend);
                 }
             } else if (r.global_index >= 0) {
                 usize gi = usize(r.global_index);
                 Address a = m.globals[gi].imported ? named[gi] : gaddr(gi);
-                fix(globals[i].symbol, globals[i].offset + r.offset, abs64, a, r.addend);
+                fix(globals[i].symbol, globals[i].offset + r.offset, nat_abs64, a, r.addend);
             } else {
-                fix(globals[i].symbol, globals[i].offset + r.offset, abs64, literals[r.string_index], r.addend);
+                fix(globals[i].symbol, globals[i].offset + r.offset, nat_abs64, literals[r.string_index], r.addend);
             }
         }
     }
+#if defined(FTL_ARCH_X64)
     if (native_fn_slots()) {
         const u64 slots = bytes[Rodata].size(),
                   slots_size = u64(fn_pointer(first_fn + i64(m.fn_entries.size())) - native_fns);
@@ -244,21 +254,68 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             const i64 slot = fn_pointer(first_fn + i64(k));
             const u64 at = slots + u64(slot - native_fns);
             bytes[Rodata][at] = 0xE9;
-            fix(Rodata, at + 1, abs32, {Text, f->text_pos}, -(slot + 5));
+            fix(Rodata, at + 1, nat_abs32, {Text, f->text_pos}, -(slot + 5));
         }
         for (usize i = 0; i < live.size(); ++i)
             if (live[i] && m.globals[i].name == "__ftl_native_fns") {
-                fix(Data, u64(globals[i].offset), abs64, {Rodata, i64(slots)}, 0);
+                fix(Data, u64(globals[i].offset), nat_abs64, {Rodata, i64(slots)}, 0);
                 if (bytes[Data].size() < usize(globals[i].offset) + 16) bytes[Data].resize(usize(globals[i].offset) + 16);
                 std::memcpy(bytes[Data].data() + globals[i].offset + 8, &slots_size, 8);
             }
     }
+#endif
     for (const Reloc& r : img.relocs) {
+#if defined(FTL_ARCH_A64)
+        switch (r.kind) {
+        case RelocKind::A64Call26: {
+            if (r.func->undefined) {
+                u32 sym = import_function_symbol(r.func);
+                u32 w;
+                std::memcpy(&w, img.code + r.at, 4);
+                u32 type = (w & 0xFC000000u) == 0x14000000u ? nat_jump26 : nat_call26;
+                fix(Text, r.at, type, {sym, 0}, 0);
+            } else {
+                if (r.func->text_pos < 0) fatal("invalid native call target");
+                i64 disp = r.func->text_pos + r.addend - i64(r.at);
+                if ((disp & 3) || disp < -(i64{1} << 27) || disp >= (i64{1} << 27))
+                    fatal("AArch64 native call target out of range");
+                u32 w;
+                std::memcpy(&w, img.code + r.at, 4);
+                w = (w & 0xFC000000u) | (u32(disp >> 2) & 0x03FFFFFFu);
+                std::memcpy(img.code + r.at, &w, 4);
+            }
+            break;
+        }
+        case RelocKind::A64AdrPage21: {
+            Address a = r.is_string ? literals[r.index] : gaddr(r.index);
+            fix(Text, r.at, nat_adr_prel_pg_hi21, a, r.addend);
+            break;
+        }
+        case RelocKind::A64Lo12: {
+            Address a = r.is_string ? literals[r.index] : gaddr(r.index);
+            u32 w;
+            std::memcpy(&w, img.code + r.at, 4);
+            u32 type = nat_add_lo12;
+            if ((w & 0x3B000000u) == 0x39000000u) {
+                u32 scale = a64_lo12_scale(w);
+                type = scale == 0 ? nat_ldst8_lo12 : scale == 1 ? nat_ldst16_lo12
+                     : scale == 2 ? nat_ldst32_lo12 : scale == 3 ? nat_ldst64_lo12 : nat_ldst128_lo12;
+            }
+            fix(Text, r.at, type, a, r.addend);
+            break;
+        }
+        case RelocKind::A64TpSub12:
+        case RelocKind::A64MovTpOff32:
+            fix(Text, r.at, nat_tls_unsupported, gaddr(r.index), r.addend);
+            break;
+        default: fatal("unsupported relocation in native object");
+        }
+#else
         switch (r.kind) {
         case RelocKind::CallRel32: case RelocKind::CallRel32Off:
             if (r.func->undefined) {
                 u32 sym = import_function_symbol(r.func);
-                fix(Text, r.at, plt32, {sym, 0}, r.addend - 4);
+                fix(Text, r.at, nat_plt32, {sym, 0}, r.addend - 4);
             } else {
                 i64 displacement = r.func->text_pos + r.addend - (r.at + 4);
                 if (r.func->text_pos < 0 || i32(displacement) != displacement) fatal("invalid native call target");
@@ -271,30 +328,31 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             if (off < 0) {
                 if (r.kind == RelocKind::FuncAbs32 && r.func->undefined) {
                     u32 sym = import_function_symbol(r.func);
-                    fix(Text, r.at, abs32, {sym, 0}, 0);
+                    fix(Text, r.at, nat_abs32, {sym, 0}, 0);
                     break;
                 }
                 fatal("unsupported function address in native object");
             }
-            fix(Text, r.at, abs32, {Text, off}, 0);
+            fix(Text, r.at, nat_abs32, {Text, off}, 0);
             break;
         }
-        case RelocKind::TpOff32: fix(Text, r.at, tpoff32, gaddr(r.index), r.addend); break;
-        case RelocKind::GotPcRel: fix(Text, r.at, gotpc, gaddr(r.index), r.addend - 4); break;
-        case RelocKind::GotTpOff: fix(Text, r.at, gottpoff, tlsaddr(r.index), r.addend - 4); break;
-        case RelocKind::TlsGd: fix(Text, r.at, tlsgd, tlsaddr(r.index), r.addend - 4); break;
-        case RelocKind::Abs32Code: fix(Text, r.at, abs32, {Text, 0}, r.addend); break;
+        case RelocKind::TpOff32: fix(Text, r.at, nat_tpoff32, gaddr(r.index), r.addend); break;
+        case RelocKind::GotPcRel: fix(Text, r.at, nat_gotpc, gaddr(r.index), r.addend - 4); break;
+        case RelocKind::GotTpOff: fix(Text, r.at, nat_gottpoff, tlsaddr(r.index), r.addend - 4); break;
+        case RelocKind::TlsGd: fix(Text, r.at, nat_tlsgd, tlsaddr(r.index), r.addend - 4); break;
+        case RelocKind::Abs32Code: fix(Text, r.at, nat_abs32, {Text, 0}, r.addend); break;
         case RelocKind::Abs32: case RelocKind::Rel32: {
             bool pc = r.kind == RelocKind::Rel32;
-            fix(Text, r.at, pc ? pc32 : abs32, r.is_string ? literals[r.index] : gaddr(r.index), r.addend - (pc ? 4 : 0));
+            fix(Text, r.at, pc ? nat_pc32 : nat_abs32, r.is_string ? literals[r.index] : gaddr(r.index), r.addend - (pc ? 4 : 0));
             break;
         }
         default: fatal("unsupported relocation in native object");
         }
+#endif
     }
     Elf64_Ehdr h = {};
     std::memcpy(h.e_ident, "\177ELF\2\1\1", 7);
-    h.e_type = ET_REL; h.e_machine = EM_X86_64; h.e_version = EV_CURRENT;
+    h.e_type = ET_REL; h.e_machine = arch_info.elf_machine; h.e_version = EV_CURRENT;
     h.e_ehsize = sizeof h; h.e_shentsize = sizeof *sh; h.e_shnum = NewCount; h.e_shstrndx = Names;
     String out(sizeof h, 0);
     auto section = [&](u16 k, const char* label, u32 type, u64 flags, u64 align, const void* p, usize n) {

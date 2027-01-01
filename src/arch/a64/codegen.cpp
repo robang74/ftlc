@@ -4826,12 +4826,12 @@ void Executable::begin(IR::Module& m) {
     text_after.clear();
     code_after = adr_reach;
     if (!opts_.emit_function.empty()) return;
+    pie_output = target_os_macos || opts_.pie || Ftl::pic || Ftl::native_object;
     if (Ftl::freestanding) {
         s_->tcb = add_tcb_global(m);
         return;
     }
-    A64Asm& a = s_->entry.a;
-    pie_output = target_os_macos || opts_.pie;
+    // The module/runtime object has no executable entry sequence.
     Function* exit_fn = find_function(m, "__ftl_exit");
     s_->tcb = add_tcb_global(m);
     tls_bound = 64;
@@ -4844,6 +4844,8 @@ void Executable::begin(IR::Module& m) {
         lse_global = i32(m.globals.size());
         m.globals.push_back(std::move(lse));
     }
+    if (Ftl::module_object || Ftl::runtime_object) return;
+    A64Asm& a = s_->entry.a;
     data_span.reset(new DataSpan(m));
     text_after.clear();
     u64 below = 0;

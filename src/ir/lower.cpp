@@ -525,7 +525,8 @@ class Lowerer {
             for (usize k = 0; k < mod.strings.size(); ++k)
                 if (mod.strings[k].capacity() >= Program::large_string && !mod.string_used[k])
                     String().swap(mod.strings[k]);
-        if (!undefined_vars.empty() && opts.link) report_undefined_vars(undefined_vars);
+        if (!undefined_vars.empty() && opts.link && !(native_object && Ftl::target_native_object))
+            report_undefined_vars(undefined_vars);
         UnorderedSet<const Func*> uncallable;
         if (!undefined.empty()) uncallable = never_taken(sh, mod, seen, undefined);
         for (auto [g, u] : undefined) {

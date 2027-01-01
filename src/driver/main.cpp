@@ -626,8 +626,8 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "\tbuild at -O0 and -O3, run both, compare their\n"
      "\toutput (different output usually means undefined\n"
      "\tbehavior)\n"
-#if defined(FTL_ARCH_A64)
-     "--emit-function=<name>\twrite one function's raw ARM64 code to -o <file>\n"
+#if defined(FTL_ARCH_A64) || defined(FTL_ARCH_X64)
+     "--emit-function=<name>\twrite one function's raw machine code to -o <file>\n"
 #endif
      "--facts=<file>\twrite the optimizer's decisions (inlining,\n"
      "\tvectorizing) to <file> as JSON\n"},
@@ -1073,26 +1073,26 @@ Options parse_args(int argc, char** argv) {
         else if (a == "-o" && i + 1 < argc) o.output = argv[++i], o.output_set = true;
         else if (a.starts_with("-o") && a.size() > 2) o.output = a.substr(2), o.output_set = true;
         else if (a == "--native-object") {
-            if (!(Ftl::target_is_x64 && Ftl::target_os_linux))
-                option_error("'%s': native object output is supported only for x86-64 Linux", a.c_str());
+            if (!Ftl::target_native_object)
+                option_error("'%s': native object output is supported only for x86-64/AArch64 Linux", a.c_str());
             o.native_object = true;
         }
         else if (a == "--runtime-object") {
-            if (!(Ftl::target_is_x64 && Ftl::target_os_linux))
-                option_error("'%s': runtime object output is supported only for x86-64 Linux", a.c_str());
+            if (!Ftl::target_native_object)
+                option_error("'%s': runtime object output is supported only for x86-64/AArch64 Linux", a.c_str());
             o.native_object = true;
             o.runtime_object = true;
         }
         else if (a == "--external-runtime") {
-            if (!(Ftl::target_is_x64 && Ftl::target_os_linux))
-                option_error("'%s': external runtime is supported only for x86-64 Linux", a.c_str());
+            if (!Ftl::target_native_object)
+                option_error("'%s': external runtime is supported only for x86-64/AArch64 Linux", a.c_str());
             o.native_object = true;
             o.external_runtime = true;
         }
         else if (a == "--allow-cross-tu-virtual") o.allow_cross_tu_virtual = true;
         else if (a == "--module-object" || a == "--shared-object") {
-            if (!(Ftl::target_is_x64 && Ftl::target_os_linux))
-                option_error("'%s': module object output is supported only for x86-64 Linux", a.c_str());
+            if (!Ftl::target_native_object)
+                option_error("'%s': module object output is supported only for x86-64/AArch64 Linux", a.c_str());
             o.native_object = true;
             o.external_runtime = true;
             o.module_object = true;
@@ -1422,7 +1422,7 @@ Options parse_args(int argc, char** argv) {
             o.predefs += "#define " + name + " " + val + (val.ends_with('\\') ? "\n\n" : "\n");
         } else if (a == "--time") o.time_phases = true;
         else if (a == "--time=json") o.time_json = true;
-#if defined(FTL_ARCH_A64)
+#if defined(FTL_ARCH_A64) || defined(FTL_ARCH_X64)
         else if (a.starts_with("--emit-function=")) {
             o.emit_function = a.substr(sizeof("--emit-function=") - 1);
             if (o.emit_function.empty()) option_error("--emit-function requires a function name");
@@ -1619,7 +1619,7 @@ Options parse_args(int argc, char** argv) {
         option_error("--native-object requires -o app.o and a whole program");
     if (Ftl::target_os_unix && !o.native_object && !wl_export.empty())
         option_error("'%s' is an option for WebAssembly%s", wl_export.c_str(),
-                     Ftl::target_is_x64 && Ftl::target_os_linux ? " and --native-object" : ": this ftlc does not write WebAssembly");
+                     Ftl::target_native_object ? " and --native-object" : ": this ftlc does not write WebAssembly");
     if (o.native_object && o.link.dlopen)
         option_error("--native-object cannot be combined with -fdlopen (dlopen is the system's there)");
     if (o.freestanding && !(Ftl::target_os_linux || Ftl::target_os_wasi))
@@ -3960,13 +3960,13 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         }
     if (opt.runtime_object) {
         for (Func* f : prog.funcs)
-            if (f->body && !f->dispatcher && !f->implicit && !contains(prog.roots, f))
+            if (f->body && !f->dispatcher && !f->implicit && f->constexpr_kind != 3 && !contains(prog.roots, f))
                 prog.roots.push_back(f);
     }
     if (opt.module_object || (opt.external_runtime && !opt.runtime_object)) {
         for (Func* f : prog.funcs)
             if (f->body && !f->runtime && !f->dispatcher && !f->on_placeholders && (!f->implicit || f->link_name)
-                && !contains(prog.roots, f))
+                && f->constexpr_kind != 3 && !contains(prog.roots, f))
                 prog.roots.push_back(f);
     }
     if (opt.freestanding) {
@@ -3977,9 +3977,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 entry = f;
                 break;
             }
-        if (opt.native_object) {
+        if (opt.native_object || !opt.emit_function.empty()) {
             for (Func* f : prog.funcs)
-                if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit
+                if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit && f->constexpr_kind != 3
                     && !contains(prog.roots, f))
                     prog.roots.push_back(f);
         } else {
@@ -4001,8 +4001,8 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         };
         bool by_name = opt.reactor && any_of(prog.funcs, [&](const Func* f) { return f->body && exported(f); });
         for (Func* f : prog.funcs)
-            if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit && (!by_name || exported(f))
-                && !contains(prog.roots, f))
+            if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit && f->constexpr_kind != 3
+                && (!by_name || exported(f)) && !contains(prog.roots, f))
                 prog.roots.push_back(f);
     }
     Vec<Plugin::Emitted> emitted;
