@@ -357,11 +357,11 @@ The checkpoints below document the earlier integration work. They are not, by th
 - No source change was needed. Verification was source-only; no memory optimizer, special-file, parallel scheduler, or compiler tests have run. See detailed §7.19.
 
 
-### 7.14 Linux glibc bridge / dlopen — present but intentionally disabled
+### 7.14 Linux glibc bridge / dlopen — initial pre-integration audit (superseded by §7.18)
 
 - `dlopen.c`, `glibc_bridge.c`, and `glibc_bridge.h` are already byte-identical to upstream. LZCC's `elf.cpp` also contains the GlibcBridge thread-pointer/segment work and dynamic ELF layout, alongside its own native-object and legacy output paths.
-- The feature is intentionally gated off: `target_has_dlopen = false`, the driver rejects `-fdlopen`, and `order.txt` omits `dlopen.c` and `glibc_bridge.c` from the default runtime.
-- Keep it disabled for this merge. Safe activation needs a complete frontend/IR callback + `host_imports`/`host_exports`/`fn_entries`, bridge ABI, ELF, startup/exit/thread, runtime-order and driver integration with tests; do not flip one feature flag or mechanically add the runtime sources.
+- At this earlier audit point the feature was gated off: `target_has_dlopen = false`, the driver rejected `-fdlopen`, and `order.txt` omitted the bridge runtime files. This state was superseded by the implementation recorded in §7.18.
+- The earlier caution against enabling it with a single flag remains valid, but the requested integration has now wired target selection, frontend callback conversion, runtime composition, Linux lifecycle, x64/A64 startup stubs and ELF output as a coherent source group. See §7.18; validation remains pending.
 - No `-fdlopen` build or system-loader runtime test has been performed. See detailed §7.20.
 
 
@@ -382,3 +382,12 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Bridge-only runtime/startup/exit/thread changes in `posix_more.c`, `stdio_out.c`, `threads.c`, `order.txt`, and `os/linux.c` remain deferred while `target_has_dlopen` is false.
 - The only confirmed missing runtime-prelude item in this area was the contiguous iterator overload set recorded in §7.21.
 - This is source-only verification; no ABI, allocator, FP exception or AArch64 runtime tests have run. See detailed §7.22.
+
+### 7.18 Linux -fdlopen bridge — source integration wired, validation pending
+
+- **Target/driver:** Linux `-fdlopen` now selects `glibc_bridge`; non-Linux native library loading retains its separate `dynamic_loading` path.
+- **Frontend/callbacks:** new bridge query/runtime builtins dispatch to bridge hooks. LZCC uses its existing function-ID mapping, `fp_to_raw_helper()`, C-ABI callback thunks and relocation-backed function slots instead of importing upstream's `Module::callbacks` map.
+- **Runtime:** `dlopen.c` and Linux-only `glibc_bridge.c` are in runtime order; duplicate unsupported stubs were removed. Linux thread exit/create/release/fork, thread self/stack/tid queries and process exit now call bridge helpers when enabled.
+- **Backends/ELF:** x64 and A64 emit bridge call/entry/main-entry/start-main stubs and call `__ftl_glibc_bridge_start`; bridge startup keeps the loader finalizer argument, avoids overriding the glibc thread pointer, and uses bridge TLS layout. Existing Linux ELF bridge interpreter/dynamic/TLS segments and relocations remain in use.
+- **Preserved:** old native `dynamic_loading` path, native-object and external-runtime behavior, LZCC function IDs/host imports/exports, callback thunk ABI adaptation, freestanding checks, CPU gates, environment setup and architecture-specific relocation logic.
+- **Not yet verified:** option conflict matrix, compiler build, actual system-library load/symbol lookup, callbacks crossing both directions, foreign threads/TLS, fork, exit/finalizer order, x64/A64 execution and native-object interaction. See detailed §7.24.
