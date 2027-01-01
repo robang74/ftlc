@@ -277,6 +277,7 @@ A recursive Git-tree comparison of the captured branch heads found:
 - Only write to `devel5`. Do not modify `lzcc`, `master`, or any other branch.
 - Re-fetch the `devel5` head before every write and use ordinary fast-forward commits; do not force-push.
 - Make small, dependency-complete, reviewable commits and push each completed change promptly. Update this log in the same commit or immediately after each meaningful checkpoint, recording the commit SHA, changed files, validation performed, and any remaining uncertainty.
+- **Corrected sequencing gate:** no further feature imports or feature development until the remaining `devel5`↔`lzcc` alignment audit is complete and recorded. Subsequent commits should be limited to fixing build blockers and completing the comparison/verification plan. Reconcile branch differences first; only then decide whether additional original-author changes are missing and should be ported.
 - The current comparison is source/tree inspection only. No build, JIT execution, ABI compatibility test, QEMU run, or CI result is claimed by this checkpoint.
 - **Baseline CI finding (addressed):** at the captured baseline, neither `.github/workflows/dotests.yml` nor the Makefile invoked the pinned JIT/raw-function tests. They are now wired into both paths by checkpoint 8.10; actual execution remains pending.
 
@@ -352,3 +353,13 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Remote static recheck:** `devel5` contains the complete expected test hooks in `Makefile` and `.github/workflows/dotests.yml`; the Makefile was reconstructed from the clean pre-JIT revision before the additions, and the follow-up uses make-expanded compiler paths/status files rather than new shell variables. The workflow preflight uses one continuation backslash per continued line.
 - **CI status:** no push-triggered workflow run or commit status was returned for this checkpoint. The test workflow remains available for manual dispatch; no CI success is claimed.
 - **Validation still required:** build/self-host, the full `make tests` suite, workflow dispatch, v2 ABI binary compatibility, v3 in-memory source compile, x86-64 JIT module compile/lookup/call/destroy, and native-object/JIT execution on AArch64 Linux.
+
+
+### 8.13 Bootstrap Blocker — Duplicate Namespace Close (2027-01-01)
+
+- **Reported failure:** stage 1 fails in `src/api/library.cpp:299` with `expected declaration before '}' token`.
+- **Root cause:** the anonymous namespace was already closed at line 203. The hand-rewritten `compile_request_impl` tail accidentally retained a second `}` / `// namespace` at line 299.
+- **Fix commit:** `04656ad9fc963153a6d38db2dcb84c3a5eadcfca` removes only the duplicate closer. A fresh remote fetch confirms exactly one anonymous-namespace close remains, at line 203, and the v3 ABI exports follow at file scope.
+- **Missing-file check:** `src/api/jit.cpp` is already present on `devel5` (blob `b4c2dd2bacb3a6ef9797a60261f0ca9fc913d368`) and `src/unity.cpp` includes it. It was imported in checkpoint 8.9; no duplicate or replacement file was added for this correction.
+- **Validation state:** the supplied stage-1 compiler error is addressed at source level. No new workflow run or commit status was returned for fix commit `04656ad`; the build has not yet been rerun, so further compiler diagnostics remain unknown.
+- **Process correction:** the maintainer's sequencing criticism is accepted. JIT/native-object feature implementation is now frozen. Complete the remaining original-author branch alignment audit before adding more features; until then, only build-blocker fixes and audit documentation are in scope.
