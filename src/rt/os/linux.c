@@ -323,6 +323,7 @@ void __ftl_thread_exit(void* r) {
   if (!t) {
     if (__builtin_ftl_native_object()) __ftl_libc_pthread_exit(r);
     __builtin_syscall(__FTL_NR_set_tid_address, (long)&__ftl_main_thread.tid);
+    if (__builtin_ftl_glibc_bridge()) __builtin_ftl_glibc_bridge_leave(t, r);
     for (;;) __builtin_syscall(__FTL_NR_exit, 0);
   }
   if (__ftl_alloca_base)
@@ -334,6 +335,7 @@ void __ftl_thread_exit(void* r) {
 #if defined(__x86_64__) && !defined(__ftl_host_os__)
   if (__builtin_ftl_dlopen()) longjmp(((struct __ftl_dl_thread*)t)->env, 1);
 #endif
+  if (__builtin_ftl_glibc_bridge()) __builtin_ftl_glibc_bridge_leave(t, r);
   if (__builtin_ftl_native_object()) {
     __FTL_STORE4(&t->tid, 0);
     __ftl_futex_wake(&t->tid, 1);
@@ -366,6 +368,10 @@ static struct __ftl_thread* __ftl_stack_cache;
 static long __ftl_stack_cache_bytes;
 static int __ftl_stack_cache_n;
 static void __ftl_stack_release(struct __ftl_thread* t) {
+  if (__builtin_ftl_glibc_bridge()) {
+    __builtin_ftl_glibc_bridge_release(t);
+    return;
+  }
 #if defined(__x86_64__) && !defined(__ftl_host_os__)
   if (__builtin_ftl_dlopen()) {
     __FTL_DL("pthread_join", ((struct __ftl_dl_thread*)t)->handle, 0, 0, 0);
@@ -446,6 +452,7 @@ struct __ftl_thread* __ftl_thread_create_stack(void* (*fn)(void*), void* arg, lo
     return 0;
   }
   if (!stack) stack = __ftl_thread_stack;
+  if (__builtin_ftl_glibc_bridge()) return __builtin_ftl_glibc_bridge_create(fn, arg, stack, out, top);
 #if defined(__x86_64__) && !defined(__ftl_host_os__)
   if (__builtin_ftl_dlopen()) return __ftl_dl_thread_create(fn, arg, stack, out);
 #endif
@@ -821,7 +828,9 @@ static int __ftl_fork_signal(long sig) {
   __ftl_flush();
   errno = e;
   __ftl_fork_prepare();
-  long r = __builtin_syscall(__FTL_NR_clone, sig, 0, 0, 0, 0);
+  long r;
+  if (__builtin_ftl_glibc_bridge()) r = __builtin_ftl_glibc_bridge_fork(sig);
+  else r = __builtin_syscall(__FTL_NR_clone, sig, 0, 0, 0, 0);
   __ftl_fork_after(r == 0);
   return (int)__ftl_sysret(r);
 }
