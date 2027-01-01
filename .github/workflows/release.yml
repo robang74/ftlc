@@ -13,6 +13,11 @@ on:
         description: "Release tag to build and upload (for example v0.5.3)"
         required: false
         type: string
+      restore_build_cache:
+        description: "Restore the cached compiler seed (cache saving remains enabled)"
+        required: false
+        default: true
+        type: boolean
 permissions: {}
 # Centralized warning suppressions used by every release-build compiler invocation.
 env:
@@ -94,6 +99,8 @@ jobs:
           echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Seed (the previous release's compiler)
         id: seed
+        # Push/tag releases always restore; manual dispatch can opt out.
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.restore_build_cache }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: seed
@@ -151,7 +158,10 @@ jobs:
           test "$(cat dist/latest.txt)" = "$VERSION"
           (cd dist && sha256sum -c checksums.txt >/dev/null)
       - name: Summary
+        env:
+          RESTORE_BUILD_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.restore_build_cache }}
         run: |
+          echo "Seed cache restoration: $RESTORE_BUILD_CACHE" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
       # A leftover draft of this version is deleted first; a published release is never touched. A version with a
       # "-" is marked pre-release once a stable release exists, so it never becomes the latest over a stable one.
@@ -184,6 +194,7 @@ jobs:
             gh release create "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt LICENSES/LGPL-3.0-or-later.txt LICENSES/GPL-3.0-or-later.txt \
               --title "lzcc $VERSION" $pre --notes "$notes"
           fi
+      # Cache saving remains enabled when restore_build_cache is false.
       - name: Seed for the next release
         if: steps.seed.outputs.cache-hit != 'true'
         run: mkdir -p seed && cp build/stage2 seed/ftlc
