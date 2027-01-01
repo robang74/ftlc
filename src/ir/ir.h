@@ -467,6 +467,7 @@ struct Function {
     GlobalUses global_uses;
     Vec<Function*> lowered_callees;
     ThinVec<Inst*> calls;
+    ThinVec<const Function*> codegen_after;
     ThinVec<u8> no_capture;
     void* code = nullptr;
     void* memo = nullptr;

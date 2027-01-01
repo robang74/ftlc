@@ -15,7 +15,7 @@ struct FunctionSink {
     virtual void take(Function& f) = 0;
     bool memo_on = false, memo_all = false;
     virtual bool memo(Function&, int ) { return false; }
-    bool copies = false;
+    bool copies = false, bottom_up = false;
     virtual bool take_copy(Function& , const Function& ) { return false; }
     virtual bool same_code(const Function& , const Function& ) { return true; }
 };

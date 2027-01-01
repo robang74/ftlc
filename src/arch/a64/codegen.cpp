@@ -96,7 +96,13 @@ struct FuncCode {
     Vec<DataFix> data;
     Vec<CallFix> calls;
     Vec<Pair<u32, u32>> code_words;
+    RegMask clobbers = 0;
+    bool tables = false;
+    usize pool = SIZE_MAX;  // This LZCC emitter currently has no inline literal pool.
 };
+bool generated_before(const Function& f, const Function* g) {
+    return g->code && std::ranges::binary_search(f.codegen_after, g, std::less<const Function*>{});
+}
 
 bool is_fp(Ty t) { return t == Ty::F64 || t == Ty::F32; }
 bool in_v(Ty t) { return is_fp(t) || is_vec_ty(t); }
@@ -226,6 +232,19 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     static bool calls(const Inst* i) {
         return i->op == Op::Call || (i->op == Op::Syscall && !in_place_asm(i));
+    }
+    RegMask call_clobbers(const Inst* i) {
+        if (!optimized_ || f_.calls_setjmp || i->op != Op::Call || !generated_before(f_, i->callee))
+            return rf_->caller_saved;
+        RegMask m = static_cast<const FuncCode*>(i->callee->code)->clobbers, args = 0;
+        u32 n[3] = {};
+        for (const Inst* o : i->ops)
+            if (i32 r = next_arg(in_v(o->ty), n); r >= 0) {
+                RegMask reg = RegMask{1} << (in_v(o->ty) ? V + r : r);
+                if (!(m & reg)) args |= reg, kept_args_.push_back({u32(call_positions_.size() - 1), o->id, reg});
+            }
+        m |= args;
+        return m & rf_->caller_saved;
     }
     static bool in_place_asm(const Inst* i) {
         if (i->op != Op::Syscall) return false;
@@ -2410,6 +2429,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         a_.ins(ldst_reg(2, pie_output ? 2 : 1, false, S2, S1, idx, true, sf ? 3 : 2));
         if (pie_output) a_.ins(add_reg(1, S2, S1, S2));
         a_.ins(br(S2));
+        out_.tables = true;
         usize table = code_.table = code_.end = a_.pos();
         code_.fix_to = fixes_.size(), code_.data_to = out_.data.size();
         for (Block* x : jt.targets) {
@@ -4626,7 +4646,10 @@ struct ExecutableState {
 #pragma GCC diagnostic pop
 #endif
 
-Executable::Executable(const CodegenOptions& opts) : opts_(opts), s_(new ExecutableState) { copies = true; }
+Executable::Executable(const CodegenOptions& opts) : opts_(opts), s_(new ExecutableState) {
+    copies = true;
+    bottom_up = opts.optimize && !target_os_macos;
+}
 Executable::~Executable() { delete s_; }
 
 static void emit_relocate(FuncCode& out, const StartFixups& need, u32 align) {
@@ -4776,10 +4799,85 @@ FuncMemo* func_memo = nullptr;
 void FuncMemo::init() {}
 bool Executable::memo(IR::Function&, int) { return false; }
 
+static constexpr RegMask all_clobbers = ~RegMask{0};
+static RegMask written_regs(const FuncCode& c) {
+    RegMask m = RegMask{7} << 16 | RegMask{1} << LR;
+    auto x = [&](u32 r) { m |= r < 31 ? RegMask{1} << r : 0; };
+    auto v = [&](u32 r) { m |= RegMask{1} << (V + r); };
+    usize call = 0;
+    for (usize k = 0; k < min(c.a.code.size(), c.pool / 4); ++k) {
+        u32 w = c.a.code[k], d = w & 31, n = w >> 5 & 31, t2 = w >> 10 & 31;
+        while (call < c.calls.size() && c.calls[call].at < 4 * k) ++call;
+        bool fp = w >> 26 & 1;
+        switch (w >> 25 & 15) {
+            case 8: case 9: x(d); break;
+            case 10: case 11:
+                if (w >> 26 == 0x25) {
+                    if (call == c.calls.size() || c.calls[call].at != 4 * k) return all_clobbers;
+                    x(LR);
+                } else if (w >> 25 == 0x6B) {
+                    if ((w >> 21 & 15) == 1 || ((w >> 21 & 15) != 2 && !c.tables)) return all_clobbers;
+                } else if (w >> 24 == 0xD4) {
+                    if ((w & 0xFFE0001F) == 0xD4000001) x(0);
+                } else if (w >> 22 == 0x354 && (w >> 21 & 1)) {
+                    x(d);
+                }
+                break;
+            case 5: case 13:
+                if ((w & 0x1FE00000) != 0x1A400000) x(d);
+                break;
+            case 7: case 15:
+                if ((w & 0xFF20FC00) == 0x1E202000 || (w & 0xFF200C00) == 0x1E200400) break;
+                v(d);
+                if ((w & 0x5F20FC00) == 0x1E200000 || (w & 0x5F200000) == 0x1E000000
+                    || (w & 0xBFE0EC00) == 0x0E002C00)
+                    x(d);
+                break;
+            case 4: case 6: case 12: case 14: {
+                u32 kind = w >> 28 & 3, opc = w >> 22 & 3;
+                bool imm = w >> 24 & 1;
+                if (kind == 0 && fp) {
+                    for (u32 q = 0; q < 4; ++q) v((d + q) & 31);
+                    if (w >> 23 & 1) x(n);
+                } else if (kind == 0) {
+                    x(d), x(t2), x(w >> 16 & 31);
+                } else if (kind == 1) {
+                    fp ? v(d) : x(d);
+                    if (imm) x(n);
+                } else if (kind == 2) {
+                    if (opc & 1) fp ? (v(d), v(t2)) : (x(d), x(t2));
+                    if (w >> 23 & 1) x(n);
+                } else {
+                    if (fp ? opc & 1 : opc != 0) fp ? v(d) : x(d);
+                    if (imm || (t2 & 3) == 2) break;
+                    if (t2 & 1) x(n);
+                    if (w >> 21 & 1) x(d), x(w >> 16 & 31);
+                }
+                break;
+            }
+            default:
+                if (w) return all_clobbers;
+        }
+    }
+    return m;
+}
+static RegMask clobbers(const IR::Function& f, const FuncCode& c) {
+    if (f.undefined || f.calls_setjmp || f.naked_asm || c.a.code.empty() || f.name.find("setjmp") != String::npos)
+        return all_clobbers;
+    RegMask m = written_regs(c);
+    for (const CallFix& k : c.calls) {
+        if (k.target == &f) continue;
+        if (!generated_before(f, k.target)) return all_clobbers;
+        m |= static_cast<const FuncCode*>(k.target->code)->clobbers;
+    }
+    return m;
+}
+
 void Executable::take(IR::Function& f) {
     auto* code = new FuncCode;
     f.code = code;
     generate(&f, *m_, *code, opts_.optimize, target_os_macos || opts_.debug || opts_.frame_pointer);
+    code->clobbers = bottom_up ? clobbers(f, *code) : all_clobbers;
 }
 
 bool Executable::take_copy(IR::Function& dup, const IR::Function& rep) {

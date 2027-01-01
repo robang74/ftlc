@@ -30,6 +30,62 @@ Vec<u32> function_order(Module& m, const Vec<Function*>& funcs, FunctionSizes*& 
     );
 }
 
+template <class F>
+static void callees_first(Module& m, InitList<Function*> helpers, F&& fn) {
+    usize n = m.funcs.size();
+    UnorderedMap<const Function*, u32> index;
+    index.reserve(n);
+    for (usize k = 0; k < n; ++k) index[m.funcs[k]] = u32(k);
+    Vec<Vec<u32>> callees(n), before(n);
+    Vec<u64> size(n), done(n, 0), rank(n, 0);
+    for_each_function(m, m.funcs, [&](Function& f, usize k) {
+        size[k] = function_size(f) + 8;
+        for (const Function* h : helpers)
+            if (h && h != &f)
+                if (auto it = index.find(h); it != index.end()) callees[k].push_back(it->second);
+        for (const Inst* i : insts_of(f))
+            if (i->op == Op::Call && i->callee && i->callee != &f)
+                if (auto it = index.find(i->callee); it != index.end()) callees[k].push_back(it->second);
+        sort_unique(callees[k]);
+    }, false);
+    u64 work = 0;
+    for (u64 s : size) work += s;
+    u64 early = max<u64>(work / 48, 4096), latest = max<u64>(work / 12, 4096);
+    Vec<u8> state(n, 0);
+    Vec<u32> order;
+    order.reserve(n);
+    Vec<Pair<u32, u32>> stack;
+    for (u32 root = 0; root < n; ++root) {
+        if (state[root]) continue;
+        stack.push_back({root, 0}), state[root] = 1;
+        while (!stack.empty()) {
+            auto& [k, at] = stack.back();
+            if (at < callees[k].size()) {
+                u32 g = callees[k][at];
+                if (!state[g]) {
+                    stack.push_back({g, 0}), state[g] = 1;
+                    continue;
+                }
+                ++at;
+                if (state[g] == 2 && (done[g] <= early || done[g] + size[k] <= latest)) before[k].push_back(g);
+                continue;
+            }
+            u32 v = k;
+            stack.pop_back();
+            for (u32 g : before[v]) done[v] = max(done[v], done[g]), m.funcs[v]->codegen_after.push_back(m.funcs[g]);
+            sort(m.funcs[v]->codegen_after, std::less<const Function*>{});
+            done[v] += size[v], state[v] = 2;
+            order.push_back(v);
+        }
+    }
+    for (usize q = n; q-- > 0;) {
+        u32 v = order[q];
+        rank[v] += size[v];
+        for (u32 g : before[v]) rank[g] = max(rank[g], rank[v]);
+    }
+    parallel_graph(order, before, rank, work * work_ns, [&](u32 k) { fn(*m.funcs[k]); });
+}
+
 static bool has_small_allocas(const Function& f) {
     for (const Inst* i : f.blocks[0]->insts) {
         if (i->op == Op::Alloca ? i->imm > 4 && i->imm <= split_local_max : !i->is_const() && i->op != Op::Arg)
@@ -1193,6 +1249,11 @@ void optimize(Module& m, int level, FunctionSink* sink) {
         if (Facts::on) [[unlikely]] Facts::optimized(m, f);
         if (sink) sink->take(f), release_body(f);
     };
+    if (sink && sink->bottom_up) {
+        callees_first(m, {memset_fn, memmove_fn, sincos[0], sincos[1]}, phase);
+        resolve_local_constants(m);
+        return;
+    }
     for_each_function(m, m.funcs, [&](Function& f, usize k) {
         if (f.code || (rep_of[k] >= 0 && !verify)) return;
         phase(f);
