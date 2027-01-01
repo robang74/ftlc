@@ -8899,11 +8899,11 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
             out.a.byte(b);
         return;
     }
-    if (f->is_runtime && f->name == "__ftl_dl_call" && target_has_dlopen) {
+    if (f->is_runtime && f->name == "__ftl_dl_call" && dynamic_loading) {
         for (u8 b : {0x41, 0xFF, 0xE0}) out.a.byte(b);
         return;
     }
-    if (f->is_runtime && f->name == "__ftl_dl_entry" && target_has_dlopen) {
+    if (f->is_runtime && f->name == "__ftl_dl_entry" && dynamic_loading) {
         for (u8 b : {0x48, 0x8D, 0x05, 1, 0, 0, 0, 0xC3,
                      0x48, 0x83, 0xEC, 0x08})
             out.a.byte(b);
