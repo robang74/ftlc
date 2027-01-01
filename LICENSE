@@ -20,8 +20,7 @@ additions licensed under LGPL-3.0-or-later.
 Project lineage and fork attribution
 ------------------------------------
 
-The `lzcc` fork was originally developed from FTLC and published by Karuro
-Chari at https://github.com/KaruroChori/lzcc. The present `ftlc` repository
+The `lzcc` fork was originally developed from FTLC and published by KaruroChori at https://github.com/KaruroChori/lzcc. The present `ftlc` repository
 and release line is a merged development fork combining FTLC and `lzcc`,
 integrated and maintained by Roberto A. Foglietta.
 
