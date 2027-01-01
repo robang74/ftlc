@@ -15,7 +15,7 @@ on:
         default: false
         type: boolean
       restore_build_cache:
-        description: "Restore the cached compiler seed and incremental function cache (cache saving remains enabled)"
+        description: "Restore the cached compiler seed (cache saving remains enabled)"
         required: false
         default: true
         type: boolean
@@ -44,8 +44,6 @@ jobs:
       FLAGS: "-std=c++23 -O3 -Wall -Wextra"
       FTLC_CACHE: "0"
       FTLC_BUILD_TRACE: "0"
-      FTLC_CACHE_DIR: ${{ github.workspace }}/.cache/ftlc
-      FTLC_CACHE_SIZE: "1G"
       BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
       CC: seed/ftlc
       BOOTSTRAP_COMPILER_PATH: seed/ftlc
@@ -171,14 +169,13 @@ jobs:
           fi
           echo "All test runners and inputs are present at the pinned submodule revision."
 
-      - name: Restore compiler seed and incremental function cache
+      - name: Restore compiler seed
         id: build-cache
         if: ${{ inputs.restore_build_cache }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             seed/ftlc
-            .cache/ftlc
           key: tests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
           restore-keys: |
             tests-ubuntu-24.04-${{ runner.arch }}-
@@ -237,20 +234,6 @@ jobs:
           printf 'Selected bootstrap compiler: %s\n' "$REQUESTED_COMPILER_URL"
           printf 'CC=%s\n' "$PWD/ftlc"
 
-      - name: Enable function cache only when a compiler seed was restored
-        id: cache-mode
-        if: ${{ inputs.bootstrap_compiler_url == '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -x seed/ftlc ]]; then
-            echo "FTLC_CACHE=1" >> "$GITHUB_ENV"
-            echo "A cached compiler seed is present; enabling the restored function cache."
-          else
-            echo "FTLC_CACHE=0" >> "$GITHUB_ENV"
-            echo "No cached compiler seed; the inner build will run without function caching."
-          fi
-
       - name: Build compiler stages (shared with release workflow)
         id: compiler-build
         if: ${{ inputs.bootstrap_compiler_url == '' }}
@@ -284,9 +267,7 @@ jobs:
         if: steps.compiler-build.outputs.stage3_outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            seed/ftlc
-            .cache/ftlc
+          path: seed/ftlc
           key: tests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
 
       - name: Language, issue, multi-file and reject tests
@@ -604,6 +585,7 @@ jobs:
               echo "asset_build=$ASSET_BUILD_OUTCOME"
             fi
             echo "Stage 1/2/3 outcomes: $STAGE_SUMMARY"
+            echo "Release asset build: $ASSET_BUILD_OUTCOME"
             echo "tests suite: $PASSED_TESTS/$TOTAL_TESTS passed (expected $EXPECTED_OK/$TOTAL_TESTS)"
             echo "compiler_ready=$compiler_ready"
           } > artifacts/meta/build-manifest.txt
@@ -696,6 +678,7 @@ jobs:
             "glibc dlopen|${DLOPEN_OUTCOME}|artifacts/logs/dlopen.log"
             "Daemon|${DAEMON_OUTCOME}|artifacts/logs/daemon.log"
             "Compiler build|${BUILD_OUTCOME}|artifacts/logs/stage3.log"
+            "Release asset build|${ASSET_BUILD_OUTCOME}|artifacts/logs/asset-build.log"
           )
           for item in "${statuses[@]}"; do
             IFS='|' read -r name outcome logfile <<< "$item"
@@ -725,6 +708,11 @@ jobs:
                 failed=1
               fi
             done
+          fi
+
+          if [[ -z "$BOOTSTRAP_COMPILER_URL" && "$ASSET_BUILD_OUTCOME" != success ]]; then
+            echo "::error::Release asset build did not complete successfully (outcome=$ASSET_BUILD_OUTCOME)."
+            failed=1
           fi
 
           if [[ ! "$PASSED_TESTS" =~ ^[0-9]+$ || ! "$TOTAL_TESTS" =~ ^[0-9]+$ ]]; then
