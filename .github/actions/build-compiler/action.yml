@@ -273,8 +273,8 @@ runs:
         test -s build/gen/rtmemo.inc
         cmp build/stage2 build/stage3
         echo "stage2 and stage3 are byte-identical."
-        file build/stage1 build/stage2 build/stage3 build/lzcc
-        sha256sum build/stage1 build/stage2 build/stage3 build/lzcc
+        file build/stage1 build/stage2 build/stage3
+        sha256sum build/stage1 build/stage2 build/stage3
 
     - name: Export compiler build outcomes
       id: result
