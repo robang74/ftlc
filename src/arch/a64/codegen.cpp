@@ -3439,6 +3439,75 @@ class FuncGen : public FuncAlloc<FuncGen> {
         done(i, d);
     }
 
+    void vector_fields(const Inst* i) {
+        const bool load = i->ops.size() == 2;
+        const u32 n = u32(i->imm >> 8 & 7);
+        const u32 lane = u32(i->imm >> 4 & 3);
+        const u32 field = u32(i->imm & 15);
+        if (n < 2 || n > 4 || (load ? i->ops.size() != 2 : i->ops.size() != n + 1) || field >= n)
+            fatal("internal: a64: invalid VMem structure (fields={}, operands={}, lane={}, field={}) in {}",
+                  n, i->ops.size(), lane, field, codegen_fn);
+        const u32 base = Rn(i->ops[0], S1);
+        const u32 word = (load ? 0x4C400000u : 0x4C000000u)
+                       | (n == 4 ? 0 : n == 3 ? 0x4000u : 0x8000u) | lane << 10 | base << 5;
+        if (load && !live(i)) return;
+        auto zip = [&](u32 opc, u32 d, u32 x, u32 y) { a_.ins(vpermute(lane, opc, d, x, y)); };
+        auto quad = [&](u32 opc, u32 rt, i64 off) { a_.ins(ldst_uimm(4, opc, true, rt, base, u32(off))); };
+        if (n == 2) {
+            u32 x = load ? FS0 : F(i->ops[1], FS0);
+            u32 y = load ? FS1 : F(i->ops[2], FS1);
+            u32 d = load ? D(i, FS2) : FS2;
+            if (load) {
+                quad(1, x, 0);
+                quad(1, y, 16);
+                zip(field ? 5 : 1, d, x, y);
+                return done(i, d);
+            }
+            zip(3, d, x, y);
+            quad(0, d, 0);
+            zip(7, d, x, y);
+            quad(0, d, 16);
+            return;
+        }
+        if (load && n == 4) {
+            u32 d = D(i, FS0);
+            u32 first = field & 1 ? 5 : 1;
+            u32 second = field & 2 ? 5 : 1;
+            quad(1, FS0, 0);
+            quad(1, FS1, 16);
+            zip(first, FS0, FS0, FS1);
+            quad(1, FS1, 32);
+            quad(1, FS2, 48);
+            zip(first, FS1, FS1, FS2);
+            zip(second, d, FS0, FS1);
+            return done(i, d);
+        }
+        if (load) {
+            a_.ins(word | FS0);
+            u32 d = D(i, FS0);
+            if (d != FS0 + field) a_.ins(vmov(d, FS0 + field));
+            return done(i, d);
+        }
+        if (n == 4) {
+            for (u32 high = 0; high < 2; ++high) {
+                u32 opc = high ? 7 : 3;
+                u32 a = F(i->ops[1], FS0);
+                zip(opc, FS0, a, F(i->ops[3], FS1));
+                u32 b = F(i->ops[2], FS1);
+                zip(opc, FS1, b, F(i->ops[4], FS2));
+                zip(3, FS2, FS0, FS1);
+                quad(0, FS2, 32 * high);
+                zip(7, FS2, FS0, FS1);
+                quad(0, FS2, 32 * high + 16);
+            }
+            return;
+        }
+        for (u32 k = 0; k < 3; ++k)
+            if (u32 r = F(i->ops[k + 1], FS0 + k); r != FS0 + k)
+                a_.ins(vmov(FS0 + k, r));
+        a_.ins(word | FS0);
+    }
+
     void inst(Inst* i) {
         if (calls(i)) lse_held_ = false;
         if (i == paired_ || post_[i->id]) return;
