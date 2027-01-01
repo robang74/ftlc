@@ -98,6 +98,15 @@ typedef struct lzcc_compile_request_v3 {
 unsigned int lzcc_compile_v3_abi_version(void);
 int lzcc_compile_v3(const lzcc_compile_request_v3* request, const lzcc_compile_callbacks* callbacks);
 
+// Native in-memory JIT modules are supported on x86-64/AArch64 Linux.
+typedef void* (*lzcc_jit_symbol_fn)(const char* name, void* user);
+typedef struct lzcc_jit_image lzcc_jit_image;
+
+int lzcc_jit_compile(const lzcc_compile_request_v3* request, lzcc_jit_symbol_fn resolve,
+                     void* resolve_user, const lzcc_compile_callbacks* callbacks, lzcc_jit_image** image);
+void* lzcc_jit_lookup(const lzcc_jit_image* image, const char* name);
+int lzcc_jit_destroy(lzcc_jit_image* image);
+
 #ifdef __cplusplus
 }
 #endif

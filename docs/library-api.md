@@ -127,6 +127,40 @@ source-file reads and are marked uncacheable. `emit_function` asks the backend t
 self-contained function into the captured artifact; the architecture-specific relocation limits
 are documented with the backend feature and tests.
 
+## In-memory native JIT modules
+
+On x86-64 and AArch64 Linux, the API can compile a structured v3 request into a native module
+object, load that object into a managed memory mapping, and return an opaque image handle. This
+path uses the same source-text and compiler options as `lzcc_compile_v3()`; output-file and
+compile-only modes are managed internally by the JIT loader.
+
+```c
+lzcc_compile_request_v3 request = {0};
+const char* exports[] = {"jit_answer"};
+request.base.exports = exports;
+request.base.export_count = 1;
+request.base.optimization = "-O2";
+request.source_text = "extern \"C\" int jit_answer(void) { return 42; }";
+request.source_name = "jit_answer.cpp";
+
+lzcc_jit_image* image = NULL;
+int status = lzcc_jit_compile(&request, NULL, NULL, NULL, &image);
+if (status == 0) {
+    int (*answer)(void) = (int (*)(void))lzcc_jit_lookup(image, "jit_answer");
+    /* call answer(), then release the image */
+    lzcc_jit_destroy(image);
+}
+```
+
+The optional symbol resolver callback handles host imports not found in the process or FTLC
+runtime. Image destruction removes registered exit callbacks owned by the image and unmaps it.
+Thread-local storage relocations are currently rejected. Module finalizers are not run on destroy;
+avoid relying on `.fini_array` teardown for dynamically unloaded images. The caller must ensure
+that no thread is executing code from an image when it is destroyed.
+
+The C++ wrapper provides `lzcc::jit_compile()`, `lzcc::JitResult`, and the move-only
+`lzcc::JitImage` RAII handle. Exported symbols can be retrieved with `result.image.lookup(name)`.
+
 ## Building a library module
 
 A native shared library can be built from the unity source with `LZCC_LIBRARY` defined, which omits

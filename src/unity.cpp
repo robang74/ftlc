@@ -137,6 +137,7 @@
 #include "driver/upgrade.cpp"
 #include "driver/main.cpp"
 #include "api/library.cpp"
+#include "api/jit.cpp"
 #include "driver/daemon.cpp"
 #include "runtime_embed.cpp"
 #include "libimage_embed.cpp"

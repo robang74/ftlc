@@ -108,6 +108,46 @@ inline lzcc_compile_callbacks make_callbacks(CompileResult* result) {
     return callbacks;
 }
 
+struct RawRequest {
+    std::vector<const char*> sources, includes, defines, undefines, flags, link_flags, library_dirs, libraries, exports;
+    lzcc_compile_request_v3 raw{};
+
+    explicit RawRequest(const CompileRequest& request) {
+        sources = c_strings(request.sources);
+        includes = c_strings(request.include_dirs);
+        defines = c_strings(request.defines);
+        undefines = c_strings(request.undefines);
+        flags = c_strings(request.flags);
+        link_flags = c_strings(request.link_flags);
+        library_dirs = c_strings(request.library_dirs);
+        libraries = c_strings(request.libraries);
+        exports = c_strings(request.exports);
+
+        auto& base = raw.base;
+        base.sources = sources.data(); base.source_count = sources.size();
+        base.output = request.output.empty() ? nullptr : request.output.c_str();
+        base.language = request.language.empty() ? nullptr : request.language.c_str();
+        base.entry = request.entry.empty() ? nullptr : request.entry.c_str();
+        base.optimization = request.optimization.empty() ? nullptr : request.optimization.c_str();
+        base.include_dirs = includes.data(); base.include_dir_count = includes.size();
+        base.defines = defines.data(); base.define_count = defines.size();
+        base.undefines = undefines.data(); base.undefine_count = undefines.size();
+        base.flags = flags.data(); base.flag_count = flags.size();
+        base.link_flags = link_flags.data(); base.link_flag_count = link_flags.size();
+        base.library_dirs = library_dirs.data(); base.library_dir_count = library_dirs.size();
+        base.libraries = libraries.data(); base.library_count = libraries.size();
+        base.exports = exports.data(); base.export_count = exports.size();
+        base.max_memory = request.max_memory;
+        base.debug = request.debug; base.pic = request.pic; base.freestanding = request.freestanding;
+        base.compile_only = request.compile_only; base.syntax_only = request.syntax_only;
+        base.preprocess = request.preprocess; base.assembly = request.assembly;
+        base.capture_output = request.capture_output;
+        raw.source_text = request.source_text.empty() ? nullptr : request.source_text.c_str();
+        raw.source_name = request.source_name.empty() ? nullptr : request.source_name.c_str();
+        raw.emit_function = request.emit_function.empty() ? nullptr : request.emit_function.c_str();
+    }
+}
+
 }  // namespace detail
 
 // Compiles with command-line arguments in argv form. argv[0] is the program
@@ -126,61 +166,85 @@ inline CompileResult compile(const std::vector<std::string>& argv) {
 // disk.
 inline CompileResult compile(const CompileRequest& request) {
     CompileResult result;
-    std::vector<const char*> sources = detail::c_strings(request.sources);
-    std::vector<const char*> includes = detail::c_strings(request.include_dirs);
-    std::vector<const char*> defines = detail::c_strings(request.defines);
-    std::vector<const char*> undefines = detail::c_strings(request.undefines);
-    std::vector<const char*> flags = detail::c_strings(request.flags);
-    std::vector<const char*> link_flags = detail::c_strings(request.link_flags);
-    std::vector<const char*> library_dirs = detail::c_strings(request.library_dirs);
-    std::vector<const char*> libraries = detail::c_strings(request.libraries);
-    std::vector<const char*> exports = detail::c_strings(request.exports);
-
-    lzcc_compile_request raw{};
-    raw.sources = sources.data();
-    raw.source_count = sources.size();
-    raw.output = request.output.empty() ? nullptr : request.output.c_str();
-    raw.language = request.language.empty() ? nullptr : request.language.c_str();
-    raw.entry = request.entry.empty() ? nullptr : request.entry.c_str();
-    raw.optimization = request.optimization.empty() ? nullptr : request.optimization.c_str();
-    raw.include_dirs = includes.data();
-    raw.include_dir_count = includes.size();
-    raw.defines = defines.data();
-    raw.define_count = defines.size();
-    raw.undefines = undefines.data();
-    raw.undefine_count = undefines.size();
-    raw.flags = flags.data();
-    raw.flag_count = flags.size();
-    raw.link_flags = link_flags.data();
-    raw.link_flag_count = link_flags.size();
-    raw.library_dirs = library_dirs.data();
-    raw.library_dir_count = library_dirs.size();
-    raw.libraries = libraries.data();
-    raw.library_count = libraries.size();
-    raw.exports = exports.data();
-    raw.export_count = exports.size();
-    raw.max_memory = request.max_memory;
-    raw.debug = request.debug;
-    raw.pic = request.pic;
-    raw.freestanding = request.freestanding;
-    raw.compile_only = request.compile_only;
-    raw.syntax_only = request.syntax_only;
-    raw.preprocess = request.preprocess;
-    raw.assembly = request.assembly;
-    raw.capture_output = request.capture_output;
-
-    lzcc_compile_callbacks callbacks = detail::make_callbacks(&result);
     if (lzcc_compile_v3_abi_version() != LZCC_COMPILE_V3_ABI_VERSION) {
         result.status = 4;
         result.diagnostics = "incompatible lzcc compiler-library ABI v3\n";
         return result;
     }
-    lzcc_compile_request_v3 extended{};
-    extended.base = raw;
-    extended.source_text = request.source_text.empty() ? nullptr : request.source_text.c_str();
-    extended.source_name = request.source_name.empty() ? nullptr : request.source_name.c_str();
-    extended.emit_function = request.emit_function.empty() ? nullptr : request.emit_function.c_str();
-    result.status = lzcc_compile_v3(&extended, &callbacks);
+    detail::RawRequest raw(request);
+    lzcc_compile_callbacks callbacks = detail::make_callbacks(&result);
+    result.status = lzcc_compile_v3(&raw.raw, &callbacks);
+    return result;
+}
+
+
+class JitImage {
+   public:
+    JitImage() noexcept = default;
+    ~JitImage() { reset(); }
+    JitImage(const JitImage&) = delete;
+    JitImage& operator=(const JitImage&) = delete;
+    JitImage(JitImage&& other) noexcept : image_(other.image_) { other.image_ = nullptr; }
+    JitImage& operator=(JitImage&& other) noexcept {
+        if (this != &other) {
+            reset();
+            image_ = other.image_;
+            other.image_ = nullptr;
+        }
+        return *this;
+    }
+
+    [[nodiscard]] bool valid() const noexcept { return image_ != nullptr; }
+    [[nodiscard]] explicit operator bool() const noexcept { return valid(); }
+    [[nodiscard]] void* handle() const noexcept { return image_; }
+    [[nodiscard]] void* lookup(const std::string& name) const {
+        return image_ ? lzcc_jit_lookup(image_, name.c_str()) : nullptr;
+    }
+    void reset() noexcept {
+        if (image_) lzcc_jit_destroy(image_);
+        image_ = nullptr;
+    }
+    static JitImage adopt(lzcc_jit_image* image) noexcept {
+        JitImage out;
+        out.image_ = image;
+        return out;
+    }
+
+   private:
+    lzcc_jit_image* image_ = nullptr;
+};
+
+struct JitResult {
+    int status = 4;
+    std::string diagnostics;
+    std::string output;
+    JitImage image;
+
+    [[nodiscard]] bool ok() const noexcept { return status == 0; }
+    [[nodiscard]] explicit operator bool() const noexcept { return ok(); }
+};
+
+inline JitResult jit_compile(const CompileRequest& request,
+                             lzcc_jit_symbol_fn resolve = nullptr,
+                             void* resolve_user = nullptr) {
+    JitResult result;
+    if (lzcc_compile_v3_abi_version() != LZCC_COMPILE_V3_ABI_VERSION) {
+        result.status = 4;
+        result.diagnostics = "incompatible lzcc compiler-library ABI v3\n";
+        return result;
+    }
+    detail::RawRequest raw(request);
+    lzcc_compile_callbacks callbacks{};
+    callbacks.diagnostic = [](const char* data, std::size_t size, void* user) {
+        static_cast<JitResult*>(user)->diagnostics.append(data, size);
+    };
+    callbacks.output = [](const char* data, std::size_t size, void* user) {
+        static_cast<JitResult*>(user)->output.append(data, size);
+    };
+    callbacks.user = &result;
+    lzcc_jit_image* image = nullptr;
+    result.status = lzcc_jit_compile(&raw.raw, resolve, resolve_user, &callbacks, &image);
+    result.image = JitImage::adopt(image);
     return result;
 }
 

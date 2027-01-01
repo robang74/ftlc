@@ -315,3 +315,13 @@ A recursive Git-tree comparison of the captured branch heads found:
   - Updated AArch64 backend setup so PIC/native-object builds enable PIE and module/runtime-object builds do not emit an executable entry sequence.
 - **Static review:** all original-author native-object hunks applied cleanly except `src/ir/lower.cpp`, whose newer/different code shape required a one-line semantically equivalent adaptation. The AArch64 codegen change was applied against the current branch's additional `data_span`/branch-range initialization. No full build or AArch64 linker/QEMU test has yet run.
 - **Next:** add the JIT module loader with its API adapted to the new size-safe v3 request, then connect and execute x86-64 JIT and AArch64 module tests.
+
+### 8.9 Implementation Checkpoint 4 — Native JIT Loader and C++ RAII API (2027-01-01)
+
+- **Commit:** pending; implementation and log will be committed together.
+- **Files:** `src/api/jit.cpp`, `src/unity.cpp`, `include/lzcc/compile.h`, `include/lzcc/compile.hpp`, `docs/library-api.md`.
+- **Implemented:** ported the original-author ELF JIT loader for x86-64/AArch64 Linux; adapted `lzcc_jit_compile()` to accept the size-safe v3 request; JIT subcompilation now calls `lzcc_compile_v3()`, forces module-object/PIC/captured-output mode, and preserves optional in-memory source; rejects conflicting compile-only/preprocess/assembly/raw-function modes; exposed lookup/destroy; added C++ `JitImage` RAII and `jit_compile()`.
+- **ABI policy:** JIT consumes the distinct v3 request and never reads beyond the frozen v2 structure. Existing v2 `lzcc_compile()` callers remain unaffected.
+- **Static review:** the imported loader has architecture-specific ELF parsing/relocation branches and explicit TLS relocation rejection; destruction removes image-owned `atexit` entries before unmapping. No dynamic module load/lookup/call/destroy test has yet run.
+- **Known lifecycle limitation from upstream implementation:** module `.fini_array` callbacks are not executed on `lzcc_jit_destroy()`. The API documentation calls this out; callers must ensure no thread is executing the image at destruction.
+- **Next:** add an x86-64 Linux smoke test for native JIT image compile/lookup/call/destroy and wire the existing raw-function expression test into `dotests.yml` and the Makefile.
