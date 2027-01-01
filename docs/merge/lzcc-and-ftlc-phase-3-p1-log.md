@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate AArch64/x64/IR/preprocessor source ports (§7.7–7.12); (2) finish frontend semantics review, noting parse_decls TU/ODR machinery (§7.14) is an intentional LZCC superset; (3) validate and extend the LZCC release workflow fixes (§7.15) and compare build/release product scope; (4) reconcile callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (5) decide whether whole-program cache reuse is worthwhile and extend eligibility/keying for fn_entries, host imports/exports, and native-object/runtime output if enabled; (6) make an explicit FTL TS packaging decision; (7) run staged bootstrap, native-object/shared-runtime, ABI, cache, parser and target validation.
+- Review next in dependency order: (1) validate AArch64/x64/IR/preprocessor source ports (§7.7–7.12, §7.16); (2) continue the remaining backend/IR diffs (especially A64 SLP and v2f64 loop vectorization) with function-level semantic review; (3) reconcile callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and extend eligibility/keying for fn_entries, host imports/exports, and native-object/runtime output if enabled; (5) finish the parser/runtime/driver residuals; (6) validate the LZCC release workflow fixes (§7.15) without publishing; (7) make an explicit FTL TS packaging decision; (8) run staged bootstrap, native-object/shared-runtime, ABI, cache, parser and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -972,3 +972,26 @@ The workflow keeps the existing `-Wno-padding` / `-Wno-unused-function` settings
 **Verification boundary:** the modified workflow was re-fetched from `devel4` and checked structurally. No GitHub Actions run was started (the workflow can publish a release), and no YAML parser, hosted runner, release upload, or cross-target build result is claimed.
 
 **Follow-up:** test raw/`v`/`z` tags using a non-publishing validation workflow or a safe dry-run harness before the next release. Decide separately whether FTL TS artifacts should be built/published by LZCC, remain upstream-only, or be exposed as an optional package.
+
+
+### 7.16 IR float narrowing for `FMinNum` / `FMaxNum` (2027-01-01)
+
+**Code commit:** `eb52f52d36451de82630cd788979a7ed7e77b1e0`.
+
+**File:** `src/ir/narrow.cpp`.
+
+The direct `devel4...master` diff showed that the upstream 0.5.10 support for the number-preferring floating minimum/maximum operations was not fully present in the narrowing pass, despite the operations already being lowered from their builtins in `builtins.cpp`.
+
+The port adds `Op::FMinNum` and `Op::FMaxNum` to:
+- the `floatish()` operand-recursion classification;
+- the switch that recursively narrows operands;
+- the `narrow_float_candidate()` bitmask for F64 candidates;
+- the arithmetic set used when identifying floating Phi webs.
+
+**Integration correction:** `alias.cpp` already contains the full upstream `may_hang` analysis and propagation; `builtins.cpp` already lowers `__builtin_ftl_fminnum` / `__builtin_ftl_fmaxnum` and folds AArch64 literal `strlen`. Those are verified carry-overs and were not changed. The actual missing IR support was the downstream float-narrowing classification.
+
+**LZCC behavior retained:** the existing `FFma` member of the floating Phi-web arithmetic classifier remains in place. The update adds the two operations without replacing the fork's extra arithmetic case.
+
+**Verification boundary:** re-fetched `narrow.cpp` from `devel4`; checked two switch cases per new operation, the candidate bitmask, Phi-web arithmetic recognition, and retention of `FFma`. No IR unit test, numerical optimizer test, compiler build, or runtime comparison has been executed.
+
+**Required validation:** test FMinNum/FMaxNum at F32/F64 types, with constants, NaNs, signed zero, mixed F32/F64 Phi webs, and casts/bitcasts; verify both narrowing enabled and disabled produce equivalent results and preserve the intended minimum/maximum-number NaN semantics.
