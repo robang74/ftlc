@@ -783,7 +783,7 @@ For the later phase, maintain an inventory with: (a) LZCC behavior/capability, (
 
 - The branch/document/source comparisons above are repository inspections only. No bootstrap, runtime test, ABI test, cross-target execution, or CI success is claimed here.
 - Continue in small commits, and update this log with the precise files, semantic rationale, verification performed, and any unverified assumptions in each commit.
-- Review next in dependency order: (1) validate the AArch64 call-preservation port in §7.7 against generated code and runtime behavior; (2) validate the x86-64 VLane/loop-safety changes in §7.8 and memo-key dependency change in §7.9; (3) reconcile upstream callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and, if so, extend the key/eligibility rules for LZCC fn_entries, host imports/exports, and native-object/runtime output; (5) driver, upgrade, and build/release behavior; (6) FTL TS inclusion/exclusion; (7) end-to-end bootstrap, object/shared-library, runtime, and target validation.
+- Review next in dependency order: (1) validate the AArch64 call-preservation port in §7.7 against generated code and runtime behavior; (2) validate the x86-64 VLane/loop-safety changes in §7.8 and memo-key dependency change in §7.9; (3) reconcile upstream callback/glibc_bridge entry sequences with LZCC host-entry, ELF, linker, and runtime modes; (4) decide whether whole-program cache reuse is worthwhile and, if so, extend the key/eligibility rules for LZCC fn_entries, host imports/exports, and native-object/runtime output; (5) driver, upgrade, and build/release behavior; (6) FTL TS inclusion/exclusion; (7) validate the C++ static/template classifier update in §7.10; (8) end-to-end bootstrap, object/shared-library, runtime, and target validation.
 - Never write to `master`, `lzcc`, `devel3`, `devel2`, or any other branch. All writes for this phase are to `devel4` only.
 
 
@@ -853,3 +853,24 @@ This ports the upstream 0.5.10 cache-key dependencies which affect whether a pre
 **Verification boundary:** re-fetched the committed file and checked that the new may_hang fact, portable CFG epoch fields, dominance validity guard, hashed reached-global string ordinals, and transitive callee/runtime facts are present. The upstream comparison contains the same dependency rules. LZCC relocation tags and the local_consts memo exclusion remain present. No build, cache-hit/miss replay, cache corruption test, or runtime equivalence test has been executed.
 
 **Required validation:** test cache keys before/after changes to a function-pointer table target's attributes/body facts, runtime helper signatures/flags, immutable global relocation strings, and CFG analysis invalidation; verify a cached portable body does not reuse stale dominator state. Exercise cache pack and disk memo encode/decode with local/ordinary/global/string/GOT/TLS relocation forms. Then run x64 build and compile/cache replay tests before marking the change complete.
+
+
+### 7.10 C++ preprocessor translation-unit state for static templates and local-static types (2027-01-01)
+
+**Code commit:** c585b05558e15963a0c895ab62265b8ac235ba96.
+
+**File:** src/front/preprocess.cpp.
+
+The upstream 0.5.10 classifier change was ported into LZCC's existing token_state() logic:
+
+- Track whether the current declaration is a template in addition to the existing shared/inline state, resetting that flag at the same declaration boundaries.
+- Conservatively classify a file as requiring a separate translation unit when a static template declaration ends at the relevant top-level boundary.
+- Inside a function-local static context in C++, conservatively classify nested struct/class/enum/union and selected array-type syntax as requiring separate handling. This avoids incorrectly treating these declarations as safely shareable when preprocessing/parallel TU state is partitioned.
+- Preserve the existing LZCC transition: if (parens == 0 && t == Tok::Assign) is_static = false. It is not in the upstream hunk and remains part of the fork's current classifier behavior.
+- The upstream #embed input-tracking/fstat-stamp change was already present in devel4 (Track::read(path, bytes, stamp)); it was inspected and intentionally not duplicated.
+
+**Integration rationale:** this is a preprocessing/unit-boundary correctness rule, not a compiler backend optimization. It belongs alongside LZCC's unit partitioning and incremental input tracking, and should not be mixed into linker or native-object work.
+
+**Verification boundary:** re-fetched the modified file and checked that the template flag is initialized/reset, template tokens update it, both new conservative classification guards are present, the LZCC assignment reset remains, and #embed tracking remains unchanged. No preprocessing test, multi-TU C++ build, cache replay test, or compiler build has been run.
+
+**Required validation:** test static template definitions at namespace and local scopes; nested local-static classes/structs/enums/unions and array declarations in C++; verify files classified into the conservative state do not get merged/parallelized incorrectly; verify ordinary inline/template declarations remain correctly shareable; exercise #embed input tracking and incremental cache invalidation.
