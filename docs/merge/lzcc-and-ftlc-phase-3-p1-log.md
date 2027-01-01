@@ -1013,3 +1013,20 @@ Two related upstream 0.5.10 lowerer changes were adapted into LZCC's ABI and int
 **Verification boundary:** re-fetched lower.cpp; checked the runtime-template/NEON gate, NEON-sensitive VToInt condition, and preservation of the LZCC C++ ABI, C runtime ABI, host-import, and x86-vector feature checks. The AArch64 emitter's Op::VToInt cases were inspected. No build, template ABI executable, AArch64 runtime, or intrinsic test was run.
 
 **Required validation:** test an AArch64 runtime template with copy-in reference parameters, including aggregate and scalar reference types; compare caller/callee argument layout and ensure non-template runtime functions remain unchanged. Exercise every VToIntKind supported by the lowering on AArch64, alongside rejection of the same intrinsic where NEON is absent and the x86 vector path is unavailable.
+
+
+### 7.18 IR/backend optimizer carry-overs and intentional divergence (2027-01-01)
+
+Direct reads of the complete `devel4` and `master` source files were used to distinguish present behavior from textual/branch-diff noise. No additional code changes were justified in this audit:
+
+- `src/ir/alias.cpp`: the current LZCC file already contains `has_endless_loop()`, initialization of `Function::may_hang`, propagation through write summaries, and the fixed-point update. This was rechecked after the earlier compare-patch output appeared to suggest the code was missing.
+- `src/ir/builtins.cpp`: already lowers `__builtin_ftl_fminnum` / `__builtin_ftl_fmaxnum` and performs the AArch64 literal `strlen` fold. The matching downstream narrow-pass support was the actual missing piece ported in §7.16.
+- `src/ir/simplify.cpp`: the current file already contains the relevant `Op::Carry` boolean classification, known-zero facts for zero extensions and unsigned byte/word loads, FMinNum-related ARM simplification, bit-mask combination, Add-constant difference canonicalization, and AArch64 reciprocal-invariant division sequence. Keep the LZCC extra simplification rules rather than transplanting the upstream file.
+- `src/ir/unroll.cpp`: the short-tail guard and AArch64 loop-vectorization paths are already present. The LZCC version adds `v2f64` vector-width/loop handling beyond the upstream file; do not replace it with the shorter upstream implementation.
+- `src/ir/slp.cpp`: the product-pairing and integer-sum passes are already present. LZCC also has the `Node::Alternate` lane pattern and additional target-specific costing/selection logic; retain that extension.
+- `src/ir/cfg.cpp`: branch-weight and cold/likely path handling are already in the current file; the remaining line-level divergence is mixed into LZCC's own CFG policy and was not a safe candidate for mechanical patching.
+- `src/ir/constants.cpp`: upstream's glibc bridge dlsym special case maps to LZCC's `__ftl_dl_dlsym` runtime symbol. The upstream `__ftl_glibc_bridge_dlsym` name is not applicable to this branch's disabled bridge/dlopen contract. The reciprocal-division/NEON machinery is already present.
+
+**Important process correction:** the GitHub compare patch can show upstream's cumulative commit delta, but it does not by itself prove that a line is absent from the current `devel4` file. For each candidate integration, fetch both current branch files and verify the actual implementation and call sites before editing. The direct content checks above supersede the earlier provisional classification of some of these IR items as pending.
+
+**Verification boundary:** fetched both complete branch copies of alias.cpp, builtins.cpp, simplify.cpp, unroll.cpp, slp.cpp, cfg.cpp, and constants.cpp; checked the feature markers listed above. No optimizer unit tests, backend build, assembly inspection, or runtime differential test has been executed.
