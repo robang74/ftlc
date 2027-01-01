@@ -287,5 +287,15 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Files:** `src/support/common.h`, `src/front/include_expand.cpp`, `src/api/library.cpp`, `include/lzcc/compile.h`, `include/lzcc/compile.hpp`, and `docs/library-api.md`.
 - **Implemented:** in-memory source storage and source-reader dispatch; source marked uncacheable; v3 request carries the old v2 request as `base` plus `source_text`, `source_name`, and `emit_function`; v2 entry point and structure layout remain unchanged; C++ wrapper constructs and calls the v3 request and checks the v3 ABI version.
 - **Compatibility intent:** `lzcc_compile()` continues to read only `lzcc_compile_request` v2. New clients use `lzcc_compile_v3()` after checking `lzcc_compile_v3_abi_version()`. This is a deliberate safer variation from upstream PR #58.
-- **Static review performed:** confirmed the existing v2 declaration is not enlarged; v3 has a distinct type and exported version/compile entry points; the API call passes bounded `StringView` values synchronously and clears the global memory-source views after the call; in-memory source is excluded from caching.
+- **Static review performed:** confirmed the existing v2 declaration is not enlarged; v3 has a distinct type and exported version/compile entry points; the API call passes bounded `StringView` values synchronously and clears the global memory-source views after the call; in-memory source is excluded from caching. The `compile.hpp` wrapper uses the explicit v3 ABI version function before invoking the v3 symbol.
 - **Not yet verified:** no compiler build, C/C++ ABI binary compatibility test, in-memory include test, raw function generation test, or runtime execution has been run. Next step is x86-64 raw function backend implementation, then JIT/native module work and CI wiring.
+
+
+### 8.7 Implementation Checkpoint 2 — x86-64 Raw Function Emission (2027-01-01)
+
+- **Commit:** `5c7d59d49cd02bd3b407028f50f9b16ce5db6cc1` (pushed to `devel5`).
+- **Files:** `src/arch/x64/codegen.cpp`, `docs/command-line.md`.
+- **Implemented from the original-author feature delta:** bypass whole-image setup for `--emit-function`; extract exactly one non-runtime function's machine code; append and align its constant-pool entries; patch supported RIP-relative constant-pool references; reject ambiguous/missing functions, call/assembly relocations, non-pool or non-absolute data relocations, and invalid/out-of-range pool fixups.
+- **Preserved existing AArch64 behavior:** `devel5` already had the AArch64 raw-function selection path, which accepts only the relocation-free subset. Documentation now distinguishes x86-64 constant-pool support from the stricter AArch64 restriction.
+- **Static review performed:** compared the patch against original-author commit `3b35cfd`; checked `SymReloc` members (`pool`, `rel`, `index`, `addend`), `PoolReq` kinds, `FuncCode` code/pool/call vectors, and existing `write_output_file` API on `devel5`. The branch already handled `--emit-function` command-line parsing and AArch64 function output.
+- **Not yet verified:** no x86-64 binary build/run, executable mapping test, relocation rejection test, or `tests/jit/check.sh` run yet. The code follows the original-author implementation, but dynamic validation remains mandatory.
