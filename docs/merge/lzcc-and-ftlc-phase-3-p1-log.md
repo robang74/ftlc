@@ -1042,3 +1042,18 @@ A direct fetch of both complete branch files confirmed that the relevant upstrea
 **Decision:** these are carried-over upstream correctness/performance changes, not pending integration. Do not copy their cumulative compare-patch additions into the fork a second time. No code change was required.
 
 **Verification boundary:** fetched both complete branch versions and confirmed the named functions and key conditions by exact source inspection. No special-file runtime test, memory-pass test, parallel graph stress test, or build was run.
+
+
+### 7.20 Linux glibc bridge / dlopen runtime — infrastructure present, feature gate intentionally disabled (2027-01-01)
+
+A direct comparison of current `devel4` and upstream `master` confirms that the bridge is not a missing file-port:
+
+- `src/rt/runtime/dlopen.c`, `src/rt/runtime/glibc_bridge.c`, and `src/os/linux/glibc_bridge.h` are byte-identical to upstream v0.5.10.
+- `src/os/linux/elf.cpp` already contains the `GlibcBridge` segment/thread-pointer integration, dynamic ELF metadata writer, and A64 literal relocation handling. The file is much larger in LZCC because it also handles native objects, legacy/static output variants, richer section/symbol metadata, and LZCC image/link modes; do not replace it with upstream's smaller writer.
+- `src/targets.h` sets `target_has_dlopen = false`. The driver recognizes `-fdlopen` but rejects it for this target at option validation, and disallows mixing it with `--native-object`.
+- `src/rt/runtime/order.txt` deliberately omits `dlopen.c` and `glibc_bridge.c`, even though the source files are present. The normal LZCC runtime therefore does not link the bridge entry points.
+- LZCC's dynamic-loading path has additional mode/driver and ABI dependencies; its executable writer can construct dynamic output, but that is not sufficient to make the glibc bridge callable from the compiled program.
+
+**Decision:** keep `target_has_dlopen` disabled during this integration. Do not enable it or add the two runtime files to the default order as a narrow patch. A safe activation requires one end-to-end feature group: frontend/IR callback and host-entry metadata, function-entry layout, AArch64/x64 bridge call ABI, Linux ELF dynamic sections and symbol/relocation behavior, runtime order and startup/exit/thread hooks, driver option constraints, and explicit tests for system-loader and LZCC native-object/shared-runtime combinations. The upstream `Module::callbacks` model is absent in LZCC; `host_imports`, `host_exports`, and `fn_entries` are the corresponding fork surfaces and must be reconciled, not ignored.
+
+**Verification boundary:** fetched both complete branch copies of the three bridge files and the current `targets.h`, `order.txt`, `main.cpp`, and `elf.cpp`; confirmed the byte identities, disabled target flag, driver rejection, runtime omission, and ELF writer bridge path. No `-fdlopen` build or system-library runtime test was run.
