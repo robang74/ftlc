@@ -196,6 +196,7 @@ struct __ftl_thread {
 };
 __thread struct __ftl_thread* __ftl_self_thread;
 void* __ftl_self_tp(void) {
+  if (__builtin_ftl_glibc_bridge()) return __builtin_ftl_glibc_bridge_self();
   if ((__builtin_ftl_native_object() || __builtin_ftl_dlopen()) && __ftl_self_thread) return (char*)__ftl_self_thread - 64;
   return (void*)__builtin_ftl_asm(19);
 }
@@ -613,6 +614,7 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
     return 0;
   }
 #endif
+  else if (__builtin_ftl_glibc_bridge()) __builtin_ftl_glibc_bridge_stack(h, &lo, &hi);
   else lo = (long)h->map + 4096, hi = (long)h->map + h->map_size;
   a->__stack = hi > lo ? hi - lo : __ftl_thread_stack;
   a->__r[1] = lo + a->__stack;
@@ -691,6 +693,8 @@ void __ftl_cleanup_unwind(void) {
 }
 int pthread_yield(void) { return sched_yield(); }
 int __ftl_thread_tid(pthread_t t) {
+  if (__builtin_ftl_glibc_bridge() && t != (pthread_t)&__ftl_main_thread)
+    return __builtin_ftl_glibc_bridge_tid((struct __ftl_thread*)t);
   if (t != (pthread_t)&__ftl_main_thread) {
     if (__builtin_ftl_dlopen())
       while (__FTL_LOAD4(&((struct __ftl_thread*)t)->tid) == -1) sched_yield();
