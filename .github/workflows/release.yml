@@ -114,14 +114,7 @@ jobs:
           seed_compiler: seed/ftlc
           flags: ${{ env.FLAGS }}
           warn_flags: ${{ env.WARN_FLAGS }}
-      # Produces every supported target (normal and plugin-enabled), latest.txt and checksums.txt.
-      - name: Build release assets
-        run: |
-          echo "Release asset-build runner architecture: $(uname -m)"
-          echo "Stage-2 compiler artifact:"
-          file build/stage2
-          sha256sum build/stage2
-          bash tools/build-release.sh --stage2 build/stage2 --mkembed build/mkembed --out dist
+      # The shared build action generated the full release target/variant set in dist/.
       - name: Verify release assets
         run: |
           test "$(cat dist/latest.txt)" = "$VERSION"
