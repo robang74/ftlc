@@ -9345,6 +9345,10 @@ Hash128 code_key_t(const Function& f, const Module& m, const CodegenOptions& o, 
                         return g->is_runtime && !g->user_body && g->name == "memcpy" && g->params.size() == 3;
                     }));
     key_u64(h, u64(f.next_id));
+    const bool doms = !portable || f.dom_epoch == f.cfg_epoch;
+    if (portable)
+        key_u64(h, u64(doms) | u64(f.rpo_epoch == f.cfg_epoch) << 1 | u64(f.loop_epoch == f.cfg_epoch) << 2
+                       | u64(f.reach_epoch == f.cfg_epoch) << 3);
     h.add_u64(f.blocks.size());
     for (const Block* b : f.blocks) {
         key_u64(h, u64(b->id) | u64(b->cold) << 32 | u64(b->in_handler) << 33);
@@ -9352,7 +9356,7 @@ Hash128 code_key_t(const Function& f, const Module& m, const CodegenOptions& o, 
             key_u64(h, u64(b->dispatch) | u64(b->hint_cold) << 1 | u64(b->vector_loop) << 2 | u64(b->likely_case) << 3),
                 key_u64(h, b->count);
         key_u64(h, u64(b->rpo) | u64(u32(b->loop_depth)) << 32);
-        key_u64(h, b->idom ? u64(b->idom->id) : ~u64{0});
+        key_u64(h, doms && b->idom ? u64(b->idom->id) : ~u64{0});
         h.add_u64(b->preds.size());
         for (const Block* p : b->preds) key_u64(h, u64(p->id));
         h.add_u64(b->succs.size());
@@ -9573,7 +9577,7 @@ static void key_callee_facts(KeyWords& h, const Function& c) {
     key_u64(h, u64(c.ret_bool) | u64(c.vec_alloc) << 1 | u64(c.calls_vec_alloc) << 2 | u64(c.user_body) << 3
                    | u64(c.undefined) << 4 | u64(c.tmpl_inst) << 5 | u64(c.naked_asm) << 6 | u64(c.fnptr_thunk) << 7
                    | u64(c.fnptr_unchecked) << 8 | u64(c.may_div) << 9 | u64(c.stack_vectors) << 10
-                   | u64(c.calls_setjmp) << 11 | u64(c.dispatch_targets) << 16 | u64(c.sret_size) << 32);
+                   | u64(c.calls_setjmp) << 11 | u64(c.may_hang) << 12 | u64(c.dispatch_targets) << 16 | u64(c.sret_size) << 32);
     key_bytes(h, c.restrict_params);
     key_bytes(h, c.deref_params);
     key_bytes(h, c.params);
@@ -9582,9 +9586,9 @@ static void key_callee_facts(KeyWords& h, const Function& c) {
     for (const Function* t : c.fnptr_table) key_name(h, t ? StringView(t->name) : StringView());
 }
 
-static void key_reached_globals(KeyWords& h, const Module& m, const CodeRefs& refs) {
+static void key_reached_globals(KeyWords& h, const Module& m, CodeRefs& refs) {
     const Vec<i32>& named = refs.globals.list;
-    Vec<i32> reached = named;
+    Vec<i32> reached = named, strings;
     UnorderedMap<i32, usize> seen;
     for (i32 g : named) seen.try_emplace(g, seen.size());
     for (usize k = 0; k < reached.size(); ++k) {
@@ -9598,8 +9602,18 @@ static void key_reached_globals(KeyWords& h, const Module& m, const CodeRefs& re
                 auto [it, fresh] = seen.try_emplace(r.global_index, seen.size());
                 key_u64(h, it->second);
                 if (fresh) reached.push_back(r.global_index);
-            }
+            } else if (r.string_index >= 0) strings.push_back(r.string_index);
     }
+    for (i32 g : reached) refs.globals.ordinal(g);
+    for (i32 s : strings) refs.strings.ordinal(s);
+}
+
+static void key_reached_callees(KeyWords& h, CodeRefs& refs, const Vec<const Function*>& runtime) {
+    for (usize k = 0, n = refs.callees.size(); k < n; ++k)
+        for (Function* t : refs.callees.list[k]->fnptr_table)
+            if (t) key_u64(h, u64(refs.callees.ordinal(t))), key_callee_facts(h, *t);
+    for (const Function* g : runtime)
+        key_u64(h, u64(refs.callees.ordinal(const_cast<Function*>(g)))), key_callee_facts(h, *g);
 }
 
 bool Executable::memo(IR::Function& f, int level) {
@@ -9657,7 +9671,13 @@ bool Executable::memo(IR::Function& f, int level) {
                     key_global(h, m, r.global_index, false, &p->refs), key_u64(h, at(m.written_globals, r.global_index));
                 else if (r.string_index >= 0) h.field(m.strings[r.string_index]);
         }
-        if (exact) key_reached_globals(h, m, p->refs);
+        if (exact) {
+            key_reached_globals(h, m, p->refs);
+            Vec<const Function*> runtime;
+            for (const Function* g : s_->memo_calls)
+                if (g->name == "__ftl_sincosf2" ? trig : g->name == "__ftl_sincos2" ? trig2 : true) runtime.push_back(g);
+            key_reached_callees(h, p->refs, runtime);
+        }
         usize at = 0;
         auto runtime_calls = [&](bool mem, Hasher with) {
             for (const Function* g : s_->memo_calls) {
