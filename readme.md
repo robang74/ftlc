@@ -102,6 +102,10 @@ FTLC is a fast C23 and C++23 compiler with its own runtime and library. It compi
 
 Upstream FTLC code is MIT licensed, with a runtime exception: programs you compile with lzcc/FTLC are yours. The lzcc fork's additions and modifications are LGPL-3.0-or-later; see [LICENSE](LICENSE) for the split and `LICENSES/` for the LGPL and GPL texts. A few math routines come from LLVM and Arm under Apache 2.0 with LLVM exceptions. FTLC and its logo are trademarks of Rysana, Inc.; this fork uses the separate name `lzcc` (“lazy c compiler”). The glibc is LGPL-2.1, and dynamic linking against it (what glibc_bridge does) is unambiguously permitted for any license, including proprietary.
 
+> [!INFO]
+> 
+> The `Makefile` and the building / test systems provided by YML files are under GPLv3 license by Roberto A. Fogletta.
+
 ### Evaluation
 
 As stated by a partial tiny but focused adversarial codebase analysis (which the report available [here](LICENSES/adversarial-codebase-check-p1.md)), the above licensing terms and inventory is **incomplete**, at least. Note that such analysis, despite adopting forensic principle as the primary strategy of investigation, has not been conducted with tools that can be fully trusted when an expected scaling value would be at stake. And the same applies to the code produced because the {gcc, g++, clang} compilers output have been massively challenged over decades.
