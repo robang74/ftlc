@@ -3574,6 +3574,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 return epilogue();
             case Op::Unreachable: a_.ins(brk0()); return;
             case Op::VMem:
+                if (i->ops.size() > 1) return vector_fields(i);
                 if (is_prefetch(i)) {
                     static constexpr u32 level[] = {1, 4, 2, 0};
                     return a_.ins(prfm((i->imm & 4) << 2 | level[i->imm & 3], Rn(i->ops[0], S0)));
