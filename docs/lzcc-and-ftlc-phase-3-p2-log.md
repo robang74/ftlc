@@ -248,4 +248,18 @@ The checkpoints below document the earlier integration work. They are not, by th
 - Replaced two strict last-byte EFLAGS checks with the existing zf_holds() abstraction, which accounts for harmless register moves emitted after the flag-setting instruction.
 - The x64 emitter's LZCC-specific runtime helper, native-object, callback, linker and memoization structures were not changed in this commit. The VEX path is gated by optimization and VEX availability; the existing soft-float fallback remains separate.
 - **Not yet verified:** x64 build, AVX/VEX hardware or emulator execution, lane-zero semantics with same-block/mixed uses, register-pressure/spill cases, nested-loop dominance, or flag-dependent branches after moves.
-- **Next x64 audit:** reconcile the upstream cache-key, module const-pool/local-constant serialization, reached-callee memo dependencies, and generated callback/glibc_bridge entry sequences with LZCC's own executable cache and native-object/runtime output. These are separate integration groups, not part of this optimization commit.
+- **Next x64 audit:** verify the per-function memo-key fix in §7.3; then decide whether whole-program cache reuse is warranted and reconcile callback/glibc_bridge entry sequences with LZCC's host-entry, ELF, linker and runtime modes. Local-constant/code-pool serialization remains separate because LZCC currently excludes functions with local constants from per-function memoization.
+
+
+### 7.3 x86-64 function-memo key dependencies — source port, validation pending
+
+- **Code commit:** 31857e0b617b131da492a7279c84de4b44b17b33.
+- **File:** src/arch/x64/codegen.cpp.
+- Added Function::may_hang to the hashed callee facts.
+- Portable memo keys now record CFG analysis epochs and include dominator IDs only when the dominator analysis matches the current CFG epoch.
+- Exact memo keys now include facts for reached function-pointer table targets and relevant runtime helpers. The immutable-global relocation traversal also registers string ordinals reached indirectly through global data.
+- The LZCC memo bypass for functions with local_consts remains; upstream local-constant/code-pool serialization was not ported because those functions are not eligible for memoization in this branch.
+- LZCC's extra GOT/GOTTP/TLS-GD/local/code/image relocation distinctions remain in its own serializer. No replacement with upstream SymReloc layout was made.
+- **Whole-program cache reuse remains deferred:** cache.cpp already has lookup_program/store support, but current LZCC main.cpp does not enable it. Upstream module_key() does not account for LZCC fn_entries or the full native-object/runtime output state. Extend and test eligibility/keying before enabling; do not activate mechanically.
+- **Callback/glibc bridge remains deferred:** LZCC has its own function-entry and host import/export contracts, while upstream dlopen support remains disabled in this fork pending complete runtime/manifest/target integration. Review driver, sema metadata, ELF, runtime order, object/shared-runtime and ABI behavior together.
+- **Not yet verified:** x64 build, memo cache hit/replay, cache invalidation, global-string relocation round trip, function-pointer table dependency changes, or runtime equivalence. Detailed rationale and test checklist are in §7.9 of the p1 log.
