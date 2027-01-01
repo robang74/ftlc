@@ -754,5 +754,5 @@ jobs:
               echo "- Publication requested: **private draft only**"
             fi
             echo
-            echo "The release contains the x86_64 binary/stage package when available and a separate archive with test/build logs."
+            echo "The release contains only the tested x86_64 lzcc binary, its tarball and checksums, plus a separate archive with build/test logs."
           } >> "$GITHUB_STEP_SUMMARY"
