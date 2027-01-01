@@ -1030,3 +1030,15 @@ Direct reads of the complete `devel4` and `master` source files were used to dis
 **Important process correction:** the GitHub compare patch can show upstream's cumulative commit delta, but it does not by itself prove that a line is absent from the current `devel4` file. For each candidate integration, fetch both current branch files and verify the actual implementation and call sites before editing. The direct content checks above supersede the earlier provisional classification of some of these IR items as pending.
 
 **Verification boundary:** fetched both complete branch copies of alias.cpp, builtins.cpp, simplify.cpp, unroll.cpp, slp.cpp, cfg.cpp, and constants.cpp; checked the feature markers listed above. No optimizer unit tests, backend build, assembly inspection, or runtime differential test has been executed.
+
+
+### 7.19 Memory pass and support I/O/parallel primitives — upstream behavior already carried (2027-01-01)
+
+A direct fetch of both complete branch files confirmed that the relevant upstream changes are already present in the current LZCC tree:
+
+- `src/ir/memory.cpp`: `widen_local_fields()` is present, including its access scan, field merge/store construction, overlap flush and final alloca promotion. The load-forwarding logic includes the AArch64 missing-predecessor allowance, back-edge-store/trap guard, and the 64-RPO scan/call barriers. The implementation is present in `devel4`; no second copy was added.
+- `src/support/support.cpp`: `parallel_graph_erased()` is present, as is `read_regular_file()` opening unknown-kind paths with `O_NONBLOCK` unless `any_kind` is explicitly requested. This prevents a special file from blocking the compiler when the caller expects a regular input. The LZCC file also contains additional support functions beyond upstream.
+
+**Decision:** these are carried-over upstream correctness/performance changes, not pending integration. Do not copy their cumulative compare-patch additions into the fork a second time. No code change was required.
+
+**Verification boundary:** fetched both complete branch versions and confirmed the named functions and key conditions by exact source inspection. No special-file runtime test, memory-pass test, parallel graph stress test, or build was run.
