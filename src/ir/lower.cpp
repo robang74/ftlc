@@ -854,7 +854,7 @@ class Lowerer {
                     else { if (gi < target_int_arg_regs) ++gi; }
                 }
             }
-        } else if ((f->body || ftlc_cxx) && !f->va && !f->dispatcher && !f->runtime) {
+        } else if ((f->body || ftlc_cxx) && !f->va && !f->dispatcher && (!f->runtime || (target_has_neon && f->tmpl_inst))) {
             for (usize i = f->hidden; i < f->ty->params.size(); ++i) {
                 Type* p = f->ty->params[i];
                 SmallVec<Function::RetPiece, 2> pieces;
@@ -2352,7 +2352,7 @@ class Lowerer {
         if constexpr (!target_has_x86_vector_ops) {
             if ((n == "__builtin_ftl_vop" && !target_has_neon) || n == "__builtin_ftl_vop3" || n == "__builtin_ftl_vopk"
                 || n == "__builtin_ftl_vmload" || n == "__builtin_ftl_vmstore" || n == "__builtin_ftl_vmaskload"
-                || n == "__builtin_ftl_vmaskstore" || n == "__builtin_ftl_vtoint" || n == "__builtin_ftl_vgop"
+                || n == "__builtin_ftl_vmaskstore" || (n == "__builtin_ftl_vtoint" && !target_has_neon) || n == "__builtin_ftl_vgop"
                 || n == "__builtin_ftl_vtest"
                 || n == "__builtin_ftl_vstr")
                 fatal(e->loc, "'{}': x86 vector intrinsics are not available on {}", n,
