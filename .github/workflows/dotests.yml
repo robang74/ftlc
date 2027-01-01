@@ -42,7 +42,7 @@ jobs:
     env:
       WARN_FLAGS: "-Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field"
       FLAGS: "-std=c++23 -O3 -Wall -Wextra"
-      FTLC_CACHE: "1"
+      FTLC_CACHE: "0"
       FTLC_CACHE_DIR: ${{ github.workspace }}/.cache/ftlc
       FTLC_CACHE_SIZE: "1G"
       BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
@@ -236,226 +236,32 @@ jobs:
           printf 'Selected bootstrap compiler: %s\n' "$REQUESTED_COMPILER_URL"
           printf 'CC=%s\n' "$PWD/ftlc"
 
-      - name: Build host tools and generated sources
-        id: host-tools
+      - name: Enable function cache only when a compiler seed was restored
+        id: cache-mode
         if: ${{ inputs.bootstrap_compiler_url == '' }}
         shell: bash
         run: |
           set -euo pipefail
-          exec > >(tee -a artifacts/logs/host-tools.log) 2>&1
-          test "$(uname -m)" = x86_64
-          read -r -a warn_flags <<< "$WARN_FLAGS"
-          mkdir -p build/gen build/rtmemo build/release seed "$FTLC_CACHE_DIR"
-
-          # Prefer the last successful stage-2 compiler; use GCC only if the
-          # cache is absent or the cached compiler cannot build the current tree.
-          printf 'Host-tool compiler CC=%s\n' "$CC"
-          if test -x "$CC" && "$CC" -std=c++23 -O3 "${warn_flags[@]}" \
-              src/tools/mkembed.cpp -o build/mkembed.new; then
-            :
-          elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-            echo "::error::The explicitly selected bootstrap compiler could not build mkembed; refusing to fall back to GCC 14."
-            exit 1
+          if [[ -x seed/ftlc ]]; then
+            echo "FTLC_CACHE=1" >> "$GITHUB_ENV"
+            echo "A cached compiler seed is present; enabling the restored function cache."
           else
-            rm -f build/mkembed.new
-            g++-14 -std=c++23 -O2 "${warn_flags[@]}" src/tools/mkembed.cpp -o build/mkembed.new
+            echo "FTLC_CACHE=0" >> "$GITHUB_ENV"
+            echo "No cached compiler seed; the inner build will run without function caching."
           fi
-          mv build/mkembed.new build/mkembed
-          test -x build/mkembed
-          build/mkembed src build/gen
-          test -s build/gen/runtime_embed.cpp
-          test -s build/gen/ftlc_src_digest.h
 
-          if test -x "$CC" && "$CC" -std=c++23 -O3 "${warn_flags[@]}" \
-              -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; then
-            :
-          elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-            echo "::error::The explicitly selected bootstrap compiler could not build mkimage; refusing to fall back to GCC 14."
-            exit 1
-          else
-            rm -f build/mkimage.new
-            g++-14 -std=c++23 -O1 "${warn_flags[@]}" -Isrc -Ibuild/gen \
-              src/tools/mkimage.cpp -o build/mkimage.new
-          fi
-          mv build/mkimage.new build/mkimage
-          test -x build/mkimage
-          build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
-          test -s build/gen/libimage.bin
-          test -s build/gen/libimage_embed.cpp
-          test -s build/gen/libimage_embed_literal.inc
-          file build/mkembed build/mkimage
-          sha256sum build/mkembed build/mkimage build/gen/libimage_embed.cpp
-
-      - name: Build stage 1 compiler
-        id: stage1
+      - name: Build compiler stages (shared with release workflow)
+        id: compiler-build
         if: ${{ inputs.bootstrap_compiler_url == '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          exec > >(tee -a artifacts/logs/stage1.log) 2>&1
-          read -r -a warn_flags <<< "$WARN_FLAGS"
-          read -r -a flags <<< "$FLAGS"
-          # Check that all artifacts from the preceding host-tools stage remain.
-          test -x build/mkembed
-          test -x build/mkimage
-          test -s build/gen/runtime_embed.cpp
-          test -s build/gen/ftlc_src_digest.h
-          test -s build/gen/libimage.bin
-          test -s build/gen/libimage_embed.cpp
-          test -s build/gen/libimage_embed_literal.inc
-          printf 'Stage-1 compiler CC=%s\n' "$CC"
-          if test -x "$CC" && "$CC" "${flags[@]}" "${warn_flags[@]}" \
-              -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; then
-            :
-          elif [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-            echo "::error::The explicitly selected bootstrap compiler could not build stage 1; refusing to fall back to GCC 14."
-            exit 1
-          else
-            rm -f build/stage1
-            g++-14 -std=c++23 -O0 -w "${warn_flags[@]}" \
-              -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
-            test -x build/stage0
-            build/stage0 "${flags[@]}" "${warn_flags[@]}" \
-              -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
-          fi
-          test -x build/stage1
-          # The next stage must not have lost the tools or generated source.
-          test -x build/mkembed
-          test -x build/mkimage
-          test -s build/gen/runtime_embed.cpp
-          test -s build/gen/ftlc_src_digest.h
-          test -s build/gen/libimage.bin
-          test -s build/gen/libimage_embed.cpp
-          test -s build/gen/libimage_embed_literal.inc
-          if [[ -x build/stage0 ]]; then test -x build/stage0; fi
-          file build/stage1
-          sha256sum build/stage1
-
-      - name: Record fresh runtime memo
-        id: runtime-memo
-        if: ${{ inputs.bootstrap_compiler_url == '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          exec > >(tee -a artifacts/logs/runtime-memo.log) 2>&1
-          test -x build/stage1
-          test -x build/mkembed
-          read -r -a warn_flags <<< "$WARN_FLAGS"
-          shopt -s nullglob
-          sources=(src/tools/train/*.c src/tools/train/*.cpp)
-          ((${#sources[@]} > 0))
-          rm -rf build/rtmemo
-          mkdir -p build/rtmemo
-          n=0
-          for source in "${sources[@]}"; do
-            for opt in -O0 -O3; do
-              n=$((n + 1))
-              mkdir -p "build/rtmemo/$n"
-              (
-                cd build/rtmemo
-                FTLC_RTMEMO_RECORD="$PWD/$n" FTLC_NOCACHE=1 \
-                  ../stage1 "$opt" "${warn_flags[@]}" "../../$source" -o /dev/null
-              )
-            done
-          done
-          build/mkembed --rtmemo build/rtmemo build/gen
-          test -s build/gen/rtmemo.inc
-          # Stage 1 and host tools must remain available for the stage-2 build.
-          test -x build/stage1
-          test -x build/mkembed
-          test -x build/mkimage
-          test -s build/gen/runtime_embed.cpp
-          test -s build/gen/ftlc_src_digest.h
-          test -s build/gen/libimage.bin
-          test -s build/gen/libimage_embed.cpp
-          test -s build/gen/libimage_embed_literal.inc
-          sha256sum build/gen/rtmemo.inc
-
-      - name: Build stage 2 compiler and preserve bootstrap seed
-        id: stage2
-        if: ${{ inputs.bootstrap_compiler_url == '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          exec > >(tee -a artifacts/logs/stage2.log) 2>&1
-          read -r -a warn_flags <<< "$WARN_FLAGS"
-          read -r -a flags <<< "$FLAGS"
-          test -x build/stage1
-          test -x build/mkembed
-          test -x build/mkimage
-          test -s build/gen/runtime_embed.cpp
-          test -s build/gen/ftlc_src_digest.h
-          test -s build/gen/libimage.bin
-          test -s build/gen/libimage_embed.cpp
-          test -s build/gen/libimage_embed_literal.inc
-          test -s build/gen/rtmemo.inc
-          memo="-DFTLC_RTMEMO_IMAGE=$(sha256sum build/gen/rtmemo.inc | cut -c1-64)"
-          build/stage1 "${flags[@]}" "${warn_flags[@]}" "$memo" \
-            -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
-          test -x build/stage2
-          # The predecessor and generated inputs must still be present afterward.
-          test -x build/stage1
-          test -x build/mkembed
-          test -x build/mkimage
-          test -s build/gen/runtime_embed.cpp
-          test -s build/gen/ftlc_src_digest.h
-          test -s build/gen/libimage.bin
-          test -s build/gen/libimage_embed.cpp
-          test -s build/gen/libimage_embed_literal.inc
-          test -s build/gen/rtmemo.inc
-          file build/stage2
-          sha256sum build/stage2
-          cp build/stage2 seed/ftlc
-          chmod +x seed/ftlc
-          test -x seed/ftlc
-
-      - name: Build stage 3 and verify stage reproducibility
-        id: stage3
-        if: ${{ inputs.bootstrap_compiler_url == '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          exec > >(tee -a artifacts/logs/stage3.log) 2>&1
-          read -r -a warn_flags <<< "$WARN_FLAGS"
-          read -r -a flags <<< "$FLAGS"
-          test -x build/stage1
-          test -x build/stage2
-          test -x build/mkembed
-          test -x build/mkimage
-          test -s build/gen/runtime_embed.cpp
-          test -s build/gen/ftlc_src_digest.h
-          test -s build/gen/libimage.bin
-          test -s build/gen/libimage_embed.cpp
-          test -s build/gen/libimage_embed_literal.inc
-          test -s build/gen/rtmemo.inc
-          memo="-DFTLC_RTMEMO_IMAGE=$(sha256sum build/gen/rtmemo.inc | cut -c1-64)"
-          build/stage2 "${flags[@]}" "${warn_flags[@]}" "$memo" \
-            -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
-          test -x build/stage3
-          # Stage 2 must still exist after stage 3 has been produced.
-          test -x build/stage2
-          test -x build/stage1
-          test -x build/mkembed
-          test -x build/mkimage
-          test -x seed/ftlc
-          test -s build/gen/runtime_embed.cpp
-          test -s build/gen/ftlc_src_digest.h
-          test -s build/gen/libimage.bin
-          test -s build/gen/libimage_embed.cpp
-          test -s build/gen/libimage_embed_literal.inc
-          test -s build/gen/rtmemo.inc
-          cmp build/stage2 build/stage3
-          cp build/stage2 build/lzcc
-          chmod +x build/lzcc
-          test -x build/lzcc
-          echo "stage2 and stage3 are byte-identical."
-          file build/stage1 build/stage2 build/stage3 build/lzcc
-          sha256sum build/stage1 build/stage2 build/stage3 build/lzcc
-          build/stage2 --cache=stats
+        uses: ./.github/actions/build-compiler
+        with:
+          seed_compiler: seed/ftlc
+          flags: ${{ env.FLAGS }}
+          warn_flags: ${{ env.WARN_FLAGS }}
 
       # Cache saving remains enabled when restore_build_cache is false.
       - name: Save compiler seed and incremental function cache
-        if: steps.stage3.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
+        if: steps.compiler-build.outputs.stage3_outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -465,7 +271,7 @@ jobs:
 
       - name: Language, issue, multi-file and reject tests
         id: test-language
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -477,7 +283,7 @@ jobs:
 
       - name: GCC-compatible driver tests
         id: test-driver
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -489,7 +295,7 @@ jobs:
 
       - name: C ABI and compatibility tests
         id: test-compat
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -501,7 +307,7 @@ jobs:
 
       - name: C++ multi-translation-unit object tests
         id: test-cpp-object
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -513,7 +319,7 @@ jobs:
 
       - name: glibc dynamic-loading tests
         id: test-dlopen
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -554,7 +360,7 @@ jobs:
 
       - name: Daemon bounded-memory tests
         id: test-daemon
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.stage3.outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.stage3_outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -577,9 +383,9 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
-          STAGE1_OUTCOME: ${{ steps.stage1.outcome }}
-          STAGE2_OUTCOME: ${{ steps.stage2.outcome }}
-          STAGE3_OUTCOME: ${{ steps.stage3.outcome }}
+          STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
+          STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
+          STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
         run: |
           set -euo pipefail
           passed=0
@@ -712,9 +518,9 @@ jobs:
           RESTORE_BUILD_CACHE: ${{ inputs.restore_build_cache }}
           PREFLIGHT_OUTCOME: ${{ steps.test-preflight.outcome }}
           PREFLIGHT_READY: ${{ steps.test-preflight.outputs.ready }}
-          STAGE1_OUTCOME: ${{ steps.stage1.outcome }}
-          STAGE2_OUTCOME: ${{ steps.stage2.outcome }}
-          STAGE3_OUTCOME: ${{ steps.stage3.outcome }}
+          STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
+          STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
+          STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
           STAGE_SUMMARY: ${{ steps.test-counts.outputs.stage_summary }}
           PASSED_TESTS: ${{ steps.test-counts.outputs.passed }}
           TOTAL_TESTS: ${{ steps.test-counts.outputs.total }}
@@ -849,9 +655,9 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
-          STAGE1_OUTCOME: ${{ steps.stage1.outcome }}
-          STAGE2_OUTCOME: ${{ steps.stage2.outcome }}
-          BUILD_OUTCOME: ${{ steps.stage3.outcome }}
+          STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
+          STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
+          BUILD_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
           PASSED_TESTS: ${{ steps.test-counts.outputs.passed }}
           TOTAL_TESTS: ${{ steps.test-counts.outputs.total }}
           STAGE_SUMMARY: ${{ steps.test-counts.outputs.stage_summary }}
@@ -980,9 +786,9 @@ jobs:
               echo "head=$GITHUB_SHA"
               echo "architecture=$(uname -m)"
               echo "assemble_outcome=${{ steps.assemble.outcome }}"
-              echo "stage1_outcome=${{ steps.stage1.outcome }}"
-              echo "stage2_outcome=${{ steps.stage2.outcome }}"
-              echo "stage3_outcome=${{ steps.stage3.outcome }}"
+              echo "stage1_outcome=${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}"
+              echo "stage2_outcome=${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}"
+              echo "stage3_outcome=${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}"
               echo "preflight_outcome=${{ steps.test-preflight.outcome }}"
             } > artifacts/meta/upload-fallback.txt
             tar -czf "$logs_archive" -C artifacts logs meta
@@ -1067,7 +873,7 @@ jobs:
           SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
           PUBLISH_RELEASE: ${{ inputs.publish_release }}
-          BUILD_RESULT: ${{ steps.stage3.outcome }}
+          BUILD_RESULT: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
           STAGE_SUMMARY: ${{ steps.test-counts.outputs.stage_summary }}
           BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
           PREFLIGHT_RESULT: ${{ steps.test-preflight.outcome }}
