@@ -2,6 +2,11 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
 
 int lzcc_driver(int argc, char** argv);
 
@@ -17,6 +22,15 @@ String lzcc_self_exe() {
     return String("ftlc");
 }
 
+int lzcc_wait_status(pid_t pid) {
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno == EINTR) continue;
+        return 127;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
+}
+
 int lzcc_run(const Vec<String>& args, String* captured_err = nullptr) {
     if (args.empty()) return 127;
     String errfile;
@@ -27,31 +41,51 @@ int lzcc_run(const Vec<String>& args, String* captured_err = nullptr) {
         close(fd);
         errfile = tmpl;
     }
-    pid_t pid = fork();
-    if (pid < 0) {
+
+    String self = lzcc_self_exe();
+    Vec<char*> av;
+    av.reserve(args.size() + 1);
+    for (const String& s : args) av.push_back(const_cast<char*>(s.c_str()));
+    av.push_back(nullptr);
+
+    // Reproduce setenv("LZCC_BACKEND", "1", 1) in the child without mutating
+    // the driver's environment before posix_spawn().
+    Vec<String> env_storage;
+    for (char** e = environ; e && *e; ++e)
+        if (!StringView(*e).starts_with("LZCC_BACKEND=")) env_storage.emplace_back(*e);
+    env_storage.emplace_back("LZCC_BACKEND=1");
+    Vec<char*> envp;
+    envp.reserve(env_storage.size() + 1);
+    for (String& e : env_storage) envp.push_back(e.data());
+    envp.push_back(nullptr);
+
+    posix_spawn_file_actions_t actions;
+    bool actions_ready = false;
+    int spawn_error = 0, errfd = -1;
+    if (!errfile.empty()) {
+        spawn_error = posix_spawn_file_actions_init(&actions);
+        actions_ready = spawn_error == 0;
+        if (!spawn_error) {
+            errfd = open(errfile.c_str(), O_WRONLY | O_TRUNC);
+            if (errfd >= 0) {
+                spawn_error = posix_spawn_file_actions_adddup2(&actions, errfd, STDERR_FILENO);
+                if (!spawn_error && errfd != STDERR_FILENO)
+                    spawn_error = posix_spawn_file_actions_addclose(&actions, errfd);
+            }
+        }
+    }
+
+    pid_t pid = -1;
+    if (!spawn_error)
+        spawn_error = posix_spawn(&pid, self.c_str(), actions_ready ? &actions : nullptr, nullptr, av.data(), envp.data());
+    if (errfd >= 0) close(errfd);
+    if (actions_ready) posix_spawn_file_actions_destroy(&actions);
+    if (spawn_error) {
         if (!errfile.empty()) unlink(errfile.c_str());
         return 127;
     }
-    if (pid == 0) {
-        if (!errfile.empty()) {
-            int fd = open(errfile.c_str(), O_WRONLY | O_TRUNC);
-            if (fd >= 0) dup2(fd, 2), close(fd);
-        }
-        setenv("LZCC_BACKEND", "1", 1);
-        String self = lzcc_self_exe();
-        Vec<char*> av;
-        av.reserve(args.size() + 1);
-        for (const String& s : args) av.push_back(const_cast<char*>(s.c_str()));
-        av.push_back(nullptr);
-        execv(self.c_str(), av.data());
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) status = 127 << 8, pid = -1;
-        if (pid < 0) break;
-    }
-    int code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
+
+    int code = lzcc_wait_status(pid);
     if (captured_err && !errfile.empty()) {
         int fd = open(errfile.c_str(), O_RDONLY);
         if (fd >= 0) {
@@ -391,19 +425,13 @@ int lzcc_link(const Vec<String>& objs, const Vec<String>& lflags, const String& 
 // Separate helper because linker is an external program, not this compiler.
 int lzcc_run_external(const Vec<String>& args) {
     if (args.empty()) return 127;
-    pid_t pid = fork();
-    if (pid < 0) return 127;
-    if (pid == 0) {
-        Vec<char*> av;
-        av.reserve(args.size() + 1);
-        for (const String& s : args) av.push_back(const_cast<char*>(s.c_str()));
-        av.push_back(nullptr);
-        execvp(av[0], av.data());
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
+    Vec<char*> av;
+    av.reserve(args.size() + 1);
+    for (const String& s : args) av.push_back(const_cast<char*>(s.c_str()));
+    av.push_back(nullptr);
+    pid_t pid = -1;
+    if (posix_spawnp(&pid, av[0], nullptr, nullptr, av.data(), environ)) return 127;
+    return lzcc_wait_status(pid);
 }
 
 bool lzcc_mkdir_p(const String& path) {
