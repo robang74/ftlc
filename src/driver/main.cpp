@@ -4484,8 +4484,11 @@ int main_on_large_stack(int argc, char** argv) {
             a == "--shared-object")
             native_flag = true;
     }
+    const char* backend_reentry = std::getenv("LZCC_BACKEND");
+    bool lzcc_backend = driver_override == 2 || (driver_override == 0 && (invoked_lzcc || (backend_reentry && *backend_reentry)));
+    Ftl::lzcc_build_mode = lzcc_backend;
     bool use_lzcc_driver = (driver_override == 2 || (driver_override == 0 && invoked_lzcc)) && !native_flag;
-    if (std::getenv("LZCC_BACKEND") && *std::getenv("LZCC_BACKEND")) use_lzcc_driver = false;
+    if (backend_reentry && *backend_reentry) use_lzcc_driver = false;
     if (driver_override == 1) use_lzcc_driver = false;
     if (use_lzcc_driver) return lzcc_driver(argc, argv);
     if (argc >= 2 && std::strcmp(argv[1], "help") == 0) help(argc > 2 ? argv[2] : nullptr);
