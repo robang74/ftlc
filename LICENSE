@@ -15,6 +15,77 @@ Files that contain both inherited FTLC code and lzcc fork additions remain
 available under the MIT License for the inherited code, with the fork
 additions licensed under LGPL-3.0-or-later.
 
+
+
+Project lineage and fork attribution
+------------------------------------
+
+The `lzcc` fork was originally developed from FTLC and published by Karuro
+Chari at https://github.com/KaruroChori/lzcc. The present `ftlc` repository
+and release line is a merged development fork combining FTLC and `lzcc`,
+integrated and maintained by Roberto A. Foglietta.
+
+The `lzcc` licensing split follows the model stated below: code inherited
+from upstream FTLC remains under its MIT License, while additions and
+modifications made in the `lzcc` fork are licensed under LGPL-3.0-or-later,
+unless a source-file header says otherwise. Individual file headers and
+third-party notices remain authoritative for their respective code.
+
+Test-suite provenance
+---------------------
+
+The regression-test submodule used by `dotests` is maintained as a fork by
+Roberto A. Foglietta, based on the test suite originally published at
+https://github.com/KaruroChori/lzcc-tests. This is a provenance and
+attribution notice; it does not replace or modify the copyright or license
+notices carried by the test-suite files themselves.
+
+Evaluation and adoption disclaimer
+----------------------------------
+
+The project-level licensing caveat and adoption disclaimer is also published
+at https://github.com/robang74/ftlc#evaluation. The text is reproduced here
+so that binary releases carrying this LICENSE retain the same context:
+
+As stated by a partial tiny but focused adversarial codebase analysis (which
+the report available here
+https://github.com/robang74/ftlc/blob/devel4/LICENSES/adversarial-codebase-check-p1.md),
+the above licensing terms and inventory is **incomplete**, at least. Note that
+such analysis, despite adopting forensic principle as the primary strategy
+of investigation, has not been conducted with tools that can be fully trusted
+when an expected scaling value would be at stake. And the same applies to the
+code produced because the {gcc, g++, clang} compilers output have been
+massively challenged over decades.
+
+- **Survivorship signal**: because `devel4` branch's codebase reflects three
+  levels of independent developments and authorship passes, a warning about
+  *code-plagarism* that persists there is a real, entrenched signal, not a
+  disposable edit, though it still needs attribution/provenance verification.
+
+Under these circumstances, even when `ftlc`/`lzcc` would be able to compete
+with `gcc`/`g++`/`clang` and maintain a sensitive advantage in speed
+(plausible goals), for long years would be useful for fast CD/CI chain for
+preliminary testing. If the tests fail using a fast compiler, then both the
+artifact and compiler codebase should be checked and potentially corrected.
+If it passes, then compiling with established compilers before
+delivery/deployment will be a conservative but also the only reasonable way
+to go into production.
+
+All in all, the `ftlc`/`lzcc` support the idea of *fail earlier, fail fast*
+principle as a viable and conveniently quick approach. And potentially, in
+the long run, being a solid alternative of the established compilers which
+probably will evolve as well, at a pace that isn't possible to determine
+beforehand. In fact, the MIT licensing terms also allows GPL-ed compilers to
+predate and benefit from faster or more advanced implementations.
+
+From this point of view, the most plausible (but not necessarily the most
+probable) final outcome is that `ftlc`/`lzcc` would ending up to be a
+functioning proof-of-concept that more established compilers (including the
+Intel's `cc`) needs, in order to match the modern need-for-speed demands, to
+be revisited, reworked and potentially refactored, at least. Which isn't a
+negligible contribution from an Open-Source ecosystem evolution perspective.
+
+
 --------------------------------------------------------------------------------
 Upstream FTLC: MIT License
 
