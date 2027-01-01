@@ -83,7 +83,7 @@ check-test-submodule:
 		git submodule update --init --recursive tests
 	fi
 	actual=$$(git -C tests rev-parse HEAD)
-	printf 'Expected tests commit: %s\nChecked out tests commit: %s\n' "$$expected" "$$actual"
+	printf 'Expected tests commit: %s\nCheckout tests commit: %s\n' "$$expected" "$$actual"
 	test "$$actual" = "$$expected"
 	for f in tests/tests/run.sh tests/tests/driver.sh tests/tests/compat/check.sh tests/tests/cpp_object/check.sh tests/tests/daemon/check.sh tests/tests/jit/check.sh tools/jit-api-check.sh tools/jit-api-smoke.cpp; do
 		test -f "$$f" || { echo "error: missing test runner: $$f" >&2; exit 2; }
