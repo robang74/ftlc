@@ -73,6 +73,7 @@ runs:
         ASSET_DIR: ${{ inputs.asset_dir }}
       run: |
         set -euo pipefail
+        exec > >(tee -a artifacts/logs/host-tools.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
         make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
@@ -91,6 +92,7 @@ runs:
         ASSET_DIR: ${{ inputs.asset_dir }}
       run: |
         set -euo pipefail
+        exec > >(tee -a artifacts/logs/stage1.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
         make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
@@ -109,6 +111,7 @@ runs:
         ASSET_DIR: ${{ inputs.asset_dir }}
       run: |
         set -euo pipefail
+        exec > >(tee -a artifacts/logs/runtime-memo.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
         make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
@@ -127,6 +130,7 @@ runs:
         ASSET_DIR: ${{ inputs.asset_dir }}
       run: |
         set -euo pipefail
+        exec > >(tee -a artifacts/logs/stage2.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
         start=$(date +%s.%N)
         make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
@@ -148,6 +152,7 @@ runs:
         ASSET_DIR: ${{ inputs.asset_dir }}
       run: |
         set -euo pipefail
+        exec > >(tee -a artifacts/logs/stage3.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
         make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
@@ -168,6 +173,7 @@ runs:
         ASSET_DIR: ${{ inputs.asset_dir }}
       run: |
         set -euo pipefail
+        exec > >(tee -a artifacts/logs/asset-build.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
         make_args=(--no-print-directory "CXX=$CXX" "BOOTSTRAP_COMPILER=$BOOTSTRAP_COMPILER"
           "FTLC_FLAGS=$FLAGS" "WARN_FLAGS=$WARN_FLAGS" "BUILD_DIR=build" "DESTDIR=$ASSET_DIR")
