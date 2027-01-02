@@ -240,8 +240,9 @@ $(BUILD_DIR)/stage3: $(BUILD_DIR)/stage2 $(FTLC_SOURCES)
 # build-release.sh performs the target-specific compiler invocation only; Make
 # owns the dependency graph and the aggregate release manifest.
 define RELEASE_ASSET_RULE
-$(DESTDIR)/$(call release_asset_name,$(1),$(2)): $(BUILD_DIR)/stage3 $(BUILD_DIR)/mkembed | $(DESTDIR)
+$(DESTDIR)/$(call release_asset_name,$(1),$(2)): $(BUILD_DIR)/stage3 $(BUILD_DIR)/mkembed tools/build-release.sh | $(DESTDIR)
 	export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
+	rm -f "$@"
 	WARN_FLAGS="$(WARN_FLAGS)" tools/build-release.sh --append --no-manifest \
 		--stage2 "$(abspath $(BUILD_DIR)/stage2)" --mkembed "$(abspath $(BUILD_DIR)/mkembed)" \
 		--out "$(abspath $(DESTDIR))" --targets "$(1)" --variants "$(2)"
@@ -302,7 +303,7 @@ $(notdir $(TS_ASSETS)): %: $(DESTDIR)/%
 	@:
 
 $(DESTDIR)/latest.txt: src/version.h | $(DESTDIR)
-	printf '%s\\n' "$(VERSION)" > "$@"
+	printf '%s\n' "$(VERSION)" > "$@"
 
 $(DESTDIR)/checksums.txt: $(RELEASE_ASSETS) $(TS_ASSETS) | $(DESTDIR)
 	cd "$(DESTDIR)"
