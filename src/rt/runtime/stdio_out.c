@@ -227,7 +227,11 @@ void __ftl_prof_fork(unsigned long long* c, unsigned long long* total, long n, i
   for (long i = 0; i < n; i++) total[i] = c[i] = 0;
   c[n] = 0;
 }
+#ifdef __cplusplus
+extern "C" void __ftl_libc_exit(int code);
+#else
 void __ftl_libc_exit(int code);
+#endif
 void __ftl_exit(int code) {
   if (__ftl_statics_hook) {
     __ftl_statics_hook();
