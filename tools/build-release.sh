@@ -251,12 +251,12 @@ done
 [ "${#assets[@]}" -gt 0 ] || { echo "build-release: no assets selected" >&2; exit 2; }
 
 if [ "$write_manifest" = 1 ]; then
-    version=$(sed -n 's/.*ftlc_public_version = "\\([^"]*\\)".*/\\1/p' src/version.h)
+    version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
     test -n "$version"
-    printf '%s\\n' "$version" > "$out/latest.txt"
+    printf '%s\n' "$version" > "$out/latest.txt"
     (
         cd "$out"
-        printf '%s\\n' "${assets[@]}" | LC_ALL=C sort | xargs sha256sum > checksums.txt
+        printf '%s\n' "${assets[@]}" | LC_ALL=C sort | xargs sha256sum > checksums.txt
         sha256sum -c checksums.txt >/dev/null
     )
 fi
