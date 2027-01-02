@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build selected release binaries for the requested targets and variants.
-# Usage: tools/build-release.sh [--stage2 PATH] [--mkembed PATH] [--out DIR] [--gen-root DIR] [--targets LIST] [--variants LIST] [--append]
+# Usage: tools/build-release.sh [--stage2 PATH] [--mkembed PATH] [--out DIR] [--gen-root DIR] [--targets LIST] [--variants LIST] [--append] [--no-manifest]
 # Run from any directory in the repository. The stage2 compiler must target x64-linux.
 set -euo pipefail
 
@@ -11,6 +11,7 @@ gen_root="build/release-gen"
 target_list=""
 variant_list=""
 append=0
+write_manifest=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -21,6 +22,7 @@ while [ $# -gt 0 ]; do
         --targets) target_list=${2:?}; shift 2 ;;
         --variants) variant_list=${2:?}; shift 2 ;;
         --append) append=1; shift ;;
+        --no-manifest) write_manifest=0; shift ;;
         -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
         *) echo "build-release: unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -247,14 +249,17 @@ for target in "${targets[@]}"; do
     fi
 done
 [ "${#assets[@]}" -gt 0 ] || { echo "build-release: no assets selected" >&2; exit 2; }
-version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
-test -n "$version"
-printf '%s\n' "$version" > "$out/latest.txt"
-(
-    cd "$out"
-    printf '%s\n' "${assets[@]}" | LC_ALL=C sort | xargs sha256sum > checksums.txt
-    sha256sum -c checksums.txt >/dev/null
-)
+
+if [ "$write_manifest" = 1 ]; then
+    version=$(sed -n 's/.*ftlc_public_version = "\\([^"]*\\)".*/\\1/p' src/version.h)
+    test -n "$version"
+    printf '%s\\n' "$version" > "$out/latest.txt"
+    (
+        cd "$out"
+        printf '%s\\n' "${assets[@]}" | LC_ALL=C sort | xargs sha256sum > checksums.txt
+        sha256sum -c checksums.txt >/dev/null
+    )
+fi
 
 echo "release assets in $out"
 ls -lh "$out"
