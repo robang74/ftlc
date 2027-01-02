@@ -417,7 +417,7 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3 $(BUILD_DIR)/lzc
 	cmp "$(BUILD_DIR)/stage2" "$(BUILD_DIR)/stage3"
 	test_compiler="$(abspath $(BUILD_DIR)/lzcc)"
 	ftlc_driver="$(abspath $(BUILD_DIR)/ftlc-driver)"
-	echo "Testing compiler: $test_compiler (LZCC product personality)"
+	echo "Testing compiler: $$test_compiler (LZCC product personality)"
 	mkdir -p "$(TESTS_LOGS)" "$(TESTS_META)"
 
 	set +e
