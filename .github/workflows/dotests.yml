@@ -46,8 +46,8 @@ jobs:
       FTLC_BUILD_TRACE: "0"
       BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
       CC: seed/ftlc
-      BOOTSTRAP_COMPILER_PATH: seed/ftlc
-      BOOTSTRAP_COMPILER_SOURCE: cached seed or GCC 14 fallback
+      BOOTSTRAP_COMPILER_PATH: not-provided
+      BOOTSTRAP_COMPILER_SOURCE: g++-14
       TEST_COMPILER: build/ftlc
 
     steps:
@@ -574,7 +574,7 @@ jobs:
             echo "bootstrap_compiler_url=${BOOTSTRAP_COMPILER_URL:-not-provided}"
             echo "make_cxx=${BOOTSTRAP_COMPILER_SOURCE:-g++-14}"
             echo "external_compiler_validation=explicit URL: download+ELF-x86_64+--version; selected directly as Make CXX"
-            echo "bootstrap_compiler_path=${BOOTSTRAP_COMPILER_PATH:-seed/ftlc}"
+            echo "external_compiler_path=${BOOTSTRAP_COMPILER_PATH:-not-provided}"
             echo "restore_build_cache=${RESTORE_BUILD_CACHE:-true}"
             echo "test_submodule_expected=$(git ls-tree HEAD -- tests 2>/dev/null | awk '$1 == "160000" {print $3}' || true)"
             echo "test_submodule_actual=$(git -C tests rev-parse HEAD 2>/dev/null || true)"
@@ -617,7 +617,7 @@ jobs:
           - Source HEAD: $GITHUB_SHA
           - Tested compiler: ${PACKAGE_BASE}
           - Architecture: x86_64-linux
-          - External CXX compiler: ${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}
+          - External CXX compiler: ${BOOTSTRAP_COMPILER_SOURCE:-g++-14}
           - Build cache restored: ${RESTORE_BUILD_CACHE:-true}
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
