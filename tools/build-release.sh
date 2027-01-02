@@ -146,6 +146,7 @@ target_ext() {
 }
 
 target_prefix() {
+    # WASI-hosted builds compile without lzcc_driver, so only these retain ftlc.
     case "$1" in
         wasm32-wasi|wasm64-wasi) echo "ftlc" ;;
         *) echo "lzcc" ;;
