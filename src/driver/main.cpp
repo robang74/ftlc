@@ -4457,7 +4457,13 @@ int main_on_large_stack(int argc, char** argv) {
     argc = rsp_argc, argv = rsp_argv;
     StringView base_name = argv[0] ? StringView(argv[0]) : StringView("");
     if (usize slash = base_name.rfind('/'); slash != StringView::npos) base_name = base_name.substr(slash + 1);
-    bool invoked_lzcc = base_name.starts_with("lzcc");
+    // Internal backend re-entry is identified by the environment marker, not argv[0].
+    // The parent LZCC driver deliberately re-execs this binary with LZCC_BACKEND=1;
+    // allowing its "lzcc" argv[0] to select the public driver again leaks the wrapper
+    // identity into the backend and can make nested self-invocations re-enter the wrapper.
+    const char* backend_reentry = std::getenv("LZCC_BACKEND");
+    bool in_backend_reentry = backend_reentry && *backend_reentry;
+    bool invoked_lzcc = !in_backend_reentry && base_name.starts_with("lzcc");
     if (invoked_lzcc) lzcc_cli_mode = true, cli_display_name = String(base_name.empty() ? "lzcc" : base_name);
     Vec<const char*> filtered;
     filtered.reserve(usize(argc));
@@ -4484,11 +4490,10 @@ int main_on_large_stack(int argc, char** argv) {
             a == "--shared-object")
             native_flag = true;
     }
-    const char* backend_reentry = std::getenv("LZCC_BACKEND");
-    bool lzcc_backend = driver_override == 2 || (driver_override == 0 && (invoked_lzcc || (backend_reentry && *backend_reentry)));
+    bool lzcc_backend = driver_override == 2 || (driver_override == 0 && (invoked_lzcc || in_backend_reentry));
     Ftl::lzcc_build_mode = lzcc_backend;
     bool use_lzcc_driver = (driver_override == 2 || (driver_override == 0 && invoked_lzcc)) && !native_flag;
-    if (backend_reentry && *backend_reentry) use_lzcc_driver = false;
+    if (in_backend_reentry) use_lzcc_driver = false;
     if (driver_override == 1) use_lzcc_driver = false;
     if (use_lzcc_driver) return lzcc_driver(argc, argv);
     if (argc >= 2 && std::strcmp(argv[1], "help") == 0) help(argc > 2 ? argv[2] : nullptr);
