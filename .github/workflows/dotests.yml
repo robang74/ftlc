@@ -780,7 +780,7 @@ jobs:
 
       - name: Save private draft release or publish when explicitly requested
         id: release
-        if: ${{ always() && (inputs.bootstrap_compiler_url == '' || steps.external-bootstrap.outcome == 'success') && steps.assemble.outputs.compiler_ready == 'true' }}
+        if: ${{ always() && (inputs.bootstrap_compiler_url == '' || steps.external-bootstrap.outcome == 'success') }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
