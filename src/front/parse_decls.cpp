@@ -1190,7 +1190,7 @@ Expr* e = expression();
                     if (e->kind == ExprKind::FuncRef && e->fn && e->fn->hidden && e->ty == e->fn->ty
                         && (!e->fn->cls || e->fn->is_static))
                         base = visible_func_type(e->fn);
-                    const Var* dv = e->kind == ExprKind::Var || e->kind == ExprKind::Int ? e->var : nullptr;
+                    const Var* dv = e->kind == ExprKind::Var ? e->var : e->folded_var();
                     u8 ecv = obj_const(e) || (dv && dv->ty->kind != TypeKind::Ref && (dv->is_const || (dv->cv & Var::obj_const)))
                             || (e == vtmpl_const_expr_ && e->ty->kind != TypeKind::Ref)
                         ? Type::cv_const

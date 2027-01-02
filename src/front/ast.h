@@ -619,6 +619,8 @@ struct Expr {
     bool is_lvalue() const {
         return ((kind == ExprKind::Var || kind == ExprKind::Deref) && !lv_comma) || kind == ExprKind::Member;
     }
+    bool is_fn_addr() const { return kind == ExprKind::Int && bit_offset == 0x80 && fn; }
+    Var* folded_var() const { return kind == ExprKind::Int && !is_fn_addr() ? var : nullptr; }
     u8 vph() const { return kind == ExprKind::Int && (bit_offset & 0xF0) == 0xF0 ? bit_offset & 0xF : 0; }
     bool is_vph() const { return vph() == 1; }
     bool direct_list() const { return kind == ExprKind::InitList && bit_offset == 1; }

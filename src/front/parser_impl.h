@@ -5573,7 +5573,8 @@ class Parser : TokenCursor, ParseState, SoftState {
                && !e->b->var->is_const;
     }
     bool folded_var(const Expr* x) const {
-        return x->kind == ExprKind::Int && x->var && (x->var->global || reachable_local(x->var));
+        const Var* v = x->folded_var();
+        return v && (v->global || reachable_local(v));
     }
     bool reachable_local(const Var* v) const;
     template <class E> static E* comma_last(E* e) {
