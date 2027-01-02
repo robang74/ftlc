@@ -2,7 +2,7 @@
 #
 # Bootstrap compiler downloads:
 #
-#   Static x86-64 FTLC/LZCC compiler:
+#   Static x86-64 LZCC compiler:
 #     - https://github.com/robang74/ftlc/releases/latest
 #   GCC C++ toolchain (g++ 14+):
 #     - https://anaconda.org/conda-forge/gxx_linux-64
@@ -454,7 +454,7 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3 $(BUILD_DIR)/lzc
 			fi
 		done
 	done
-	if bash tests/tests/daemon/check.sh "$test_compiler" >"$(TESTS_LOGS)/daemon.log" 2>&1; then
+	if bash tests/tests/daemon/check.sh "$$test_compiler" >"$(TESTS_LOGS)/daemon.log" 2>&1; then
 		echo success >"$(TESTS_META)/daemon-status.txt"
 	else
 		echo failure >"$(TESTS_META)/daemon-status.txt"
