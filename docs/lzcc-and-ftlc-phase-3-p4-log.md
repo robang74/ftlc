@@ -1,7 +1,7 @@
 # LZCC-on-FTLC Integration Guide (Condensed)
 
 **Repo:** `robang74/ftlc` | **Goal:** Maintain LZCC as a low-divergence fork on top of upstream FTLC releases.
-**Active Integration Branch:** `devel4` (the only writable integration line for this work; `devel3`, `devel2`, and earlier branches are historical lineage and reference material).
+**Active Integration Branch:** `devel5` (the only writable integration line for this work; `devel3`, `devel2`, and earlier branches are historical lineage and reference material).
 
 ---
 
@@ -34,9 +34,9 @@ Do not confuse native C object compatibility with full C++ ABI compatibility:
 
 ## 2. Human Decisions (Keep As-Is)
 
-1. `master` is the upstream reference and currently points to FTLC v0.5.10; earlier release tags remain available.
-2. `master`, `lzcc`, and every integration branch other than `devel4` are read-only for this work. Do not attempt writes to them.
-3. `devel4` is the sole authorized writable target. Re-fetch its head before each write; use ordinary fast-forward commits and no force-pushes.
+1. `master` remains the upstream reference and points to FTLC v0.5.10; earlier release tags remain available.
+2. `master`, `lzcc`, and every integration branch other than `devel5` are read-only for this work. Do not attempt writes to them.
+3. `devel5` is the sole authorized writable target. Re-fetch its head before each write; use ordinary fast-forward commits and no force-pushes.
 4. The maintainer has an offline backup, but that is a recovery measure, not permission to modify other branches or bypass normal Git safeguards.
 
 ### Update n.1
@@ -127,7 +127,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 
 ---
 
-## 6. Historical integration of upstream FTLC 0.5.8–0.5.10 on `devel3` (carried forward as history on `devel4`)
+## 6. Historical integration of upstream FTLC 0.5.8–0.5.10 on `devel3` (carried forward as history on `devel5`)
 
 ### 6.1–6.4 Baseline, Docs & Scope (2026-12-31)
 
@@ -224,3 +224,327 @@ The checkpoints below document the earlier integration work. They are not, by th
   - **Release & cache foundation (`30d65e46`, `f311f621`, `99d2543b`):** Unprefixed `src/version.h` tag handling and single Summary/Publish in release workflow; `Ftl::lzcc_build_mode` propagated for `--driver=cc`/`lzcc`/`LZCC_BACKEND` (upstream `module_key()` and whole-program reuse not yet implemented).
 - **Carry-overs & kept deltas:** File stamps, hidden-spec/var-template locality, `flat_map`/`flat_set` cleanup, and `alias.cpp`/`builtins.cpp`/`simplify.cpp`/`unroll.cpp`/`slp.cpp`/`cfg.cpp`/`memory.cpp`/`support.cpp`/`core.c`/`malloc.c`/`a64.c` fast paths were already present; kept `include_expand.cpp` guard span, `parse_decls.cpp`/`parse_exprs.cpp` ODR/reflection/char8 superset, `__ftl_dl_dlsym`, `__ftl_va_view`, deferred-free allocator, and `__FTL_FE_INVALID`.
 - **Next work:** Port vanilla whole-program cache + LZCC `module_key`/eligibility; implement build/link seams; reconcile `dlopen`/`glibc_bridge`; run AArch64 (QEMU/native/freestanding), x64 (VEX/flags/memo), and `-fdlopen` validation gates; decide FTL TS scope.
+
+
+## 8. Phase 3 Part 12 — Independent Original-Author `lzcc` Merge Comparison & Alignment Plan (2027-01-01)
+
+### 8.1 Captured Baseline
+
+- **Writable target:** `devel5`, head `1fc8f42aa91c62effdc19a5054b732eba857b2e7` (tree `ee5cebdbf972b3b40b36abb4a5e7880a58566d57`).
+- **Read-only comparison line:** `lzcc`, head `c5f181753ad42b670ab813a347c944a52bd80bcf` (tree `d772649b143bdd546ec8d6a6d2578b2f709e5cfb`). GitHub reports this branch as protected; no writes are authorized.
+- **Upstream reference:** `master`, FTLC 0.5.10 at `7233e2ee3a1d51f7301efe9fee13c26480c48b9e`.
+- **Merge base:** `b4d0130073301882fcef1bbd54048f210fa94761`.
+- The histories are independent and diverged. Relative to the common ancestor, `devel5` contains 350 commits and `lzcc` contains 81 commits. These counts describe branch history, not the amount of unique feature work.
+- The preceding sections documenting `devel3`/`devel4` are historical checkpoints. This section supersedes their target-branch instructions for the present comparison; `devel5` is now the only writable integration target.
+
+### 8.2 Recursive Tree Inventory
+
+A recursive Git-tree comparison of the captured branch heads found:
+
+| Relationship | Files |
+|---|---:|
+| Identical blob and mode | 329 |
+| Same path, different blob or mode | 83 |
+| Present only on `devel5` | 204 |
+| Present only on `lzcc` | 1 |
+
+- The 204 `devel5`-only paths comprise 189 `ts/` distribution files, 8 documentation/log paths, 2 GitHub workflow/action paths, and one each for `.gitattributes`, `.gitmodules`, `LICENSES/adversarial-codebase-check-p1.md`, `Makefile`, and `checksums.txt`. Preserve these; their absence from `lzcc` does not indicate missing compiler integration.
+- The sole `lzcc`-only path is `src/api/jit.cpp`. Its absence is a candidate feature gap, not yet a conclusion that the entire JIT feature can be copied independently.
+- Of the 83 shared paths whose contents differ, 7 match the captured upstream `master` blob on `devel5`, 3 match it on `lzcc`, 64 differ from upstream on both branches, and 9 have no same-path counterpart in upstream. This is a fingerprint classification only; it does not determine which implementation is correct.
+- Keep the existing `devel5` TypeScript distribution, Makefile, `dotests` workflow, release/package work, license-provenance material, and integration logs. Do not replace these with the smaller `lzcc` tree merely to reduce tree differences.
+
+### 8.3 Confirmed Feature/API Difference: JIT
+
+- Original-author commit **`3b35cfd21b2708914747adb46e252a425a71e7c8`**, authored by KaruroChori, adds an explicit compiler-library JIT path. Its commit touches the API headers and wrappers, `src/api/jit.cpp`, `src/api/library.cpp`, x64/AArch64 code generation, driver/frontend/native-object integration, `unity.cpp`, and JIT documentation.
+- The added implementation includes in-memory ELF module loading, relocation handling, runtime/host symbol resolution, and x86-64/AArch64 Linux support. The commit also adds source-text and raw-function-emission inputs to the compiler-library request API.
+- At the captured baseline, `devel5` had neither `src/api/jit.cpp` nor the corresponding request fields and JIT declarations; those feature gaps have since been ported in checkpoints 8.6–8.10, with the public structured API deliberately adapted to a size-safe v3 request.
+- **ABI compatibility decision (implemented on devel5):** do not enlarge the existing `lzcc_compile_request` while keeping the same entry point. The original layout and `lzcc_compile()` remain ABI v2; extensions use a distinct `lzcc_compile_request_v3`, `lzcc_compile_v3()`, and `lzcc_compile_v3_abi_version()` (version macro `LZCC_COMPILE_V3_ABI_VERSION`). This lets old v2 callers continue to pass the original-sized request without the new library reading beyond it. Clients must check the version-3 entry point before calling it. This intentionally differs from original-author commit 3b35cfd, which appends fields to the v2 request without a size discriminator.
+- Do not copy only `src/api/jit.cpp` or cherry-pick the entire original-author commit without reviewing its dependencies and compatibility contract. Treat the feature as a dependency-complete unit.
+
+### 8.4 Alignment Work Plan
+
+1. **Public compiler-library contract:** Compare `compile.h`, `compile.hpp`, and `src/api/library.cpp`; establish the request-structure compatibility rule, ABI-version policy, source-text lifetime, emitted-function contract, diagnostics, and callback semantics.
+2. **JIT dependency closure:** Trace the original-author JIT commit through the IR name support, x64/AArch64 emission, native-object relocation subset, Linux symbol resolution, runtime interaction, unity inclusion, build targets, and tests. Port only after confirming that the corresponding `devel5` seams are compatible.
+3. **Driver and cache:** Compare `driver/main.cpp`, `upgrade.cpp`, build/link behavior, runtime selection, whole-program cache identity, and module-key/eligibility behavior. Preserve the standalone FTLC and GCC-compatible LZCC personalities.
+4. **Backend and IR:** Review x64/AArch64 code generation, allocator/backend interfaces, IR passes, relocation handling, and architecture-specific guards by behavior and invariant, not by wholesale file replacement.
+5. **Frontend and language integration:** Review parser, preprocessor, semantic analysis, templates, reflection, source inclusion, and function-pointer/C-ABI behavior. Retain the newer upstream 0.5.10 algorithms where applicable while preserving LZCC language capabilities.
+6. **Runtime and interoperability:** Reconcile ELF/Mach-O handling, `dlopen`, `glibc_bridge`, runtime symbol forwarding, shared/PIC behavior, and documented ABI limitations.
+7. **Build, release, and documentation:** Compare the original `xmake` and release integration with the existing `devel5` Makefile, `tools/build-release.sh`, `release.yml`, and `dotests.yml`. Retain the additive build/test/release capabilities already present on `devel5`.
+8. **Verification:** Add or adapt focused tests for every adopted feature, then run bootstrap/self-hosting, standalone FTLC, LZCC driver, API, native-object/shared-library, JIT (x64 and AArch64 Linux), runtime/ABI, cache, and CI checks as supported. The pinned `robang74/lzcc-tests` submodule contains `tests/jit/check.sh` (currently x86-64 Linux) and `tests/emit-function.sh` (ARM64-oriented). The former is now wired into both `dotests.yml` and the Makefile alongside the new native-module smoke test. Add dedicated AArch64 module-object/JIT execution coverage when an arm64 runner or QEMU environment is available. A source comparison or static inspection must not be reported as a successful build or test.
+
+### 8.5 Commit and Review Discipline
+
+- Only write to `devel5`. Do not modify `lzcc`, `master`, or any other branch.
+- Re-fetch the `devel5` head before every write and use ordinary fast-forward commits; do not force-push.
+- Make small, dependency-complete, reviewable commits and push each completed change promptly. Update this log in the same commit or immediately after each meaningful checkpoint, recording the commit SHA, changed files, validation performed, and any remaining uncertainty.
+- **Corrected sequencing gate:** no further feature imports or feature development until the remaining `devel5`↔`lzcc` alignment audit is complete and recorded. Subsequent commits should be limited to fixing build blockers and completing the comparison/verification plan. Reconcile branch differences first; only then decide whether additional original-author changes are missing and should be ported.
+- The current comparison is source/tree inspection only. No build, JIT execution, ABI compatibility test, QEMU run, or CI result is claimed by this checkpoint.
+- **Baseline CI finding (addressed):** at the captured baseline, neither `.github/workflows/dotests.yml` nor the Makefile invoked the pinned JIT/raw-function tests. They are now wired into both paths by checkpoint 8.10; actual execution remains pending.
+
+
+### 8.6 Implementation Checkpoint 1 — Size-Safe Compiler API v3 (2027-01-01)
+
+- **Commit:** `fe023aaee7e447910232bd66d9d25bbae0d30202` (pushed to `devel5`).
+- **Files:** `src/support/common.h`, `src/front/include_expand.cpp`, `src/api/library.cpp`, `include/lzcc/compile.h`, `include/lzcc/compile.hpp`, and `docs/library-api.md`.
+- **Implemented:** in-memory source storage and source-reader dispatch; source marked uncacheable; v3 request carries the old v2 request as `base` plus `source_text`, `source_name`, and `emit_function`; v2 entry point and structure layout remain unchanged; C++ wrapper constructs and calls the v3 request and checks the v3 ABI version.
+- **Compatibility intent:** `lzcc_compile()` continues to read only `lzcc_compile_request` v2. New clients use `lzcc_compile_v3()` after checking `lzcc_compile_v3_abi_version()`. This is a deliberate safer variation from upstream PR #58.
+- **Static review performed:** confirmed the existing v2 declaration is not enlarged; v3 has a distinct type and exported version/compile entry points; the API call passes bounded `StringView` values synchronously and clears the global memory-source views after the call; in-memory source is excluded from caching. The `compile.hpp` wrapper uses the explicit v3 ABI version function before invoking the v3 symbol.
+- **Not yet verified:** no compiler build, C/C++ ABI binary compatibility test, in-memory include test, raw function generation test, or runtime execution has been run. Next step is x86-64 raw function backend implementation, then JIT/native module work and CI wiring.
+
+
+### 8.7 Implementation Checkpoint 2 — x86-64 Raw Function Emission (2027-01-01)
+
+- **Commit:** `5c7d59d49cd02bd3b407028f50f9b16ce5db6cc1` (pushed to `devel5`).
+- **Files:** `src/arch/x64/codegen.cpp`, `docs/command-line.md`.
+- **Implemented from the original-author feature delta:** bypass whole-image setup for `--emit-function`; extract exactly one non-runtime function's machine code; append and align its constant-pool entries; patch supported RIP-relative constant-pool references; reject ambiguous/missing functions, call/assembly relocations, non-pool or non-absolute data relocations, and invalid/out-of-range pool fixups.
+- **Preserved existing AArch64 behavior:** `devel5` already had the AArch64 raw-function selection path, which accepts only the relocation-free subset. Documentation now distinguishes x86-64 constant-pool support from the stricter AArch64 restriction.
+- **Static review performed:** compared the patch against original-author commit `3b35cfd`; checked `SymReloc` members (`pool`, `rel`, `index`, `addend`), `PoolReq` kinds, `FuncCode` code/pool/call vectors, and existing `write_output_file` API on `devel5`. The branch already handled `--emit-function` command-line parsing and AArch64 function output.
+- **Not yet verified:** no x86-64 binary build/run, executable mapping test, relocation rejection test, or `tests/jit/check.sh` run yet. The code follows the original-author implementation, but dynamic validation remains mandatory.
+
+
+### 8.8 Implementation Checkpoint 3 — AArch64 Native Object Support and Cross-Arch Driver Alignment (2027-01-01)
+
+- **Commit:** `d079e4c6db6ce7859cd5e6fcf2c00c29c186a945` (pushed to `devel5`).
+- **Files:** `src/targets.h`, `src/os/linux/native.h`, `src/os/linux/elf.cpp`, `src/driver/main.cpp`, `src/ir/lower.cpp`, `src/arch/a64/codegen.cpp`.
+- **Ported from original-author commit `3b35cfd`:**
+  - Added `target_native_object` for x86-64/AArch64 Linux.
+  - Extended the Linux ELF writer gate to both architectures.
+  - Added AArch64 ELF relocation types and mappings for call/jump26, ADRP, low-12 address operations, and explicit TLS rejection; ELF machine is selected from `arch_info.elf_machine`.
+  - Kept x86-64-only function-pointer trampoline slots behind an x86-64 build guard.
+  - Updated driver availability checks for native/runtime/external/module objects, enabled x86-64 `--emit-function` parsing/help alongside AArch64, and aligned root selection to retain normal non-constexpr functions while excluding constexpr builtins.
+  - Adapted the undefined-variable diagnostic guard so unresolved variables are deferred to the linker for native-object output on supported targets.
+  - Updated AArch64 backend setup so PIC/native-object builds enable PIE and module/runtime-object builds do not emit an executable entry sequence.
+- **Static review:** all original-author native-object hunks applied cleanly except `src/ir/lower.cpp`, whose newer/different code shape required a one-line semantically equivalent adaptation. The AArch64 codegen change was applied against the current branch's additional `data_span`/branch-range initialization. No full build or AArch64 linker/QEMU test has yet run.
+- **Next:** add the JIT module loader with its API adapted to the new size-safe v3 request, then connect and execute x86-64 JIT and AArch64 module tests.
+
+### 8.9 Implementation Checkpoint 4 — Native JIT Loader and C++ RAII API (2027-01-01)
+
+- **Commit:** `403b1711eef3cedc80aa8ce444f60ce3d6e37b33` (pushed to `devel5`).
+- **Files:** `src/api/jit.cpp`, `src/unity.cpp`, `include/lzcc/compile.h`, `include/lzcc/compile.hpp`, `docs/library-api.md`.
+- **Implemented:** ported the original-author ELF JIT loader for x86-64/AArch64 Linux; adapted `lzcc_jit_compile()` to accept the size-safe v3 request; JIT subcompilation now calls `lzcc_compile_v3()`, forces module-object/PIC/captured-output mode, and preserves optional in-memory source; rejects conflicting compile-only/preprocess/assembly/raw-function modes; exposed lookup/destroy; added C++ `JitImage` RAII and `jit_compile()`.
+- **ABI policy:** JIT consumes the distinct v3 request and never reads beyond the frozen v2 structure. Existing v2 `lzcc_compile()` callers remain unaffected.
+- **Static review:** the imported loader has architecture-specific ELF parsing/relocation branches and explicit TLS relocation rejection; destruction removes image-owned `atexit` entries before unmapping. No dynamic module load/lookup/call/destroy test has yet run.
+- **Known lifecycle limitation from upstream implementation:** module `.fini_array` callbacks are not executed on `lzcc_jit_destroy()`. The API documentation calls this out; callers must ensure no thread is executing the image at destruction.
+- **Next:** add an x86-64 Linux smoke test for native JIT image compile/lookup/call/destroy and wire the existing raw-function expression test into `dotests.yml` and the Makefile.
+
+### 8.10 Implementation Checkpoint 5 — JIT Regression and CI Wiring (2027-01-01)
+
+- **Commit:** `ad21ff5771eb776903914ff12693b486f0c19bf4` (pushed to `devel5`; Makefile/workflow follow-up corrections are recorded in §8.11).
+- **Files:** `tools/jit-api-smoke.cpp`, `tools/jit-api-check.sh`, `.github/workflows/dotests.yml`, `Makefile`, and `include/lzcc/compile.hpp` (explicit `<utility>` include).
+- **Tests wired:** existing pinned `tests/jit/check.sh` exercises generated in-memory source plus x86-64 raw-function emission; the new native-module smoke test builds `liblzcc.so`, calls `lzcc_jit_compile()`, looks up an exported function, invokes it, and destroys the image. One aggregate suite case is added to the test pass floor (414 → 415).
+- **Architecture:** the existing raw-function shell test is x86-64-only. The native-module check recognizes x86-64/AArch64 Linux; AArch64 execution is not exercised by the current x86-64 GitHub runner and needs a dedicated arm64 runner/QEMU environment.
+- **Not yet verified:** no CI workflow has run after these changes. The test scripts and workflow wiring are committed for the next manual `workflow_dispatch`; no pass is claimed by this log entry.
+
+
+### 8.11 Test-Infrastructure Corrections and Static Recheck (2027-01-01)
+
+- **Commits:** `dd28dda331cd4a505b9c2ef97a7c9ee6a9b1bd35` restored the Makefile from its clean pre-JIT revision and reapplied the test hooks, and `2fa4b594b89a58c68a4090859d9f5d2136c1dfa1` removed shell-variable escaping from the newly inserted recipe by using make-expanded compiler paths and status files for daemon/JIT outcomes.
+- The same first follow-up corrected the JIT preflight continuation lines in `.github/workflows/dotests.yml` to single shell continuation characters.
+- **Static checks:** the current Makefile has one default-goal/header block, the JIT runner calls both `tests/jit/check.sh` and `tools/jit-api-check.sh`, and the workflow contains the matching test step, outcome accounting, and summary entry. The CI preflight checks the new script/source paths.
+- **Small robustness adjustment:** in-memory source reading now avoids calling `String::append` with an empty view; the native JIT smoke test explicitly includes `<cstddef>`.
+- **Not verified:** no local Makefile parse, build, shell-script execution, workflow run, ABI binary-compatibility check, x86-64 JIT execution, or AArch64/QEMU test has been performed. These commits address static issues found during review; they are not validation results.
+
+
+### 8.12 Final Static Review Checkpoint (2027-01-01)
+
+- **Commit:** `393adad9139aeb0f36b43abe7408a4e8d8334a11` (source hardening and this log reconciliation pushed to `devel5`).
+- In-memory source reader now appends non-empty header/source views only; `tools/jit-api-smoke.cpp` includes `<cstddef>` explicitly.
+- The phase log now records the actual commits for native-object support, JIT loader, JIT test wiring, Makefile/workflow corrections, and the final source-reader adjustment. Historical statements describing the baseline as missing JIT CI hooks are explicitly marked as baseline findings.
+- **Remote static recheck:** `devel5` contains the complete expected test hooks in `Makefile` and `.github/workflows/dotests.yml`; the Makefile was reconstructed from the clean pre-JIT revision before the additions, and the follow-up uses make-expanded compiler paths/status files rather than new shell variables. The workflow preflight uses one continuation backslash per continued line.
+- **CI status:** no push-triggered workflow run or commit status was returned for this checkpoint. The test workflow remains available for manual dispatch; no CI success is claimed.
+- **Validation still required:** build/self-host, the full `make tests` suite, workflow dispatch, v2 ABI binary compatibility, v3 in-memory source compile, x86-64 JIT module compile/lookup/call/destroy, and native-object/JIT execution on AArch64 Linux.
+
+
+### 8.13 Bootstrap Blocker — Duplicate Namespace Close (2027-01-01)
+
+- **Reported failure:** stage 1 fails in `src/api/library.cpp:299` with `expected declaration before '}' token`.
+- **Root cause:** the anonymous namespace was already closed at line 203. The hand-rewritten `compile_request_impl` tail accidentally retained a second `}` / `// namespace` at line 299.
+- **Fix commit:** `04656ad9fc963153a6d38db2dcb84c3a5eadcfca` removes only the duplicate closer. A fresh remote fetch confirms exactly one anonymous-namespace close remains, at line 203, and the v3 ABI exports follow at file scope.
+- **Missing-file check:** `src/api/jit.cpp` is already present on `devel5` (blob `b4c2dd2bacb3a6ef9797a60261f0ca9fc913d368`) and `src/unity.cpp` includes it. It was imported in checkpoint 8.9; no duplicate or replacement file was added for this correction.
+- **Validation state:** the supplied stage-1 compiler error is addressed at source level. No new workflow run or commit status was returned for fix commit `04656ad`; the build has not yet been rerun, so further compiler diagnostics remain unknown.
+- **Process correction:** the maintainer's sequencing criticism is accepted. JIT/native-object feature implementation is now frozen. Complete the remaining original-author branch alignment audit before adding more features; until then, only build-blocker fixes and audit documentation are in scope.
+
+### 8.14 Selective Correctness Backports and Alignment Inventory (2027-01-02)
+
+- **Build/test harness correction commit:** `a255e2b8890f4de2f51d3bcd135b13ab4e167048`.
+  - `src/rt/runtime/posix.c`: removed the second `case 75` from the local `sysconf()` implementation. The duplicate architecture-specific case was absent in both `lzcc` and upstream `master`; the existing `case 75: return PTHREAD_STACK_MIN;` is retained.
+  - `src/api/jit.cpp`: simplified the relocation-width expression so the duplicated 4-byte branches no longer trigger `-Wduplicated-branches`.
+  - `Makefile` and `.github/workflows/dotests.yml`: corrected the runner path from the parent-relative `tests/jit/check.sh` to `tests/tests/jit/check.sh`. The pinned `tests` submodule contains `tests/jit/check.sh`, so the parent checkout path includes both `tests/` components.
+- **Selective original-author correctness backport:** commit `8c967e697a2a2f419461e578f0482ced370d7755`, based on original-author commit `86f21bdf9b` (“Fix parallel lowering arena double free”).
+  - `src/ir/lower.cpp`: the losing parallel-lowering path now calls `arena().destroy(irf)`; the previous `std::destroy_at(irf)` ran the destructor but did not release the arena allocation. The `Arena::destroy` API exists in this branch.
+  - `src/front/preprocess.cpp`: worker string copying is bounded at the captured `strings_at` limit, matching the resized destination vector; the `lines_from`/`strings_at` snapshot is now taken after work ordering is calculated.
+  - These are targeted correctness changes, not additional functionality.
+- **Branch relation snapshot (GitHub compare/tree data):**
+  - Common base: `b4d0130073301882fcef1bbd54048f210fa94761`.
+  - At comparison commit `3144813839cbd1e2861ec4f54dbc002ba00002fc`, `devel5` was 368 commits ahead of the base and `lzcc` was 81 commits ahead. The branches are diverged, not a linear fast-forward.
+  - Current recursive-tree comparison: 207 paths exist only on `devel5`, none exist only on `lzcc`, and 83 shared paths have different blobs. The 207 devel5-only paths are mostly the `ts/` distribution (189 paths) plus the branch's build/test workflows, Makefile, checksums, docs/logs, and JIT smoke-test support. Preserve these additions.
+  - Of the 83 differing paths, 7 devel5 blobs match `master`, 3 lzcc blobs match `master`, and 73 match neither. This is a content-hash inventory only; it does not determine which implementation is semantically better.
+- **Original-branch improvements already confirmed in devel5 during spot checks:**
+  - `src/rt/runtime/malloc.c` is byte-identical between branches, including the pending-buffer cross-thread free batching.
+  - `src/driver/daemon.cpp`, `src/plugin/plugin.h`, `src/plugin/view.cpp`, and `src/rt/prelude/meta.hpp` are byte-identical.
+  - The x86-64 PIC switch clobber and stack-only argument-register accounting fixes are present in `src/arch/x64/codegen.cpp`.
+  - The SoftFail exception-based parser path and C-ABI callback-struct rewriting are present in both branches (the containing files still have other differences).
+  - `src/arch/wasm/codegen.cpp` is identical between branches; `src/ir/vectorize.cpp` on devel5 matches `master`.
+  - `src/os/linux/native.h` differs only in redundant `u8(...)` casts around `ELF64_ST_INFO` initializers; the native function-symbol lookup/relocation structure is otherwise shared in this file.
+- **Alignment plan — selective, behavior-led sync (no wholesale merge):**
+  1. Finish the correctness review of the 83 differing shared paths; maintain a per-change disposition: **retain devel5**, **port lzcc**, **reconcile**, or **do not port**, with the reason and affected behavior recorded.
+  2. Prioritize memory/concurrency and runtime correctness (`src/ir`, `src/front/preprocess.cpp`, `src/rt`, allocator/thread paths); verify whether additional fixes from the original external-correctness-suite work (`aa3ac70b48`) are present or need selective backport.
+  3. Audit ABI/API and driver boundaries (`include/lzcc/*`, `src/api/*`, `src/driver/*`), preserving the devel5 size-safe additive v3 API and unchanged v2 contract rather than copying any incompatible request-structure changes.
+  4. Audit backend and target correctness (`src/arch/*`, `src/backend/*`, `src/os/*`, `src/ir/*`), then runtime/platform and plugin behavior; retain improvements already shared and port only changes whose dependencies and behavior are understood.
+  5. Reconcile release workflow, packaging, licenses, and documentation separately. Keep the devel5 TypeScript distribution and project-specific build/test infrastructure.
+  6. Only after the source-alignment inventory is complete, perform a clean stage-1 bootstrap build, then the no-cache test suite and architecture-specific runtime/JIT checks. Do not treat test-wiring changes as evidence of test readiness.
+- **Validation state:** the source fixes above are confirmed by fresh branch fetches. GitHub returned no workflow runs and no commit statuses for commits `a255e2b` and `8c967e6`; no local build, stage-1 rerun, or test suite has been executed. The static-link `dlopen` warning remains a separate warning and was not addressed. No build/test success is claimed.
+- **Work sequencing:** further feature development and JIT test expansion remain frozen while the alignment review is completed. Build-blocker fixes, selective proven correctness backports, and audit-log updates remain in scope.
+
+### 8.15 Selective Frontend / Function-Pointer Alignment Backports (2027-01-02)
+
+- **Test evidence supplied by the maintainer:** the no-cache suite reported 420/467 passed (the current expected threshold was 415/467). The actionable diagnostics included:
+  - using_declaration_beside_unnamed_namespace.cpp: imported overloads from an unnamed namespace were not retained in the overload set.
+  - issues/10a.cpp: std::is_base_of rejected an incomplete base type while eagerly completing template arguments.
+  - system_libraries.cpp: generated function-pointer wrappers for dynamic-library symbols were declared but not defined.
+  - pointers_and_threads.cpp: the bridge start entry was not present in the generated module. The standalone Makefile mkembed signature error and the incomplete JIT suite are intentionally deferred, as requested.
+- **Frontend correctness commit:** 5a59182417b952236684b12c5a9f24e7cd3ad12d (pushed to devel5).
+  - src/front/sema_overload.cpp: overload-set construction now considers functions in the namespace of the using-declaration when the target namespace is distinct from the current namespace and the introduced namespace.
+  - src/front/sema_templates.cpp: runtime-template argument completion skips the first argument of is_base_of / is_base_of_v, whose base type is permitted to be incomplete.
+  - These changes target the two directly reproduced test diagnostics; no test execution after the commit is claimed.
+- **Foreign function-pointer interop alignment commit:** cf38ecd8e5eb9f941361eb8c2398faf789c9c521 (pushed to devel5).
+  - src/front/parser_impl.h and src/front/sema_funcptr.cpp: added the original branch's library-aware function-pointer handling, cached typed foreign-call helpers, variadic function-pointer dispatch, callback-address conversion for function-pointer arguments passed to loaded libraries, and typed-wrapper argument/result adaptation.
+  - Existing devel5 raw-function-pointer and callback/JIT paths were retained rather than replacing the complete frontend file with the original branch version.
+  - This is a source-level selective port, not a claim that -fdlopen/glibc interoperability is now complete. It requires compiler build and runtime validation before it can be considered accepted.
+- **glibc bridge diagnostic remains open:** fresh comparison confirms src/rt/runtime/glibc_bridge.c, the Linux runtime order entry, the parser's __ftl_glibc_bridge_start root registration, and early code_flags() activation are present on devel5. The current evidence therefore does not support a missing-source or late-option explanation. The code generator still reports the entry missing in the user's test run; the cause remains unresolved and no fallback was added to suppress the diagnostic.
+- **Alignment progress:** the above are targeted backports identified from the latest test output, not completion of the full 83-path behavioral audit described in §8.14. Continue the branch comparison across frontend, ABI/API, driver, runtime, backend and target paths. Keep JIT expansion and the broad build/test campaign deferred until that alignment pass is complete.
+- **Validation state:** only remote source/tree inspection and Git object/ref checks have been performed in this environment. No local compiler build, Makefile run, post-change test-suite execution, JIT run or GitHub Actions success is claimed. The latest user-provided test report predates commits 5a59182 and cf38ecd; their effect must be measured by a fresh run after the alignment phase.
+
+
+### 8.15 Stage-1 Build Blocker — Stale Callback Conversion Name (2027-01-02)
+
+- **Reported compiler error:** `src/front/sema_funcptr.cpp:1626: callback_address was not declared`.
+- **Root cause:** the `fp_raw_call()` path retained the older `lzcc` helper name `callback_address()`, but the `devel5` callback bridge uses the newer raw-address conversion path. The branch has `fp_to_raw_arg(Expr*, Type*, SrcLoc)`, backed by `fp_to_raw_helper()` and `raw_callback_thunk()`; there is no `callback_address()` declaration or implementation in this branch.
+- **Fix:** replace the stale call with `fp_to_raw_arg(a, t, loc)`, passing the unqualified function-pointer parameter type already checked by the call-site condition. This reuses the existing devel5 native callback bridge rather than importing the older `Callbacks`/converter maps and duplicating the newer mechanism.
+- **Scope:** one source-line correction in `src/front/sema_funcptr.cpp`; no new feature or API added.
+- **Validation:** static source checks confirm exactly one stale reference existed, the replacement helper is defined in the same translation unit, and its declaration is present in `parser_impl.h`. The stage-1 compiler has not yet been rerun; subsequent diagnostics remain unknown.
+
+### 8.16 JIT Integration — Implemented, Not Yet Validated (2027-01-02)
+
+- **Current state:** the JIT implementation and test wiring exist on `devel5`; the integration is not complete until the build and runtime checks pass. Relevant pieces are `src/api/jit.cpp`, the additive v3 compile API, `JitImage` C++ wrapper, raw-function emission, `tests/jit/check.sh`, and `tools/jit-api-check.sh`.
+- **Latest test report:** the JIT suite outcome was `skipped`, as were the language, driver, compatibility, C++ object, dlopen, and daemon suites. This is not a JIT-specific test failure. In `.github/workflows/dotests.yml`, all these test steps require either a successful external bootstrap compiler selection or `compiler-build.outputs.asset_build_outcome == 'success'`. Stage 1 failed, so stage 2/3 and the asset build were skipped, and all test suites were gated off. The reported `0/0` means no test cases ran; it provides no pass/fail evidence for JIT.
+- **Required validation after restoring the compiler build:**
+  1. Complete stage 1/2/3 and produce the x86-64 test compiler.
+  2. Run the pinned `tests/jit/check.sh` expression/raw-function test (x86-64 Linux only); it builds `liblzcc.so`, exercises the in-memory compile API and `emit_function`, then runs the expression evaluator.
+  3. Run `tools/jit-api-check.sh`; verify v3 ABI version, native module compilation, export lookup, function call, and image destruction through the C API.
+  4. Verify v2 ABI compatibility and v3 source/output/diagnostic callbacks independently; the existing smoke test currently focuses on v3 and one exported function.
+  5. Add/run an AArch64 Linux validation job. The JIT API smoke script supports AArch64, but the current workflow runner and the pinned raw-function test are x86-64-only.
+- **Known loader scope/limitations to retain in the checklist:** non-empty TLS sections/relocations are rejected; module `.fini_array` callbacks are not executed by `lzcc_jit_destroy()`; destruction requires the caller to ensure no thread is still executing image code. Review external-symbol resolution, GOT/PLT trampolines, relocation bounds/range handling, init-array execution, and cleanup/error paths under actual runtime tests.
+- **Next action:** first resolve and record the actual Stage-1 compiler diagnostic from the retained build log. Do not treat the current skipped JIT result as a JIT regression, and do not mark JIT integration complete until the x86-64 tests and the available AArch64/API checks have executed successfully.
+- **Validation state:** workflow gating, runner scope, JIT API smoke coverage, and the loader's TLS/fini limitations were checked from the current source and pinned test submodule. No JIT test was executed in the reported run; no new runtime/build success is claimed.
+
+
+### 8.17 Full Compiler/Test Run — Compiler Green, Integration Suites Still Red (2027-01-02)
+
+- **Latest maintainer-provided result:** stage 1/2/3 = `ok / ok / ok`; compiler build and release asset build = success; preflight, driver, and daemon = success; aggregate tests = `422/467` (threshold `415/467`). Despite exceeding the aggregate threshold, the workflow correctly fails because several required integration suites failed.
+- **Failed suites and first diagnostics:**
+  - **Language/issue/multi-file/reject:** `issues/10a.cpp` fails its `static_assert` at both `-O0` and `-O3`; `issues/17c.cpp` exits 1 at both optimization levels; `issues/25b.cpp` reports `ux` does not name a type. The `grep: write error: Broken pipe` is diagnostic-pipeline noise, not established as a compiler defect.
+  - **C ABI/compatibility:** supported case `c_api_lib` fails.
+  - **C++ object:** FTLC reports no definition of `main`; determine whether this is a test invocation/link-mode issue or object emission/linking regression.
+  - **glibc dlopen:** missing `__ftl_glibc_bridge_start` entry for `pointers_and_threads.cpp`; `system_libraries.cpp` also reports undefined generated `__ftl_by_address.__ftl_fnptr_call<...>` wrappers.
+  - **JIT raw-function/native-module:** suite outcome is failure. The supplied summary contains no JIT-specific diagnostic lines, so the failing subtest and cause remain unknown; inspect the retained `artifacts/logs/jit.log` before changing loader code.
+- **Interpretation:** unlike the earlier run recorded in §8.16, this run reached the test suites: compiler stages and asset build succeeded, so the JIT outcome is now actionable and must not be described as skipped. JIT integration remains incomplete and requires its own failure log and end-to-end checks. The aggregate count exceeds its threshold but does not override the failed mandatory integration suites.
+- **Work plan (keep tracks separate):**
+  1. **JIT:** inspect the retained JIT log; identify the first failing compile/load/lookup/call/destroy step; fix only the demonstrated cause; rerun raw-function and native-module tests. Then verify C API v3 and v2 compatibility, and AArch64 Linux coverage.
+  2. **C ABI / dlopen:** investigate `c_api_lib`, bridge-start root registration/emission, and generated `__ftl_by_address` wrapper definitions as one interop track, without assuming the previous source-presence checks prove runtime correctness.
+  3. **C++ object:** inspect the exact compile/link command and expected entry-point semantics before changing object emission.
+  4. **Language tests:** isolate the three named cases and compare expected diagnostics/behavior with the pinned test revision; do not infer that the static-assert failure is an implementation regression without reading the case and runner.
+- **Validation state:** stage 1/2/3 and release asset build success are reported by the maintainer's workflow output. The suite failures above are also maintainer-reported. No local reproduction or post-failure fix has been performed in this checkpoint. The JIT-specific log contents were not included in the supplied excerpt and remain required for diagnosis.
+- **Sequencing:** continue the selective alignment audit, but prioritize the concrete failing integration boundaries now that a full compiler build is green. No new JIT feature scope is authorized; focus on completing and validating the existing JIT integration.
+
+
+### 8.18 JIT Shared-Library Build ICE — Exact Reproduction Boundary (2027-01-02)
+
+- **Workflow:** [dotests run 53221818046](https://github.com/robang74/ftlc/actions/runs/53221818046), source HEAD `9379fabd4c5e5d6d7bf39fcd141e6bcac85ec943`; diagnostic artifact `lzcc-0.5.10-9379fab-x86_64-linux-diagnostics`.
+- **Actual JIT diagnostic:** `jit: FAIL could not build liblzcc.so`; `ftlc: internal compiler error (signal 11) while compiling src/unity.cpp`. The JIT expression test does not reach host compilation, library loading, in-memory compilation, raw-function emission, lookup, or execution.
+- **Exact failing command** from the pinned `tests/jit/check.sh`:
+  ```sh
+  FTLC_JOBS=4 lzcc --allow-cross-tu-virtual -std=c++23 -O2 \
+    -fPIC -shared -DLZCC_LIBRARY -Isrc -Ibuild/gen \
+    src/unity.cpp -o "$out/liblzcc.so"
+  ```
+  Here `lzcc` is a symlink to the tested compiler, and `FTLC_NOCACHE=1` is set. The test script redirects compiler output to a temporary `build-lib.log`, prints its final 40 lines on failure, and deletes that temporary directory on exit. The retained artifact therefore has no compiler backtrace or finer-grained failing pass.
+- **Important cross-check:** the same workflow reports signal-11 ICEs in other integration cases: `c_api_lib.c` in the C ABI suite and `one.cpp` in the C++ object suite. These are separate inputs and test paths. This makes a shared compiler failure mode more plausible than a defect specific to the JIT loader, but the common root cause is not yet established.
+- **Execution order:** the workflow JIT step runs `tests/tests/jit/check.sh` before `tools/jit-api-check.sh` under `set -e`; the first failure aborts the step, so the native-module API smoke check was not reached. Both scripts independently attempt to build the same `src/unity.cpp` shared library with the same core flags and `FTLC_JOBS=4`.
+- **Interpretation:** classify this as a compiler ICE in the `-fPIC -shared -DLZCC_LIBRARY` compilation path (with cross-TU virtuals enabled and four jobs), not as a JIT runtime failure. The passing stage 1/2/3 executable builds do not cover this combination: they build `src/unity.cpp` as a static executable, with different optimization/driver flags.
+- **Next diagnostic step:** reproduce the shared-library command with `FTLC_JOBS=1` and `FTLC_JOBS=4`, retaining the temporary build log and any core/backtrace; then vary one axis at a time (`-fPIC`, `-shared`, `-DLZCC_LIBRARY`, `--allow-cross-tu-virtual`, `-O2`). Do not change JIT loader/API code until the compiler crash is localized.
+- **Validation state:** the release metadata, pinned test script, workflow job log, and diagnostic artifact were inspected. No local reproduction, stack trace, root cause, or implementation fix is available yet. The earlier §8.17 statement that the JIT-specific diagnostic was still missing is superseded by this checkpoint.
+
+
+### 8.19 Devel4 Native-Import Bootstrap Failure — Attribution Correction (2027-01-02)
+
+- **Initial reproduction supplied by the maintainer:** a clean `make clean tests CXX=lzcc` on `devel5`, using the prebuilt `lzcc` 0.5.10 compiler from `devel4`, stops while compiling `src/tools/mkembed.cpp` with a native-import signature diagnostic naming `__ftl_libc_exit`.
+- **Maintainer's real-hardware clarification:** compiling the source with the original `ftlc` succeeds; the subsequent self-hosting attempt with the `lzcc` binary from `devel4` fails on a native import named `__ftlc__...`. The maintainer attributes this failure to the `devel4` compiler/bootstrap path, not to a regression introduced by `devel5`.
+- **Attribution correction:** the C-runtime linkage explanation and targeted `extern "C"` / `runtime_c_abi_symbol()` change described during the initial investigation were a source-level hypothesis, not a demonstrated root cause for the prebuilt `devel4` executable. A source change in `devel5` cannot alter the compiled-in compiler/runtime behavior of that already-built binary. There is no controlled comparison yet proving that the change resolves the hardware failure.
+- **Code state:** the targeted source change remains in the branch for now; this log no longer treats it as a confirmed fix for the reported bootstrap failure. Do not broaden the `__ftlc__*` import whitelist or weaken native-import signature checks based on this error alone.
+- **Validation state:** the real-hardware behavior is maintainer-reported. The GitHub run discussed in §8.21 selected an external compiler and did not execute the failing self-hosting path. No root cause for the `devel4` binary failure is established here.
+
+### 8.20 Stable External Bootstrap and Empty Runtime-Memo Input (2027-01-02)
+
+- **Maintainer's alternate bootstrap result:** the original FTLC compiler successfully built `build/stage1`; the local build then failed in the runtime-memo recipe because `src/tools/train/*.c` and `*.cpp` expanded to an empty file list. The reported shell fragment became `(( > 0 ))`, producing a syntax error before the memo generator ran.
+- **Makefile fix:** removed the non-empty-array assertion from `Makefile`. With Bash `nullglob`, an empty `sources` array is valid: the `for` loop performs zero iterations and `mkembed --rtmemo` still emits a valid empty memo image. The Makefile's `TRAIN_SOURCES` prerequisite may also be empty without preventing the stamp target from running.
+- **CI consistency:** removed the equivalent non-empty-array assertion from `.github/actions/build-compiler/action.yml`; its Bash loop likewise safely handles zero training sources. This avoids preserving a second empty-list failure in the shared build action.
+- **Bootstrap asset selection:** removed the filename allowlist from `.github/workflows/dotests.yml`. The asset basename is retained only as metadata. Acceptance is determined by the downloaded file: it must be a readable x86-64 ELF executable and must successfully return non-empty `--version` output. This accepts names such as `ftlc-x64-linux` without weakening architecture or executable checks.
+- **Previous §8.19 qualification:** the source-side C-linkage change remains in the branch, but the reported failure from a prebuilt `devel4` compiler does not establish that change as the cause or fix; a prebuilt compiler uses its own compiled-in runtime/compiler state. The stable-original-compiler bootstrap is the cleaner way to get a new `devel5` build for comparative testing.
+- **Validation:** source inspection confirms the three guards/filename restrictions are removed and the ELF-machine plus `--version` checks remain. No full Makefile run, GitHub Actions run, or new stage build has been executed in this environment; the maintainer's reported original-compiler stage-1 build is the only build evidence in this checkpoint.
+
+### 8.21 External Compiler Baseline Run — No devel5 Compiler Artifact (2027-01-02)
+
+- **Workflow:** [dotests run 53227521116](https://github.com/robang74/ftlc/actions/runs/53227521116), source HEAD `b43c5aa8a6f4c7e1c52ac1fbaadccfd3f40a23b3`; prerelease [tests-v0.5.10-b43c5aa](https://github.com/robang74/ftlc/releases/tag/tests-v0.5.10-b43c5aa).
+- **Selected compiler:** the run downloaded `https://github.com/rysana-os/ftlc/releases/download/0.6.2/ftlc-x64-linux`. The workflow set this exact file as `TEST_COMPILER`, then ran the test suites with it. Compiler build, FTLC personality preparation, seed save, and source self-build stages were skipped.
+- **Test result:** 321/467 passed against the 415/467 threshold. The suite steps ran, but the result is a baseline for the downloaded upstream compiler, not a validation result for the `devel5` source or its produced `lzcc` executable.
+- **Packaging defect found:** the assembler copied the downloaded upstream `ftlc` bytes to `artifacts/packages/lzcc-0.5.10-b43c5aa-x86_64-linux`, marked `compiler_ready=true`, and allowed that file to be published as the `devel5` LZCC asset. The release filename and package identity were therefore misleading; the attached binary was not built from this source HEAD. The job log contains no `__ftlc__...` import error because it never attempted the self-hosting build.
+- **Workflow correction:** external bootstrap selections are now test-only. They can still exercise the pinned tests, but are no longer copied or published under an LZCC package name. Release publication is gated on a compiler artifact actually built from the current source; the diagnostic log archive is included in the Actions artifact.
+- **Relationship to the hardware report:** as clarified by the maintainer, original `ftlc` builds the source successfully, while the subsequent self-build using the prebuilt `devel4` `lzcc` fails on a native import named `__ftlc__...`. That is a `devel4` bootstrap/compiler issue and is not evidence of a `devel5` source regression.
+- **Validation:** the release metadata, full workflow job step outcomes, and job log were inspected. The workflow correction is source-reviewed only; this commit does not claim a new self-hosting build or passing test run. The existing prerelease asset was not deleted by this change and should be treated as mislabeled external-bootstrap bytes, not a `devel5` compiler release.
+
+
+### 8.22 Function-Address Constants — Missing Original-Branch Frontend Fix (2027-01-02)
+
+- **Failing no-cache run:** [dotests run 53232488433](https://github.com/robang74/ftlc/actions/runs/53232488433), tested source HEAD `b68a928fea0dc5cfec46d1902ebf7650b456348c`, with build-cache restoration disabled. Stage 1/2/3 and release-asset build completed. The retained JIT log reports a signal-11 ICE while building `liblzcc.so` from `src/unity.cpp` with `--allow-cross-tu-virtual -std=c++23 -O2 -fPIC -shared -DLZCC_LIBRARY` and `FTLC_JOBS=4`. Other failures in the same run include the C-ABI `c_api_lib.c` ICE, the C++ object `one.cpp` ICE, glibc bridge-start omissions, and undefined `__ftl_by_address` wrappers for `__ftl_ld`/`__ftl_ldiv`.
+- **JIT log qualification:** the Actions job's composite step wrapper itself reports success because it records suite outcomes and returns to the summary step; the authoritative `artifacts/logs/jit.log` says `jit: FAIL could not build liblzcc.so` followed by the signal-11 compiler ICE. The JIT host/API runtime phase was not reached.
+- **Missing original-author change found:** commit `3b35cfd21b` (“Explicit JIT api in liblzcc & C++ interop fixes”, branch `lzcc`) adds a distinction between an integer-folded variable reference and an integer-encoded function-address constant:
+  - `Expr::is_fn_addr()` recognizes the function-address encoding (`ExprKind::Int`, `bit_offset == 0x80`, non-null `fn`).
+  - `Expr::folded_var()` returns the folded `Var*` only when the expression is not a function address.
+  - `Parser::folded_var()` and the decltype qualifier lookup use this classifier instead of treating every `ExprKind::Int` with a `var` field as a variable.
+- **Selective port:** applied the exact three-part frontend correction to `src/front/ast.h`, `src/front/parse_decls.cpp`, and `src/front/parser_impl.h`. This is a confirmed omitted change in the branch comparison and is directly relevant to function-address constants/function-pointer interop. It is not a broad merge of the `3b35cfd` commit.
+- **Other JIT/native fixes checked:** the `__ftl_native_no_fn` fallback stub from `34f2ee5` is already present in devel5's `src/ir/jit_names.cpp`; the C-ABI register-passing passes are also already present. They were not re-imported.
+- **Validation state:** the source changes have been applied and are being pushed with this log entry. No rebuild or JIT rerun has yet occurred; therefore this fixes a demonstrated alignment omission but is not yet a verified resolution of the signal-11 crash or the remaining glibc/C-ABI failures.
+
+
+### 8.23 GCC 14 No-Cache Integration Run — Compiler Failures Across Independent Suites (2027-01-02)
+
+- **Workflow:** [dotests run 53234847430](https://github.com/robang74/ftlc/actions/runs/53234847430), tested source HEAD `2f4273499bd621ddb1c590ad8a58e49e94d20dcf`. Build-cache restoration was disabled. Bootstrap source was the cached seed/GCC 14 fallback; `TEST_COMPILER=build/ftlc`, so this run tests the compiler built from the current source, not an external stable compiler.
+- **Build result:** preflight, compiler stages 1/2/3, compiler asset build, driver and daemon checks succeeded. The overall compiler build completed. The aggregate suite result was **422/467**, seven above the configured 415 pass floor, but the workflow correctly failed because individual required suites are hard gates; the aggregate threshold does not waive them.
+- **Failed required suites:** language/issue/multi-file/reject; C ABI/compatibility; C++ object; glibc dlopen; JIT raw-function/native-module. Driver and daemon passed.
+- **Language-suite diagnostics:** 38 failures in that suite's own summary. Representative independent failures include:
+  - issue 10a: negative static assertion unexpectedly accepted/reported as a static-assert failure;
+  - issue 25b: `ux` not recognized as a type;
+  - issues 41d, 61b/61c and 9a: missing definition/overload resolution failures;
+  - issues 32g/32h: `backtrace` / `backtrace_symbols` undeclared;
+  - multi-file cases: duplicate class/member-template definitions, late `Kind` lookup, quoted-input operator mismatch, and missing template definition.
+  These are real frontend/multi-TU compatibility failures, not explained by a signal interrupt.
+- **C ABI and C++ object:** `c_api_lib.c` and `one.cpp` each terminate in compiler ICE signal 11. The C++ object log also first reports `no definition of 'main'`; inspect the exact object-test invocation and the compiler's mode handling rather than assuming this diagnostic is the root cause of the subsequent ICE.
+- **glibc dlopen:** two distinct failure classes are present: missing internal entry `__ftl_glibc_bridge_start` for `pointers_and_threads.cpp` and `system_libraries.cpp`, plus undefined generated wrappers for `__ftl_ld` and `__ftl_ldiv`. These indicate incomplete/incorrect glibc bridge and function-address wrapper generation; they are not evidence of a JIT loader failure.
+- **JIT:** the retained `artifacts/logs/jit.log` is only three lines: `jit: FAIL could not build liblzcc.so`, followed by signal-11 ICE while compiling `src/unity.cpp`. The test does not reach host dlopen, in-memory compilation, raw-function extraction, module lookup or invocation. Therefore this run does not test the JIT runtime implementation.
+- **Workflow reporting nuance:** individual GitHub Actions step wrappers can be marked successful because they capture suite failures into outcome variables and continue to the aggregate evaluator. The authoritative status is the recorded per-suite outcome and diagnostic log, not the wrapper step's green check mark.
+- **Signal-interruption approach:** explicitly abandoned. There is no evidence in this run of an external signal interrupting a healthy compiler build; the compiler reports its own signal-11 internal error on multiple unrelated translation units. Do not add retries, signal masking, signal forwarding, or build-process recovery as a substitute for fixing the compiler defect. Preserve the crash as a failure and obtain a reproducible stack trace/core dump.
+- **Interpretation:** this is a broad GCC-14-built compiler regression/integration failure across frontend semantics, multi-TU processing, C ABI, object mode, glibc bridge generation, and the shared-library build used by JIT. The passing bootstrap stages establish that the compiler can build itself through stage 3; they do not establish correctness for these other modes.
+- **Next investigation order:** (1) reproduce the three signal-11 ICEs with retained backtraces and compare their common compiler phase; (2) fix the C++ object-mode/main handling and C ABI crash; (3) fix the missing glibc bridge entry and `__ftl_ld`/`__ftl_ldiv` wrappers; (4) triage the language/multi-file regressions against the pinned test source and original-author `lzcc` branch; (5) rerun the JIT test only after `liblzcc.so` compiles. Keep the failing compiler binary and logs from this exact no-cache run as the regression baseline.
+- **Validation state:** the diagnostic artifact `lzcc-0.5.10-2f42734-x86_64-linux-diagnostics` (Actions artifact ID `18439593011`) and its nested test-log archive were inspected. No source fix or successful rerun is claimed in this checkpoint.
+
+
+### 8.24 Backport of Post-devel4 Fixes from the Independent `lzcc` Branch (2027-01-02)
+
+- **Comparison correction:** `devel4` and `lzcc` have substantially diverged histories, so the raw ahead/behind count is not a useful integration measure. Review was done against shared source paths and the concrete post-devel4 commits on `lzcc`, especially `86f21bdf9b5fb70a7cc9398b276ec9576afc7f74` and `3b35cfd21b2708914747adb46e252a425a71e7c8`.
+- **Backport 1 — preprocessing arena ownership:** `lzcc` commit `86f21bd` had two `library_mode` guards absent from `devel5`: do not release the per-worker `Worker` object when library mode owns the arena, and do not move `UnitOut` into the arena during teardown-skipping library-mode calls. The other relevant hunks from this commit were already present in `devel5`: bounded string-vector copy and `arena().destroy(irf)` in lowering. Ported the two missing guards in commit `bdf4b4725b858bc78e08b387775f61943ffc34e6`.
+- **Backport 2 — folded variable-template references:** `lzcc` commit `3b35cfd` changed `var_template_ref` to use `init->folded_var()` rather than accepting only `ExprKind::Int` with `init->var`. This was absent in both `devel4` and `devel5`; ported in `a32b6cf213d7ebec60a29cff9e151d533e2e96ab`. This is a plausible direct contributor to the language/issue failures and should be checked against the pinned regression cases.
+- **Diagnostic artifact qualification:** the run 53234847430 artifact's `host-tools.log` records the resulting `mkembed` and `mkimage` ELF files and hashes, but not the compiler command line used to build them. Therefore the artifact alone does not establish which compiler built `mkembed`, and does not disprove the separately reported `make tests CXX=lzcc` failure at `mkembed.cpp`. The artifact does confirm signal-11 ICEs in `c_api_lib.c`, `one.cpp`, and `src/unity.cpp`; the JIT log stops while building `liblzcc.so`, before exercising the JIT loader.
+- **Unresolved symbol report:** the reported `__ftlc__libc_exit` failure while using `CXX=lzcc` to compile `mkembed.cpp` has not yet been reproduced from a retained command/log in this workspace. Neither backport is claimed as a fix for that symbol-resolution error. It needs a minimal exact invocation and full diagnostic, including whether the compiler is invoked as `ftlc` or `lzcc`, its flags, and the final link step.
+- **Current source commits:** `bdf4b4725b858bc78e08b387775f61943ffc34e6` (library-mode preprocessing ownership); `a32b6cf213d7ebec60a29cff9e151d533e2e96ab` (folded variable-template reference). Both are pushed to `devel5`.
+- **Validation:** source-level comparison and backport only. No local compiler build, Makefile `CXX=lzcc` reproduction, or post-backport CI run has been executed in this checkpoint.
