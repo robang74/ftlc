@@ -148,7 +148,7 @@ jobs:
           echo "Source branch/ref: $SOURCE_BRANCH" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           echo "Seed cache restoration: $RESTORE_BUILD_CACHE" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-      # A leftover draft of this version is deleted first; a published release is never touched. A version with a
+      # Existing releases are refreshed in place with the current assets and source identity. A version with a
       # "-" is marked pre-release once a stable release exists, so it never becomes the latest over a stable one.
       - name: Publish
         env:
