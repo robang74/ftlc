@@ -51,13 +51,9 @@ TEST_LOG_ARCHIVE := tests-$(VERSION)-$(SHORT_SHA)-logs.tgz
 # Detect Clang from its own --version banner. GCC-compatible compiler drivers
 # that do not identify themselves as Clang use the GCC dumpversion interface.
 CXX_BANNER := $(shell $(CXX) --version 2>/dev/null | head -n1)
-CXX_FAMILY := $(shell if printf '%s\\n' "$(CXX_BANNER)" | grep -qi clang; then \\
-	echo clang; \\
-elif [[ -n "$($(CXX) -dumpfullversion -dumpversion 2>/dev/null)" ]]; then \\
-	echo gcc; \\
-else echo other; fi)
+CXX_FAMILY := $(shell if echo "$(CXX_BANNER)" | grep -qi clang; then echo clang; elif test -n "$$($(CXX) -dumpfullversion -dumpversion 2>/dev/null)"; then echo gcc; else echo other; fi)
 ifeq ($(CXX_FAMILY),clang)
-CXX_VERSION := $(shell printf '%s\\n' "$(CXX_BANNER)" | sed -nE 's/.*version ([0-9]+(\\.[0-9]+)*).*/\\1/p')
+CXX_VERSION := $(shell echo "$(CXX_BANNER)" | grep -oE '[0-9]+([.][0-9]+)*' | head -n1)
 HOST_CXX_STD ?= c++2b
 HOST_WARN_FLAGS ?= -Wno-unused-parameter -Wno-padded -Wno-unused-function -Wno-unused-private-field
 else
@@ -65,7 +61,7 @@ CXX_VERSION := $(shell $(CXX) -dumpfullversion -dumpversion 2>/dev/null | head -
 HOST_CXX_STD ?= c++23
 HOST_WARN_FLAGS ?= -Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field
 endif
-CXX_MAJOR := $(shell printf '%s\\n' "$(CXX_VERSION)" | sed -n 's/^\\([0-9][0-9]*\\).*/\\1/p')
+CXX_MAJOR := $(shell echo "$(CXX_VERSION)" | cut -d. -f1)
 
 FTLC_SOURCES := $(shell find src -type f 2>/dev/null)
 TRAIN_SOURCES := $(wildcard src/tools/train/*.c src/tools/train/*.cpp)
@@ -91,6 +87,7 @@ check-toolchain:
 		echo "Use GCC/Clang 14+ or a static FTLC/LZCC compiler." >&2; exit 2
 	fi
 	echo "CXX: $(CXX)"
+	echo "CXX family: $(CXX_FAMILY)"
 	echo "CXX version: $(CXX_BANNER)"
 
 check-test-submodule:
@@ -372,6 +369,7 @@ all:
 
 info:
 	@echo "CXX=$(CXX)"
+	@echo "CXX family=$(CXX_FAMILY)"
 	@echo "CXX version=$(CXX_BANNER)"
 	@echo "DESTDIR=$(DESTDIR)"
 	@echo "BUILD_DIR=$(BUILD_DIR)"
