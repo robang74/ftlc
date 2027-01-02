@@ -581,3 +581,11 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Correction:** escape the Markdown backticks in both release-notes heredocs and the final branch/HEAD summary output. Additionally pass `SOURCE_BRANCH` explicitly from the identity step outputs into the assemble and summary steps rather than relying solely on `GITHUB_ENV` propagation.
 - **Makefile helper audit:** the `Makefile` at both the published run's commit and current `devel6` contains no reference to `tools/jit-api-check.sh` or `tools/jit/*`. Its `check-test-submodule` loop requires only the five non-JIT test runners, and the tests recipe runs no JIT check. If a local `make tests` still reports that missing path, it is not coming from the current tracked Makefile contents; verify the checkout/ref and local edits with `git rev-parse HEAD` and `git grep -n 'jit-api-check.sh' -- Makefile`.
 - **Validation state:** the release template and summary fixes are source-reviewed and pushed. The successful workflow's archived identity and release-notes files were inspected. No new Actions run has yet exercised the corrected heredoc.
+
+
+### 8.30 Explicit Branch Output in Summary and Refreshable Release Notes (2027-01-02)
+
+- Added `SOURCE_BRANCH: ${{ steps.identity.outputs.source_branch }}` explicitly to the final job-summary step as well as the assembler step; this removes dependence on implicit job environment propagation for user-facing metadata.
+- When `publish_release=true`, the existing release is now updated with the generated `release-notes.md` using `gh release edit --notes-file`, in addition to refreshing assets. This allows an intentional same-version/HEAD rerun to repair a published release description.
+- **Commits:** workflow metadata/backtick fix `311bb6505f1de9ff090cfb10d3976fe4a811ddd1`; project log `e95ae8a43bcfc84eca1e12855e0bd6b2e2dc0228`; this follow-up records the explicit summary binding and release-note refresh behavior.
+- **Validation:** source inspection only; no new CI run or release publication was executed after these changes.
