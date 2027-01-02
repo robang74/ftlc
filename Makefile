@@ -41,7 +41,7 @@ TESTS_META := $(TESTS_OUT)/meta
 
 VERSION := $(shell sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h | head -n1)
 HEAD_SHA := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
-BRANCH_NAME := $(shell git symbolic-ref --quiet --short HEAD 2>/dev/null || printf '%s' "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-detached}}")
+BRANCH_NAME := $(shell git symbolic-ref --quiet --short HEAD 2>/dev/null || printenv GITHUB_HEAD_REF || printenv GITHUB_REF_NAME || printf '%s' detached)
 SHORT_SHA := $(shell printf '%s' "$(HEAD_SHA)" | cut -c1-7)
 TEST_PACKAGE := lzcc-$(VERSION)-$(SHORT_SHA)-x86_64-linux
 TEST_LOG_ARCHIVE := tests-$(VERSION)-$(SHORT_SHA)-logs.tgz
