@@ -45,7 +45,12 @@ int lzcc_run(const Vec<String>& args, String* captured_err = nullptr) {
     String self = lzcc_self_exe();
     Vec<char*> av;
     av.reserve(args.size() + 1);
-    for (const String& s : args) av.push_back(const_cast<char*>(s.c_str()));
+    // This is an internal FTLC backend process, not another public LZCC
+    // invocation. Keep argv[0] independent of the parent's installed name;
+    // LZCC_BACKEND below carries the backend-mode identity explicitly.
+    char backend_argv0[] = "ftlc";
+    av.push_back(backend_argv0);
+    for (usize i = 1; i < args.size(); ++i) av.push_back(const_cast<char*>(args[i].c_str()));
     av.push_back(nullptr);
 
     // Reproduce setenv("LZCC_BACKEND", "1", 1) in the child without mutating
