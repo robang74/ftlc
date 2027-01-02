@@ -589,3 +589,9 @@ A recursive Git-tree comparison of the captured branch heads found:
 - When `publish_release=true`, the existing release is now updated with the generated `release-notes.md` using `gh release edit --notes-file`, in addition to refreshing assets. This allows an intentional same-version/HEAD rerun to repair a published release description.
 - **Commits:** workflow metadata/backtick fix `311bb6505f1de9ff090cfb10d3976fe4a811ddd1`; project log `e95ae8a43bcfc84eca1e12855e0bd6b2e2dc0228`; this follow-up records the explicit summary binding and release-note refresh behavior.
 - **Validation:** source inspection only; no new CI run or release publication was executed after these changes.
+
+
+### 8.31 Literal Architecture Label Escaping (2027-01-02)
+
+- The unquoted release-notes heredocs also contained literal Markdown inline code around `x86_64-linux`; this was another unintended shell command substitution and explains the blank Architecture field. Escaped the backticks in both release-notes templates.
+- This completes escaping of every interpolated or literal Markdown-code field in the release-notes heredocs. No new Actions run has yet validated the rendered output.
