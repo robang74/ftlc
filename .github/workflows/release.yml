@@ -102,9 +102,13 @@ jobs:
             echo "::error::tag '$tag' does not match src/version.h ('$version')"
             exit 1
           fi
+          short_sha="${GITHUB_SHA:0:7}"
+          title_ref="${TAG:-$short_sha}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "SOURCE_BRANCH=$source_branch" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$short_sha" >> "$GITHUB_ENV"
+          echo "TITLE_REF=$title_ref" >> "$GITHUB_ENV"
       - name: Seed (the previous release's compiler)
         id: seed
         # Push/tag releases always restore; manual dispatch can opt out.
@@ -152,11 +156,33 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SOURCE_BRANCH: ${{ needs.check.outputs.source_branch }}
         run: |
+          set -euo pipefail
+          title="lzcc $VERSION (${TITLE_REF:-$SHORT_SHA})"
+          notes_file=$(mktemp)
+          trap 'rm -f "$notes_file"' EXIT
+          cat > "$notes_file" <<EOF
+          lzcc $VERSION
+
+          Source branch/ref: $SOURCE_BRANCH
+          Source commit: $GITHUB_SHA
+          Release tag: $TAG
+
+          Precompiled binaries for x64-linux, a64-linux, a64-macos, x64-windows, wasm32-wasi and wasm64-wasi.
+
+          - lzcc-<target> / lzcc-<target>-plugins: GCC/Clang-compatible lzcc driver and plugin-enabled variant.
+          - ftlc-wasm32-wasi*.wasm / ftlc-wasm64-wasi*.wasm: WASI-hosted compilers.
+          - ftl-ts-<target>: separate TypeScript compiler built by this release's FTLC compiler.
+          - Copy or rename a desktop lzcc-<target> binary to ftlc to select the standalone ftlc personality.
+          - checksums.txt contains the SHA-256 of every uploaded binary.
+          EOF
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt LICENSES/LGPL-3.0-or-later.txt LICENSES/GPL-3.0-or-later.txt --clobber
+            # Refresh metadata on existing releases too, including the full
+            # source SHA and the tag/short-SHA title suffix.
+            gh release edit "$TAG" --title "$title" --notes-file "$notes_file"
             draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
             if [ "$draft" = true ]; then gh release edit "$TAG" --draft=false; fi
-            echo "::notice::uploaded release assets to existing $TAG"
+            echo "::notice::uploaded release assets and refreshed metadata for $TAG"
           else
             pre=
             if [[ $VERSION == *-* ]]; then
@@ -164,19 +190,8 @@ jobs:
                 --jq '[.[] | select(.isPrerelease == false and .isDraft == false)] | length')
               if [ "$stable" -gt 0 ]; then pre=--prerelease; fi
             fi
-            notes=$(printf '%s\n' \
-              "lzcc $VERSION" \
-              "Source branch/ref: $SOURCE_BRANCH" \
-              "" \
-              "Precompiled binaries for x64-linux, a64-linux, a64-macos, x64-windows, wasm32-wasi and wasm64-wasi." \
-              "" \
-              "- lzcc-<target> / lzcc-<target>-plugins: GCC/Clang-compatible lzcc driver and plugin-enabled variant." \
-              "- ftlc-wasm32-wasi*.wasm / ftlc-wasm64-wasi*.wasm: WASI-hosted compilers." \
-              "- ftl-ts-<target>: separate TypeScript compiler built by this release's FTLC compiler." \
-              "- Copy or rename a desktop lzcc-<target> binary to ftlc to select the standalone ftlc personality." \
-              "- checksums.txt contains the SHA-256 of every uploaded binary.")
             gh release create "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt LICENSES/LGPL-3.0-or-later.txt LICENSES/GPL-3.0-or-later.txt \
-              --title "lzcc $VERSION" $pre --notes "$notes"
+              --title "$title" $pre --notes-file "$notes_file"
           fi
       # Cache saving remains enabled when restore_build_cache is false.
       - name: Seed for the next release
