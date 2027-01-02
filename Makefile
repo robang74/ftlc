@@ -275,8 +275,8 @@ $(BUILD_DIR)/stage3: $(BUILD_DIR)/stage2 $(FTLC_SOURCES)
 	sha256sum "$(BUILD_DIR)/stage1" "$(BUILD_DIR)/stage2" "$@"
 
 # Each release binary is a first-class file target. The Makefile owns the
-# full graph: target image generation, cross compiler generation, then output.
-# There is no secondary release build script.
+# full graph for `make all`; tools/build-release.sh remains available for
+# real-hardware/offline builds.
 define RELEASE_IMAGE_RULE
 $(call release_image_stamp,$(1)): $(BUILD_DIR)/mkembed $(BUILD_DIR)/stage3 src/tools/mkimage.cpp | $(BUILD_DIR)/release $(BUILD_DIR)/release-gen
 	mkdir -p "$(call release_image_dir,$(1))"
@@ -305,6 +305,9 @@ $(foreach target,$(RELEASE_CROSS_TARGETS),$(eval $(call RELEASE_CROSS_RULE,$(tar
 $(DESTDIR)/lzcc-x64-linux: $(BUILD_DIR)/stage3 | $(DESTDIR)
 	cp "$(BUILD_DIR)/stage2" "$@"
 	test -s "$@"
+
+.PHONY: x64-linux
+x64-linux: $(DESTDIR)/lzcc-x64-linux
 
 $(DESTDIR)/lzcc-x64-linux-plugins: $(BUILD_DIR)/stage3 $(call release_image_stamp,x64-linux) plugins/ftlc_plugins.inc $(PLUGIN_SOURCES) | $(DESTDIR)
 	cp "$(GEN_DIR)/rtmemo.inc" "$(call release_image_dir,x64-linux)/rtmemo.inc"

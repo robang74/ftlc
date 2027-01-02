@@ -372,3 +372,12 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Focused fix:** escape the two shell-variable references as `"$$qemu"` in the non-native TS embedding recipe. The existing `qemu=$$(command -v ...)` assignment was already correctly escaped.
 - **Scope:** only the two missing dollar escapes in the ARM64 Linux TS recipe; no cross-compiler, QEMU installation, workflow, or other target changes.
 - **Validation:** the Makefile was read back from GitHub with both escaped references present. A Make dry-run of the recipe is used to verify expansion; runtime QEMU embedding still requires a new release run.
+
+### 9.8 Offline build target and persistent worker stack initialisation (2027-01-02)
+
+- **Offline build path:** preserved the restored `tools/build-release.sh` (restored by `44fbca7`); the Makefile no longer describes it as removed/obsolete.
+- **Make target:** added the explicit phony `x64-linux` alias to the existing `$(DESTDIR)/lzcc-x64-linux` file target. The output-file target and filename alias remain unchanged.
+- **SIGSEGV investigation:** the uploaded trace shows the compiler running on the persistent large-stack worker and creating the parallel pool. The fault address is `0x1c5`; strace has no faulting instruction or stack trace, so it does not identify the exact invalid dereference.
+- **Concrete race fixed:** `persistent_worker()` previously called `pthread_create()` before assigning `PersistentWorker::bytes`, while the new thread immediately reads that field to initialise its stack guard. It now stores the requested stack size before creating the thread; the unsynchronised post-start write is removed.
+- **Validation:** source diff is limited to the target alias/comment and worker initialisation order. Static read-back can verify the edits, but the reported signal-11 reproduction and ASan run are still required before attributing the crash to this race or calling the crash resolved.
+

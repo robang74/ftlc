@@ -682,8 +682,9 @@ void* persistent_worker_entry(void* p) {
     return nullptr;
 }
 PersistentWorker& persistent_worker(usize bytes) {
-    static PersistentWorker* w = [] {
+    static PersistentWorker* w = [bytes] {
         auto* p = new PersistentWorker;
+        p->bytes = bytes;
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setstacksize(&attr, usize{256} << 20);
@@ -691,7 +692,6 @@ PersistentWorker& persistent_worker(usize bytes) {
         pthread_attr_destroy(&attr);
         return p;
     }();
-    w->bytes = bytes;
     return *w;
 }
 }
