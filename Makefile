@@ -4,11 +4,14 @@
 #
 #   Static x86-64 FTLC/LZCC compiler:
 #     - https://github.com/robang74/ftlc/releases/latest
-#   Self-contained GCC C++ toolchain (g++ 14+):
+#   GCC C++ toolchain (g++ 14+):
 #     - https://anaconda.org/conda-forge/gxx_linux-64
+#   LLVM/Clang C++ toolchain (clang 15+ recommended):
+#     - https://apt.llvm.org/
 #
-# Use CXX=/path/to/g++-14 (or newer). A static FTLC/LZCC binary may also be
-# selected as CXX when its compiler interface is suitable for the host build.
+# Use CXX=/path/to/g++-14, clang, or clang++ as appropriate. Compiler family
+# is detected from CXX --version so the host flags can match each frontend.
+# A static FTLC/LZCC binary may also be selected as CXX when suitable.
 #
 #   make tests    Build x64-linux/normal and run/package the CI test suites.
 #   make release  Build the complete release target/variant matrix.
@@ -28,8 +31,8 @@ endif
 DESTDIR ?= output
 BUILD_DIR ?= build
 EXPECTED_OK ?= 414
-HOST_CXXFLAGS ?= -std=c++23 -O2
-STAGE0_CXXFLAGS ?= -std=c++23 -O0 -w
+HOST_CXXFLAGS ?= -std=$(HOST_CXX_STD) -O2
+STAGE0_CXXFLAGS ?= -std=$(HOST_CXX_STD) -O0 -w
 FTLC_FLAGS ?= -std=c++23 -O3 -Wall -Wextra
 WARN_FLAGS ?= -Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field
 
@@ -45,9 +48,24 @@ BRANCH_NAME := $(shell git symbolic-ref --quiet --short HEAD 2>/dev/null || prin
 SHORT_SHA := $(shell printf '%s' "$(HEAD_SHA)" | cut -c1-7)
 TEST_PACKAGE := lzcc-$(VERSION)-$(SHORT_SHA)-x86_64-linux
 TEST_LOG_ARCHIVE := tests-$(VERSION)-$(SHORT_SHA)-logs.tgz
-CXX_VERSION := $(shell $(CXX) -dumpfullversion -dumpversion 2>/dev/null | head -n1)
-CXX_MAJOR := $(shell printf '%s\n' "$(CXX_VERSION)" | sed -n 's/^\([0-9][0-9]*\).*/\1/p')
+# Detect Clang from its own --version banner. GCC-compatible compiler drivers
+# that do not identify themselves as Clang use the GCC dumpversion interface.
 CXX_BANNER := $(shell $(CXX) --version 2>/dev/null | head -n1)
+CXX_FAMILY := $(shell if printf '%s\\n' "$(CXX_BANNER)" | grep -qi clang; then \\
+	echo clang; \\
+elif [[ -n "$($(CXX) -dumpfullversion -dumpversion 2>/dev/null)" ]]; then \\
+	echo gcc; \\
+else echo other; fi)
+ifeq ($(CXX_FAMILY),clang)
+CXX_VERSION := $(shell printf '%s\\n' "$(CXX_BANNER)" | sed -nE 's/.*version ([0-9]+(\\.[0-9]+)*).*/\\1/p')
+HOST_CXX_STD ?= c++2b
+HOST_WARN_FLAGS ?= -Wno-unused-parameter -Wno-padded -Wno-unused-function -Wno-unused-private-field
+else
+CXX_VERSION := $(shell $(CXX) -dumpfullversion -dumpversion 2>/dev/null | head -n1)
+HOST_CXX_STD ?= c++23
+HOST_WARN_FLAGS ?= -Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field
+endif
+CXX_MAJOR := $(shell printf '%s\\n' "$(CXX_VERSION)" | sed -n 's/^\\([0-9][0-9]*\\).*/\\1/p')
 
 FTLC_SOURCES := $(shell find src -type f 2>/dev/null)
 TRAIN_SOURCES := $(wildcard src/tools/train/*.c src/tools/train/*.cpp)
@@ -64,13 +82,13 @@ check-toolchain:
 	if [[ -n "$(CXX_MAJOR)" ]]; then
 		if (( $(CXX_MAJOR) < 14 )); then
 			echo "error: CXX must be GCC/Clang 14 or newer; found $(CXX_BANNER)" >&2
-			echo "See the GCC 14+ toolchain link in the Makefile header." >&2; exit 2
+			echo "See the GCC/Clang toolchain links in the Makefile header." >&2; exit 2
 		fi
 	elif [[ "$(CXX_BANNER)" =~ [Ff][Tt][Ll][Cc]|[Ll][Zz][Cc][Cc] ]]; then
 		echo "Using static compiler bootstrap: $(CXX_BANNER)"
 	else
 		echo "error: cannot identify compiler version for CXX=$(CXX)" >&2
-		echo "Use g++ 14+ or a static FTLC/LZCC compiler." >&2; exit 2
+		echo "Use GCC/Clang 14+ or a static FTLC/LZCC compiler." >&2; exit 2
 	fi
 	echo "CXX: $(CXX)"
 	echo "CXX version: $(CXX_BANNER)"
@@ -94,7 +112,7 @@ $(BUILD_DIR):
 	mkdir -p "$@"
 
 $(BUILD_DIR)/mkembed: src/tools/mkembed.cpp src/tools/embed.h | $(BUILD_DIR)
-	$(CXX) $(HOST_CXXFLAGS) $(WARN_FLAGS) $< -o "$@"
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_WARN_FLAGS) $< -o "$@"
 
 $(BUILD_DIR)/generated.stamp: $(BUILD_DIR)/mkembed $(FTLC_SOURCES)
 	mkdir -p "$(GEN_DIR)"
@@ -104,7 +122,7 @@ $(BUILD_DIR)/generated.stamp: $(BUILD_DIR)/mkembed $(FTLC_SOURCES)
 	touch "$@"
 
 $(BUILD_DIR)/mkimage: src/tools/mkimage.cpp src/tools/embed.h $(BUILD_DIR)/generated.stamp
-	$(CXX) -std=c++23 -O1 $(WARN_FLAGS) -Isrc -I"$(GEN_DIR)" $< -o "$@"
+	$(CXX) -std=$(HOST_CXX_STD) -O1 $(HOST_WARN_FLAGS) -Isrc -I"$(GEN_DIR)" $< -o "$@"
 
 $(BUILD_DIR)/host-tools.stamp: $(BUILD_DIR)/mkimage
 	"$(BUILD_DIR)/mkimage" "$(GEN_DIR)/libimage.bin" "$(GEN_DIR)/libimage_embed.cpp"
@@ -114,7 +132,7 @@ $(BUILD_DIR)/host-tools.stamp: $(BUILD_DIR)/mkimage
 	touch "$@"
 
 $(BUILD_DIR)/stage0: $(BUILD_DIR)/host-tools.stamp $(FTLC_SOURCES)
-	$(CXX) $(STAGE0_CXXFLAGS) $(WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
+	$(CXX) $(STAGE0_CXXFLAGS) $(HOST_WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
 
 $(BUILD_DIR)/stage1: $(BUILD_DIR)/stage0 $(FTLC_SOURCES)
 	"$(BUILD_DIR)/stage0" $(FTLC_FLAGS) $(WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
