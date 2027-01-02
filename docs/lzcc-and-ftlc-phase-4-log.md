@@ -352,3 +352,15 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Implementation:** workflow correction commits `1ed57ea` (heredoc expansion) and `09e49ec` (pre-upload validation and metadata accuracy). Runtime confirmation remains pending.
 - **Final metadata accuracy pass:** the default Make `CXX` is recorded as `g++-14`, the external compiler path defaults to `not-provided`, and the release notes record an actual cache hit rather than the cache-restore input toggle. The emergency release-note fallback now uses the same fields and is checked before any GitHub release upload.
 - **Follow-up commits:** `09e49ec` adds the final release-upload guard; `cbb9199` and `f21fd73` correct the Make compiler and cache defaults in the displayed metadata.
+
+
+### 9.6 Diagnostic delivery correction (2027-01-02)
+
+- **Run 53306035790 diagnosis:** the job built the normal `dist/lzcc-x64-linux` target with `make CXX="$CXX"`; neither the workflow nor the Make invocation selected `make asan` or supplied AddressSanitizer flags. The Makefile is unchanged from the preceding delivered run.
+- **Compiler/build comparison:** runs 53303554269 and 53306035790 produced the same Stage 2/Stage 3 binary SHA-256, `5a1e9f152f97f08a3097a0e32581a93ee2f7d0eeaea2becbb67c64446481d1d4`. No compiler-source or Makefile regression is indicated by this run comparison.
+- **Test reporting semantics:** both runs recorded failures in Language/issue/multi-file/reject, C ABI/compatibility, C++ object, and glibc dlopen, while the aggregate count was 416/466 against the 414 minimum. These suite results are diagnostics and must not prevent release delivery. The earlier workflow-level success did not mean every suite passed; the old evaluator only reported the aggregate threshold.
+- **Delivery blocker:** the notes assembler emitted `External CXX compiler:`, while the new pre-upload guard required `Make CXX:`. This mismatch stopped the release before GitHub release creation/update, even though the diagnostics archive and package had been assembled.
+- **Focused fix:** align the generated notes with the guard's `Make CXX` field; classify suite-level failures as `diagnostic-failures` without exiting the evaluator; retain the existing `always()` release path; and replace `grep | head` with bounded `awk` extraction to remove the broken-pipe warning.
+- **Scope:** only `.github/workflows/dotests.yml` and this phase log changed. No Makefile, compiler source, or test source was modified.
+- **Validation:** GitHub read-back confirms the release-note field matches its guard, the release step remains independent of suite outcomes, suite failures use a non-blocking diagnostic result, no ASan invocation is present, and the broken-pipe pipeline is gone. A new `dotests` run is still required for runtime confirmation of release delivery.
+- **Implementation:** workflow fix `ceda37a` (`ci: preserve diagnostic release delivery`).
