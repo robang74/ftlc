@@ -423,3 +423,17 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Fix:** replace the stale call with `fp_to_raw_arg(a, t, loc)`, passing the unqualified function-pointer parameter type already checked by the call-site condition. This reuses the existing devel5 native callback bridge rather than importing the older `Callbacks`/converter maps and duplicating the newer mechanism.
 - **Scope:** one source-line correction in `src/front/sema_funcptr.cpp`; no new feature or API added.
 - **Validation:** static source checks confirm exactly one stale reference existed, the replacement helper is defined in the same translation unit, and its declaration is present in `parser_impl.h`. The stage-1 compiler has not yet been rerun; subsequent diagnostics remain unknown.
+
+### 8.16 JIT Integration — Implemented, Not Yet Validated (2027-01-02)
+
+- **Current state:** the JIT implementation and test wiring exist on `devel5`; the integration is not complete until the build and runtime checks pass. Relevant pieces are `src/api/jit.cpp`, the additive v3 compile API, `JitImage` C++ wrapper, raw-function emission, `tests/jit/check.sh`, and `tools/jit-api-check.sh`.
+- **Latest test report:** the JIT suite outcome was `skipped`, as were the language, driver, compatibility, C++ object, dlopen, and daemon suites. This is not a JIT-specific test failure. In `.github/workflows/dotests.yml`, all these test steps require either a successful external bootstrap compiler selection or `compiler-build.outputs.asset_build_outcome == 'success'`. Stage 1 failed, so stage 2/3 and the asset build were skipped, and all test suites were gated off. The reported `0/0` means no test cases ran; it provides no pass/fail evidence for JIT.
+- **Required validation after restoring the compiler build:**
+  1. Complete stage 1/2/3 and produce the x86-64 test compiler.
+  2. Run the pinned `tests/jit/check.sh` expression/raw-function test (x86-64 Linux only); it builds `liblzcc.so`, exercises the in-memory compile API and `emit_function`, then runs the expression evaluator.
+  3. Run `tools/jit-api-check.sh`; verify v3 ABI version, native module compilation, export lookup, function call, and image destruction through the C API.
+  4. Verify v2 ABI compatibility and v3 source/output/diagnostic callbacks independently; the existing smoke test currently focuses on v3 and one exported function.
+  5. Add/run an AArch64 Linux validation job. The JIT API smoke script supports AArch64, but the current workflow runner and the pinned raw-function test are x86-64-only.
+- **Known loader scope/limitations to retain in the checklist:** non-empty TLS sections/relocations are rejected; module `.fini_array` callbacks are not executed by `lzcc_jit_destroy()`; destruction requires the caller to ensure no thread is still executing image code. Review external-symbol resolution, GOT/PLT trampolines, relocation bounds/range handling, init-array execution, and cleanup/error paths under actual runtime tests.
+- **Next action:** first resolve and record the actual Stage-1 compiler diagnostic from the retained build log. Do not treat the current skipped JIT result as a JIT regression, and do not mark JIT integration complete until the x86-64 tests and the available AArch64/API checks have executed successfully.
+- **Validation state:** workflow gating, runner scope, JIT API smoke coverage, and the loader's TLS/fini limitations were checked from the current source and pinned test submodule. No JIT test was executed in the reported run; no new runtime/build success is claimed.
