@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       bootstrap_compiler_url:
-        description: "Optional direct HTTPS URL of an x86-64 FTLC/LZCC compiler used as a strict stage-0 bootstrap for the source build; the source-built compiler is tested and released"
+        description: "Optional direct HTTPS URL of an x86-64 FTLC/LZCC compiler used directly as Make CXX; the resulting target is tested and packaged"
         required: false
         default: ""
         type: string
@@ -175,7 +175,7 @@ jobs:
 
       - name: Restore compiler seed
         id: build-cache
-        if: ${{ inputs.restore_build_cache }}
+        if: ${{ inputs.restore_build_cache && inputs.bootstrap_compiler_url == '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -194,11 +194,10 @@ jobs:
           set -euo pipefail
           exec > >(tee -a artifacts/logs/bootstrap-compiler.log) 2>&1
           asset_name="${REQUESTED_COMPILER_URL##*/}"
-          # The asset name is metadata only. Validate the downloaded file itself:
-          # x86-64 ELF plus a working compiler --version response below. It will
-          # bootstrap stage 0; the compiler produced from this source is tested.
+          # Save the selected compiler under a stable executable name. Make
+          # uses it as CXX; the target built from this source is tested below.
           mkdir -p bootstrap
-          candidate=./bootstrap/ftlc
+          candidate=./bootstrap/ext-cpp
           rm -f "$candidate"
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
             --proto '=https' --proto-redir '=https' --tlsv1.2 "$REQUESTED_COMPILER_URL" -o "$candidate"
@@ -221,28 +220,41 @@ jobs:
           fi
           printf '%s\n' "$version_output"
           {
-            echo "BOOTSTRAP_COMPILER_PATH=$PWD/bootstrap/ftlc"
+            echo "BOOTSTRAP_COMPILER_PATH=$PWD/bootstrap/ext-cpp"
             echo "BOOTSTRAP_COMPILER_SOURCE=$REQUESTED_COMPILER_URL"
           } >> "$GITHUB_ENV"
           {
             echo "url=$REQUESTED_COMPILER_URL"
             echo "asset=$asset_name"
-            echo "path=$PWD/bootstrap/ftlc"
+            echo "path=$PWD/bootstrap/ext-cpp"
           } >> "$GITHUB_OUTPUT"
-          printf 'Selected stage-0 bootstrap compiler: %s\n' "$REQUESTED_COMPILER_URL"
+          printf 'Selected external CXX compiler: %s\n' "$REQUESTED_COMPILER_URL"
 
-      - name: Build compiler and selected x64 test asset (shared with release workflow)
+      - name: Build selected x64 test asset with Make
         id: compiler-build
         if: ${{ inputs.bootstrap_compiler_url == '' || steps.external-bootstrap.outcome == 'success' }}
-        uses: ./.github/actions/build-compiler
-        with:
-          seed_compiler: ${{ steps.external-bootstrap.outputs.path || 'seed/ftlc' }}
-          require_seed_compiler: ${{ inputs.bootstrap_compiler_url != '' && '1' || '0' }}
-          flags: ${{ env.FLAGS }}
-          warn_flags: ${{ env.WARN_FLAGS }}
-          asset_targets: x64-linux
-          asset_variants: normal
-          asset_dir: dist
+        shell: bash
+        env:
+          CXX: ${{ steps.external-bootstrap.outputs.path || 'g++-14' }}
+          TARGET: dist/lzcc-x64-linux
+          FTLC_FLAGS: ${{ env.FLAGS }}
+          WARN_FLAGS: ${{ env.WARN_FLAGS }}
+          BUILD_DIR: build
+          DESTDIR: dist
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/make-build.log) 2>&1
+          printf 'Make CXX: %s\nTarget: %s\n' "$CXX" "$TARGET"
+          make --no-print-directory CXX="$CXX" "$TARGET"
+          test -x "$TARGET"
+          cmp "$TARGET" build/stage2
+          cmp build/stage2 build/stage3
+          for stage in 1 2 3; do
+            test -x "build/stage$stage"
+            echo "stage${stage}_outcome=success" >> "$GITHUB_OUTPUT"
+          done
+          echo "asset_build_outcome=success" >> "$GITHUB_OUTPUT"
+          echo "asset_dir=dist" >> "$GITHUB_OUTPUT"
 
       - name: Prepare FTLC personality from the selected release asset
         id: prepare-test-compiler
@@ -376,7 +388,6 @@ jobs:
         shell: bash
         env:
           EXPECTED_OK: ${{ env.EXPECTED_OK }}
-          BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
           LANGUAGE_OUTCOME: ${{ steps.test-language.outcome }}
           DRIVER_OUTCOME: ${{ steps.test-driver.outcome }}
           COMPAT_OUTCOME: ${{ steps.test-compat.outcome }}
@@ -487,11 +498,7 @@ jobs:
               *) echo not-run ;;
             esac
           }
-          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-            stage_summary="not applicable (downloaded compiler selected)"
-          else
-            stage_summary="$(stage_outcome "$STAGE1_OUTCOME") / $(stage_outcome "$STAGE2_OUTCOME") / $(stage_outcome "$STAGE3_OUTCOME")"
-          fi
+          stage_summary="$(stage_outcome "$STAGE1_OUTCOME") / $(stage_outcome "$STAGE2_OUTCOME") / $(stage_outcome "$STAGE3_OUTCOME")"
           test_summary="$passed/$total passed (expected $expected_ok/$total)"
           {
             echo "passed=$passed"
@@ -616,10 +623,9 @@ jobs:
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
           - JIT integration: excluded from this run.
 
-          The tested asset is built from this source HEAD using the selected
-          bootstrap compiler. Language tests invoke a copy named ftlc to select
-          FTLC mode; compatibility tests invoke the same bytes through an lzcc
-          symlink to select the GCC-compatible driver.
+          Make was invoked with the selected compiler as CXX to build this
+          source HEAD's target. The test suites ran against that exact binary,
+          copied under the name ftlc to select the FTLC frontend.
           EOF
           # Always package logs/status, even when the compiler build or tests fail.
           tar -czf "artifacts/packages/tests-${VERSION}-${SHORT_SHA}-logs.tgz" -C artifacts logs meta
@@ -668,7 +674,7 @@ jobs:
             "C++ object|${CPP_OBJECT_OUTCOME}|artifacts/logs/cpp-object.log"
             "glibc dlopen|${DLOPEN_OUTCOME}|artifacts/logs/dlopen.log"
             "Daemon|${DAEMON_OUTCOME}|artifacts/logs/daemon.log"
-            "Compiler build|${BUILD_OUTCOME}|artifacts/logs/stage3.log"
+            "Compiler build|${BUILD_OUTCOME}|artifacts/logs/make-build.log"
             "Release asset build|${ASSET_BUILD_OUTCOME}|artifacts/logs/asset-build.log"
           )
           for item in "${statuses[@]}"; do
@@ -681,7 +687,7 @@ jobs:
             failed=1
           fi
           if [[ -n "$BOOTSTRAP_COMPILER_URL" && "$BOOTSTRAP_OUTCOME" != success ]]; then
-            echo "::error::The requested downloaded bootstrap compiler did not pass validation (outcome=$BOOTSTRAP_OUTCOME)."
+            echo "::error::The requested external compiler did not pass validation (outcome=$BOOTSTRAP_OUTCOME)."
             failed=1
           fi
 

@@ -268,7 +268,7 @@ $(BUILD_DIR)/stage2: $(BUILD_DIR)/rtmemo.stamp $(FTLC_SOURCES)
 
 $(BUILD_DIR)/stage3: $(BUILD_DIR)/stage2 $(FTLC_SOURCES)
 	memo="-DFTLC_RTMEMO_IMAGE=$$(sha256sum "$(GEN_DIR)/rtmemo.inc" | cut -c1-64)"
-	"$(BUILD_DIR)/stage2" $(FTLC_FLAGS) $(WARN_FLAGS) "$memo" -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
+	"$(BUILD_DIR)/stage2" $(FTLC_FLAGS) $(WARN_FLAGS) "$$memo" -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
 	cmp "$(BUILD_DIR)/stage2" "$@"
 	echo "stage2 and stage3 are byte-identical."
 	file "$(BUILD_DIR)/stage1" "$(BUILD_DIR)/stage2" "$@"
