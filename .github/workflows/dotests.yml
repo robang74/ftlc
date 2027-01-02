@@ -180,9 +180,9 @@ jobs:
         with:
           path: |
             seed/lzcc
-          key: tests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
+          key: lzcc-tests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
           restore-keys: |
-            tests-ubuntu-24.04-${{ runner.arch }}-
+            lzcc-tests-ubuntu-24.04-${{ runner.arch }}-
 
       - name: Download and validate requested external compiler
         id: external-bootstrap
@@ -287,7 +287,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: seed/lzcc
-          key: tests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
+          key: lzcc-tests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
 
       - name: Language, issue, multi-file and reject tests
         id: test-language
