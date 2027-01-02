@@ -126,27 +126,6 @@ diff --git a/tests/regressions/check-extra.sh b/tests/regressions/check-extra.sh
  export FTLC_NOCACHE=1
  
  for opt in -O0 -O3; do
-@@ -1,9 +1,9 @@
- #!/usr/bin/env bash
- # Tests --native-object: calls into C libraries, function pointers both ways, threads, callbacks and Vulkan.
-+# Usage: tests/native_object/check.sh [lzcc]   (default: build/lzcc)
--# Usage: tests/native_object/check.sh [compiler]   (default: build/stage1)
- # Needs a C compiler. The Vulkan tests need its headers, loader and a 1.3 driver; the last one SDL3, glslc and a display.
- set -euo pipefail
-+compiler=$(realpath "${1:-$(dirname "$0")/../../build/lzcc}")
--compiler=$(realpath "${1:-$(dirname "$0")/../../build/stage1}")
- cd "$(dirname "$0")"
- ulimit -c 0
- export FTLC_NOCACHE=1
-@@ -11,7 +11,7 @@
- trap 'rm -rf "$out"' EXIT
- 
- has() { [ -e "/usr/include/$1" ]; }
-+# Isolate SDK headers from glibc's copies of LZCC's standard headers.
--# Isolate SDK headers from glibc's copies of FTLC's standard headers.
- mkdir "$out/include"
- for sdk in SDL3 vulkan vk_video; do
-     if has "$sdk"; then ln -s "/usr/include/$sdk" "$out/include/$sdk"; fi
 
 diff --git a/tests/native_object/check.sh b/tests/native_object/check.sh
 --- a/tests/native_object/check.sh
@@ -222,7 +201,7 @@ diff --git a/README.md b/README.md
  and object/archive handling. `tests/native_object/check.sh` tests
  `--native-object` interoperability; its `function_address.sh` regression can
  also be run standalone against a compiler binary.
-@@ -35,7 +35,7 @@
+@@ -35,5 +35,5 @@
    they use `tools/live/`.
  - `tests/repl.py` — uses `tools/repl/`.
  - `tests/emit-function.sh` — Apple Silicon `--emit-function` test.
