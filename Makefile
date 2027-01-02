@@ -11,7 +11,7 @@
 #
 # Use CXX=/path/to/g++-14, clang, or clang++ as appropriate. Compiler family
 # is detected from CXX --version so the host flags can match each frontend.
-# A static FTLC/LZCC binary may also be selected as CXX when suitable.
+# A static LZCC binary may also be selected as CXX when suitable.
 #
 #   make tests    Build x64-linux/normal and run/package the CI test suites.
 #   make lzcc-a64-linux  Build one release asset by filename (DESTDIR defaults to output).
@@ -117,7 +117,7 @@ check-toolchain:
 		echo "Using static compiler bootstrap: $(CXX_BANNER)"
 	else
 		echo "error: cannot identify compiler version for CXX=$(CXX)" >&2
-		echo "Use GCC/Clang 14+ or a static FTLC/LZCC compiler." >&2; exit 2
+		echo "Use GCC/Clang 14+ or a static LZCC compiler." >&2; exit 2
 	fi
 	echo "CXX: $(CXX)"
 	echo "CXX family: $(CXX_FAMILY)"
