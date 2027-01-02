@@ -100,7 +100,6 @@ diff --git a/tests/emit-function.sh b/tests/emit-function.sh
  cat > "$tmp/leaf.cpp" <<'CPP'
  extern "C" double margin(double price, double cost) {
      return price > 0 ? (price - cost) * 100 / price : 0;
-@@ -4,0 +1,0 @@
  
 diff --git a/tests/regressions/check-extra.sh b/tests/regressions/check-extra.sh
 --- a/tests/regressions/check-extra.sh
