@@ -395,3 +395,22 @@ A recursive Git-tree comparison of the captured branch heads found:
   6. Only after the source-alignment inventory is complete, perform a clean stage-1 bootstrap build, then the no-cache test suite and architecture-specific runtime/JIT checks. Do not treat test-wiring changes as evidence of test readiness.
 - **Validation state:** the source fixes above are confirmed by fresh branch fetches. GitHub returned no workflow runs and no commit statuses for commits `a255e2b` and `8c967e6`; no local build, stage-1 rerun, or test suite has been executed. The static-link `dlopen` warning remains a separate warning and was not addressed. No build/test success is claimed.
 - **Work sequencing:** further feature development and JIT test expansion remain frozen while the alignment review is completed. Build-blocker fixes, selective proven correctness backports, and audit-log updates remain in scope.
+
+### 8.15 Selective Frontend / Function-Pointer Alignment Backports (2027-01-02)
+
+- **Test evidence supplied by the maintainer:** the no-cache suite reported 420/467 passed (the current expected threshold was 415/467). The actionable diagnostics included:
+  - using_declaration_beside_unnamed_namespace.cpp: imported overloads from an unnamed namespace were not retained in the overload set.
+  - issues/10a.cpp: std::is_base_of rejected an incomplete base type while eagerly completing template arguments.
+  - system_libraries.cpp: generated function-pointer wrappers for dynamic-library symbols were declared but not defined.
+  - pointers_and_threads.cpp: the bridge start entry was not present in the generated module. The standalone Makefile mkembed signature error and the incomplete JIT suite are intentionally deferred, as requested.
+- **Frontend correctness commit:** 5a59182417b952236684b12c5a9f24e7cd3ad12d (pushed to devel5).
+  - src/front/sema_overload.cpp: overload-set construction now considers functions in the namespace of the using-declaration when the target namespace is distinct from the current namespace and the introduced namespace.
+  - src/front/sema_templates.cpp: runtime-template argument completion skips the first argument of is_base_of / is_base_of_v, whose base type is permitted to be incomplete.
+  - These changes target the two directly reproduced test diagnostics; no test execution after the commit is claimed.
+- **Foreign function-pointer interop alignment commit:** cf38ecd8e5eb9f941361eb8c2398faf789c9c521 (pushed to devel5).
+  - src/front/parser_impl.h and src/front/sema_funcptr.cpp: added the original branch's library-aware function-pointer handling, cached typed foreign-call helpers, variadic function-pointer dispatch, callback-address conversion for function-pointer arguments passed to loaded libraries, and typed-wrapper argument/result adaptation.
+  - Existing devel5 raw-function-pointer and callback/JIT paths were retained rather than replacing the complete frontend file with the original branch version.
+  - This is a source-level selective port, not a claim that -fdlopen/glibc interoperability is now complete. It requires compiler build and runtime validation before it can be considered accepted.
+- **glibc bridge diagnostic remains open:** fresh comparison confirms src/rt/runtime/glibc_bridge.c, the Linux runtime order entry, the parser's __ftl_glibc_bridge_start root registration, and early code_flags() activation are present on devel5. The current evidence therefore does not support a missing-source or late-option explanation. The code generator still reports the entry missing in the user's test run; the cause remains unresolved and no fallback was added to suppress the diagnostic.
+- **Alignment progress:** the above are targeted backports identified from the latest test output, not completion of the full 83-path behavioral audit described in §8.14. Continue the branch comparison across frontend, ABI/API, driver, runtime, backend and target paths. Keep JIT expansion and the broad build/test campaign deferred until that alignment pass is complete.
+- **Validation state:** only remote source/tree inspection and Git object/ref checks have been performed in this environment. No local compiler build, Makefile run, post-change test-suite execution, JIT run or GitHub Actions success is claimed. The latest user-provided test report predates commits 5a59182 and cf38ecd; their effect must be measured by a fresh run after the alignment phase.
