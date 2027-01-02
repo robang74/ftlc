@@ -5,6 +5,10 @@ inputs:
     description: Optional cached compiler used by Make as the first-stage bootstrap.
     required: false
     default: seed/ftlc
+  require_seed_compiler:
+    description: Fail if the selected bootstrap compiler cannot build stage 0; do not fall back to the host compiler.
+    required: false
+    default: false
   flags:
     description: Compiler flags for the optimized self-hosted stages.
     required: false
@@ -68,6 +72,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -75,7 +80,7 @@ runs:
         set -euo pipefail
         exec > >(tee -a artifacts/logs/host-tools.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
-        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
+        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" BOOTSTRAP_REQUIRED="$BOOTSTRAP_REQUIRED" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
           check-toolchain build/host-tools.stamp
 
@@ -87,6 +92,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -94,7 +100,7 @@ runs:
         set -euo pipefail
         exec > >(tee -a artifacts/logs/stage1.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
-        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
+        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" BOOTSTRAP_REQUIRED="$BOOTSTRAP_REQUIRED" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
           build/stage1
 
@@ -106,6 +112,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -113,7 +120,7 @@ runs:
         set -euo pipefail
         exec > >(tee -a artifacts/logs/runtime-memo.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
-        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
+        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" BOOTSTRAP_REQUIRED="$BOOTSTRAP_REQUIRED" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
           build/rtmemo.stamp
 
@@ -125,6 +132,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -133,7 +141,7 @@ runs:
         exec > >(tee -a artifacts/logs/stage2.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
         start=$(date +%s.%N)
-        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
+        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" BOOTSTRAP_REQUIRED="$BOOTSTRAP_REQUIRED" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
           build/stage2
         self_seconds=$(date +%s.%N | awk -v s="$start" '{ printf "%.1f", $1 - s }')
@@ -147,6 +155,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -154,7 +163,7 @@ runs:
         set -euo pipefail
         exec > >(tee -a artifacts/logs/stage3.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
-        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" \
+        make --no-print-directory CXX="$CXX" BOOTSTRAP_COMPILER="$BOOTSTRAP_COMPILER" BOOTSTRAP_REQUIRED="$BOOTSTRAP_REQUIRED" \
           FTLC_FLAGS="$FLAGS" WARN_FLAGS="$WARN_FLAGS" BUILD_DIR=build DESTDIR="$ASSET_DIR" \
           build/stage3
 
@@ -166,6 +175,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_TARGETS: ${{ inputs.asset_targets }}
@@ -175,7 +185,7 @@ runs:
         set -euo pipefail
         exec > >(tee -a artifacts/logs/asset-build.log) 2>&1
         export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
-        make_args=(--no-print-directory "CXX=$CXX" "BOOTSTRAP_COMPILER=$BOOTSTRAP_COMPILER"
+        make_args=(--no-print-directory "CXX=$CXX" "BOOTSTRAP_COMPILER=$BOOTSTRAP_COMPILER" "BOOTSTRAP_REQUIRED=$BOOTSTRAP_REQUIRED"
           "FTLC_FLAGS=$FLAGS" "WARN_FLAGS=$WARN_FLAGS" "BUILD_DIR=build" "DESTDIR=$ASSET_DIR")
         if [[ -z "$ASSET_TARGETS" ]]; then
           make "${make_args[@]}" all
