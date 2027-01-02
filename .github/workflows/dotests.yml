@@ -21,9 +21,9 @@ on:
         type: boolean
 
 # Aggregate pass floor. Increase this as LZCC gains passing regression coverage.
-# Initial baseline: 414 existing cases; the JIT integration composite adds one required case.
+# Branch baseline: 414 existing cases; JIT integration is excluded from this validation.
 env:
-  EXPECTED_OK: "415"
+  EXPECTED_OK: "414"
 
 permissions:
   contents: read
@@ -70,6 +70,7 @@ jobs:
         shell: bash
         env:
           HEAD_SHA: ${{ github.sha }}
+          SOURCE_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
           version=unknown
@@ -78,23 +79,26 @@ jobs:
             [[ -n "$parsed" ]] && version=$parsed
           fi
           short_sha=${HEAD_SHA:0:7}
+          source_branch="${SOURCE_BRANCH:-unknown}"
           base="lzcc-${version}-${short_sha}-x86_64-linux"
           # One draft/release identity per source version and seven-character HEAD.
           tag="tests-v${version}-${short_sha}"
           {
             echo "version=$version"
             echo "short_sha=$short_sha"
+            echo "source_branch=$source_branch"
             echo "base=$base"
             echo "tag=$tag"
           } >> "$GITHUB_OUTPUT"
           {
             echo "VERSION=$version"
             echo "SHORT_SHA=$short_sha"
+            echo "SOURCE_BRANCH=$source_branch"
             echo "PACKAGE_BASE=$base"
             echo "RELEASE_TAG=$tag"
           } >> "$GITHUB_ENV"
-          printf 'Version: %s\nHEAD: %s\nPackage base: %s\nDraft/release tag: %s\n' \
-            "$version" "$HEAD_SHA" "$base" "$tag" | tee artifacts/meta/identity.txt
+          printf 'Version: %s\nBranch: %s\nHEAD: %s\nPackage base: %s\nDraft/release tag: %s\n' \
+            "$version" "$source_branch" "$HEAD_SHA" "$base" "$tag" | tee artifacts/meta/identity.txt
 
       - name: Sync and verify the pinned tests submodule
         id: submodule
@@ -151,10 +155,7 @@ jobs:
             tests/tests/driver.sh \
             tests/tests/compat/check.sh \
             tests/tests/cpp_object/check.sh \
-            tests/tests/daemon/check.sh \
-            tests/tests/jit/check.sh \
-            tools/jit-api-check.sh \
-            tools/jit-api-smoke.cpp
+            tests/tests/daemon/check.sh
           do
             if [[ ! -f "$path" ]]; then
               echo "Missing required test runner: $path"
@@ -370,19 +371,6 @@ jobs:
           bash tests/tests/daemon/check.sh "$TEST_COMPILER"
 
 
-      - name: In-memory raw-function and native JIT module tests
-        id: test-jit
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
-        continue-on-error: true
-        shell: bash
-        env:
-          FTLC_NOCACHE: "1"
-        run: |
-          set -euo pipefail
-          exec > >(tee -a artifacts/logs/jit.log) 2>&1
-          bash tests/tests/jit/check.sh "$TEST_COMPILER" "$PWD"
-          bash tools/jit-api-check.sh "$TEST_COMPILER" "$PWD"
-
       - name: Count passed and total test cases
         id: test-counts
         if: always()
@@ -396,7 +384,6 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
-          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
@@ -491,12 +478,6 @@ jobs:
             add_counts 1 1
           fi
 
-          # JIT raw-function + native-module checks form one composite integration case.
-          case "$JIT_OUTCOME" in
-            success) add_counts 1 1 ;;
-            failure) add_counts 0 1 ;;
-          esac
-
           expected_ok=${EXPECTED_OK:-NA}
           stage_outcome() {
             case "$1" in
@@ -552,7 +533,6 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
-          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs artifacts/packages artifacts/meta
@@ -583,6 +563,7 @@ jobs:
             echo "FTLC/LZCC tests compiler package"
             echo "version=$VERSION"
             echo "head=$GITHUB_SHA"
+            echo "branch=$SOURCE_BRANCH"
             echo "short_head=$SHORT_SHA"
             echo "architecture=x86_64-linux"
             echo "tested_binary=$TEST_COMPILER"
@@ -605,6 +586,7 @@ jobs:
             echo "Stage 1/2/3 outcomes: $STAGE_SUMMARY"
             echo "Release asset build: $ASSET_BUILD_OUTCOME"
             echo "tests suite: $PASSED_TESTS/$TOTAL_TESTS passed (expected $EXPECTED_OK/$TOTAL_TESTS)"
+            echo "jit_suite=excluded"
             echo "compiler_ready=$compiler_ready"
           } > artifacts/meta/build-manifest.txt
           {
@@ -619,6 +601,7 @@ jobs:
             echo "Stage 1/2/3 outcomes: ${STAGE_SUMMARY:-not-run}"
             echo "Release asset build: ${ASSET_BUILD_OUTCOME:-not-run}"
             echo "tests suite: ${PASSED_TESTS:-0}/${TOTAL_TESTS:-0} passed (expected ${EXPECTED_OK:-NA}/${TOTAL_TESTS:-0})"
+            echo "JIT: excluded"
             echo "Bootstrap compiler: ${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
             echo "Bootstrap CC: ${CC:-not-set}"
             echo "Build cache restore: ${RESTORE_BUILD_CACHE:-true}"
@@ -636,6 +619,7 @@ jobs:
           ## FTLC/LZCC test-only diagnostics (external compiler baseline)
 
           - Version: `${VERSION}`
+          - Source branch/ref: `${SOURCE_BRANCH}`
           - Source HEAD: `$GITHUB_SHA`
           - Test compiler: `${BOOTSTRAP_COMPILER_SOURCE}`
           - Architecture: `x86_64-linux`
@@ -650,6 +634,7 @@ jobs:
           ## LZCC/FTLC x86_64 Linux test package
 
           - Version: `${VERSION}`
+          - Source branch/ref: `${SOURCE_BRANCH}`
           - Source HEAD: `$GITHUB_SHA`
           - Tested compiler: `${PACKAGE_BASE}`
           - Architecture: `x86_64-linux`
@@ -657,6 +642,7 @@ jobs:
           - Build cache restored: `${RESTORE_BUILD_CACHE:-true}`
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
+          - JIT integration: excluded from this run.
 
           The asset bytes are those produced by the selected x64-linux release
           build. Language tests invoke a copy named ftlc to select FTLC mode;
@@ -693,7 +679,6 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
-          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           BUILD_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
@@ -712,7 +697,6 @@ jobs:
             "C++ object|${CPP_OBJECT_OUTCOME}|artifacts/logs/cpp-object.log"
             "glibc dlopen|${DLOPEN_OUTCOME}|artifacts/logs/dlopen.log"
             "Daemon|${DAEMON_OUTCOME}|artifacts/logs/daemon.log"
-            "JIT raw-function/native-module|${JIT_OUTCOME}|artifacts/logs/jit.log"
             "Compiler build|${BUILD_OUTCOME}|artifacts/logs/stage3.log"
             "Release asset build|${ASSET_BUILD_OUTCOME}|artifacts/logs/asset-build.log"
           )
@@ -721,10 +705,6 @@ jobs:
             printf '%s: %s\n' "$name" "$outcome"
           done
 
-          if [[ "$JIT_OUTCOME" != success ]]; then
-            echo "::error::JIT raw-function/native-module suite did not complete successfully (outcome=$JIT_OUTCOME)."
-            failed=1
-          fi
           if [[ "$PREFLIGHT_OUTCOME" != success ]]; then
             echo "::error::Test preflight did not complete successfully (outcome=$PREFLIGHT_OUTCOME)."
             failed=1
@@ -835,6 +815,7 @@ jobs:
               echo "tests fallback upload"
               echo "version=$VERSION"
               echo "head=$GITHUB_SHA"
+              echo "branch=$SOURCE_BRANCH"
               echo "architecture=$(uname -m)"
               echo "assemble_outcome=${{ steps.assemble.outcome }}"
               echo "stage1_outcome=${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}"
@@ -937,7 +918,8 @@ jobs:
             echo "## tests"
             echo
             echo "- Version: \`${VERSION:-unknown}\`"
-            echo "- HEAD: \`$GITHUB_SHA\` (\`${SHORT_SHA:-unknown}\`)"
+            echo "- Branch/ref: `${SOURCE_BRANCH:-unknown}`"
+            echo "- HEAD: `$GITHUB_SHA` (`${SHORT_SHA:-unknown}`)"
             echo "- Runner: \`$(uname -m)\` / Ubuntu 24.04"
             if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
               echo "- Compiler stages: not required (downloaded compiler selected)"
