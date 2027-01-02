@@ -157,7 +157,7 @@ $(BUILD_DIR)/release-gen:
 	mkdir -p "$@"
 
 plugins/ftlc_plugins.inc: plugins/build.sh
-	printf '#include "%s"\\n' data/json.cpp data/csv.cpp data/toml.cpp sql/sql.cpp regex/re.cpp si/si.cpp soa/soa.cpp layout/layout.cpp omp/omp.cpp git/git.cpp interp/interp.cpp > "$@"
+	printf '#include "%s"\n' data/json.cpp data/csv.cpp data/toml.cpp sql/sql.cpp regex/re.cpp si/si.cpp soa/soa.cpp layout/layout.cpp omp/omp.cpp git/git.cpp interp/interp.cpp > "$@"
 
 $(BUILD_DIR)/mkembed: src/tools/mkembed.cpp src/tools/embed.h | $(BUILD_DIR)
 	$(CXX) $(HOST_CXXFLAGS) $(HOST_WARN_FLAGS) $< -o "$@"
@@ -310,11 +310,6 @@ $(DESTDIR)/$(call release_asset_name,$(1),$(2)): $(call release_cross_compiler,$
 endef
 $(foreach target,$(RELEASE_CROSS_TARGETS),$(foreach variant,$(RELEASE_VARIANTS),$(eval $(call RELEASE_CROSS_ASSET_RULE,$(target),$(variant)))))
 
-# Short aliases let callers request an artifact by filename, or use its
-# directory-qualified path (for example: make dist/lzcc-a64-linux).
-.PHONY: $(notdir $(RELEASE_ASSETS)) $(notdir $(TS_ASSETS))
-$(notdir $(RELEASE_ASSETS)): %: $(DESTDIR)/%
-	@:
 # Build the independent FTL TS compiler for each platform in the upstream
 # release manifest. Non-native target compilers are produced by the matching
 # lzcc/ftlc asset rule above and live under build/release/.
