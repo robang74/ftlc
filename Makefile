@@ -423,7 +423,7 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3 $(BUILD_DIR)/lzc
 	set +e
 	bash tests/tests/run.sh "$$test_compiler" >"$(TESTS_LOGS)/language-issue-multifile-reject.log" 2>&1
 	language_rc=$$?
-	bash tests/tests/driver.sh "$ftlc_driver" >"$(TESTS_LOGS)/driver.log" 2>&1
+	bash tests/tests/driver.sh "$$ftlc_driver" >"$(TESTS_LOGS)/driver.log" 2>&1
 	driver_rc=$$?
 	bash tests/tests/compat/check.sh "$$test_compiler" >"$(TESTS_LOGS)/compat.log" 2>&1
 	compat_rc=$$?
