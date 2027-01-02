@@ -229,7 +229,7 @@ $(BUILD_DIR)/stage2: $(BUILD_DIR)/rtmemo.stamp $(FTLC_SOURCES)
 	sha256sum "$@"
 
 $(BUILD_DIR)/stage3: $(BUILD_DIR)/stage2 $(FTLC_SOURCES)
-	memo="-DFTLC_RTMEMO_IMAGE=$(sha256sum "$(GEN_DIR)/rtmemo.inc" | cut -c1-64)"
+	memo="-DFTLC_RTMEMO_IMAGE=$$(sha256sum "$(GEN_DIR)/rtmemo.inc" | cut -c1-64)"
 	"$(BUILD_DIR)/stage2" $(FTLC_FLAGS) $(WARN_FLAGS) "$memo" -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
 	cmp "$(BUILD_DIR)/stage2" "$@"
 	echo "stage2 and stage3 are byte-identical."
@@ -242,11 +242,11 @@ $(BUILD_DIR)/stage3: $(BUILD_DIR)/stage2 $(FTLC_SOURCES)
 define RELEASE_ASSET_RULE
 $(DESTDIR)/$(call release_asset_name,$(1),$(2)): $(BUILD_DIR)/stage3 $(BUILD_DIR)/mkembed tools/build-release.sh | $(DESTDIR)
 	export FTLC_CACHE=0 FTLC_BUILD_TRACE=0
-	rm -f "$@"
+	rm -f "$$@"
 	WARN_FLAGS="$(WARN_FLAGS)" tools/build-release.sh --append --no-manifest \
 		--stage2 "$(abspath $(BUILD_DIR)/stage2)" --mkembed "$(abspath $(BUILD_DIR)/mkembed)" \
 		--out "$(abspath $(DESTDIR))" --targets "$(1)" --variants "$(2)"
-	test -s "$@"
+	test -s "$$@"
 endef
 $(foreach target,$(RELEASE_TARGETS),$(foreach variant,$(RELEASE_VARIANTS),$(eval $(call RELEASE_ASSET_RULE,$(target),$(variant)))))
 
@@ -277,7 +277,7 @@ $(DESTDIR)/ftl-ts-x64-linux: $(TS_BUILD_DIR)/bare-x64-linux $(TS_BUILD_DIR)/layo
 	test -s "$@"
 
 $(DESTDIR)/ftl-ts-a64-linux: $(TS_BUILD_DIR)/bare-a64-linux | $(DESTDIR)
-	qemu=$(command -v qemu-aarch64-static || command -v qemu-aarch64 || true)
+	qemu=$$(command -v qemu-aarch64-static || command -v qemu-aarch64 || true)
 	test -n "$qemu" || { echo "error: install qemu-user-static or qemu-user to embed ARM64 TS libraries" >&2; exit 2; }
 	"$qemu" "$(abspath $(TS_BUILD_DIR)/bare-a64-linux)" --embed-libs "$(abspath $@)"
 	test -s "$@"
