@@ -43,8 +43,8 @@ Test-suite provenance
 The regression-test submodule used by `dotests` is maintained as a fork by
 Roberto A. Foglietta, based on the test suite originally published at
 https://github.com/KaruroChori/lzcc-tests. This is a provenance and
-attribution notice; it does not replace or modify the copyright or license
-notices carried by the test-suite files themselves.
+attribution notice; it does not replace or modify the copyright or
+license notices carried by the test-suite files themselves.
 
 Evaluation and adoption disclaimer
 ----------------------------------
