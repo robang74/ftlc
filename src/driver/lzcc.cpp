@@ -455,7 +455,7 @@ String lzcc_runtime_dir() {
     return base + "/lzcc";
 }
 
-bool lzcc_prepare_shared_runtime(LzccTemp& tmp, String* dir_out) {
+bool lzcc_prepare_shared_runtime(LzccTemp& tmp, String* dir_out, const Vec<String>& forward_args) {
     String dir = lzcc_runtime_dir();
     if (!lzcc_mkdir_p(dir)) return false;
     *dir_out = dir;
@@ -468,6 +468,7 @@ bool lzcc_prepare_shared_runtime(LzccTemp& tmp, String* dir_out) {
     }
     String obj = tmp.file("runtime-pic.o");
     Vec<String> ca{program_name(), "-fPIC", "--runtime-object", "-o", obj};
+    for (const String& f : forward_args) ca.push_back(f);
     if (lzcc_run(ca) != 0) return false;
     String tmp_lib = dir + "/.libftlc.so.tmp." + std::to_string(getpid());
     String ld = std::getenv("LZCC_LINKER") && *std::getenv("LZCC_LINKER") ? std::getenv("LZCC_LINKER") : String("cc");
@@ -526,7 +527,7 @@ int lzcc_driver(int argc, char** argv) {
         }
         objs.insert(objs.end(), o.objects.begin(), o.objects.end());
         String rt_dir;
-        if (!lzcc_prepare_shared_runtime(tmp, &rt_dir)) lzcc_die("failed to prepare shared libftlc runtime");
+        if (!lzcc_prepare_shared_runtime(tmp, &rt_dir, forward_args)) lzcc_die("failed to prepare shared libftlc runtime");
         return lzcc_link(objs, o.lflags, out, true, argc, argv, String(), rt_dir);
     }
 
@@ -546,6 +547,7 @@ int lzcc_driver(int argc, char** argv) {
         if (r != 0) return r;
         String rt = tmp.file("runtime.o");
         Vec<String> ra{program_name(), "--runtime-object", "-o", rt};
+        for (const String& f : forward_args) ra.push_back(f);
         if ((r = lzcc_run(ra)) != 0) return r;
         return lzcc_link({obj}, o.lflags, out, false, argc, argv, rt, String());
     }
