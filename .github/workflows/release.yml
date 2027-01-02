@@ -170,9 +170,9 @@ jobs:
           Precompiled binaries for x64-linux, a64-linux, a64-macos, x64-windows, wasm32-wasi and wasm64-wasi.
 
           - lzcc-<target> / lzcc-<target>-plugins: GCC/Clang-compatible lzcc driver and plugin-enabled variant.
-          - ftlc-wasm32-wasi*.wasm / ftlc-wasm64-wasi*.wasm: WASI-hosted compilers.
+          - lzcc-wasm32-wasi*.wasm / lzcc-wasm64-wasi*.wasm: WASI-hosted compilers (warn and fall back to FTLC mode because the GCC-compatible LZCC driver is unavailable).
           - ftl-ts-<target>: separate TypeScript compiler built by this release's FTLC compiler.
-          - Copy or rename a desktop lzcc-<target> binary to ftlc to select the standalone ftlc personality.
+          - Use --driver=ftlc to explicitly select the underlying FTLC compiler frontend on desktop builds.
           - checksums.txt contains the SHA-256 of every uploaded binary.
           EOF
           if gh release view "$TAG" > /dev/null 2>&1; then
