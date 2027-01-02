@@ -116,8 +116,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: seed
-          key: ftlc-${{ env.VERSION }}
-          restore-keys: ftlc-
+          key: lzcc-${{ env.VERSION }}
+          restore-keys: lzcc-
       - name: Install QEMU user emulator for ARM64 FTL TS
         shell: bash
         run: |
@@ -131,7 +131,7 @@ jobs:
         id: compiler-build
         uses: ./.github/actions/build-compiler
         with:
-          seed_compiler: seed/ftlc
+          seed_compiler: seed/lzcc
           flags: ${{ env.FLAGS }}
           warn_flags: ${{ env.WARN_FLAGS }}
       # The shared build action generated the full release target/variant set in dist/.
@@ -147,7 +147,7 @@ jobs:
         run: |
           echo "Source branch/ref: $SOURCE_BRANCH" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           echo "Seed cache restoration: $RESTORE_BUILD_CACHE" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-          echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          echo "LZCC $VERSION built itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
       # Existing releases are refreshed in place with the current assets and source identity. A version with a
       # "-" is marked pre-release once a stable release exists, so it never becomes the latest over a stable one.
       - name: Publish
@@ -196,7 +196,7 @@ jobs:
       # Cache saving remains enabled when restore_build_cache is false.
       - name: Seed for the next release
         if: steps.seed.outputs.cache-hit != 'true'
-        run: mkdir -p seed && cp build/stage2 seed/ftlc
+        run: mkdir -p seed && cp build/stage2 seed/lzcc
       - name: Cache the seed
         if: steps.seed.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
