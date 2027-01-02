@@ -54,6 +54,14 @@ RELEASE_TARGETS := x64-linux a64-linux a64-macos x64-windows wasm32-wasi wasm64-
 RELEASE_CROSS_TARGETS := a64-linux a64-macos x64-windows wasm32-wasi wasm64-wasi
 RELEASE_VARIANTS := normal plugins
 release_asset_name = $(if $(filter wasm32-wasi wasm64-wasi,$(1)),ftlc,lzcc)-$(1)$(if $(filter plugins,$(2)),-plugins,)$(if $(filter x64-windows,$(1)),.exe,)$(if $(filter wasm32-wasi wasm64-wasi,$(1)),.wasm,)
+release_target_defines = $(if $(filter x64-linux,$(1)),-DFTL_ARCH_X64 -DFTL_OS_LINUX,$(if $(filter a64-linux,$(1)),-DFTL_ARCH_A64 -DFTL_OS_LINUX,$(if $(filter a64-macos,$(1)),-DFTL_ARCH_A64 -DFTL_OS_MACOS,$(if $(filter x64-windows,$(1)),-DFTL_ARCH_X64 -DFTL_OS_WINDOWS,$(if $(filter wasm32-wasi,$(1)),-DFTL_ARCH_WASM32 -DFTL_OS_WASI,-DFTL_ARCH_WASM64 -DFTL_OS_WASI)))))
+release_hosted_flags = $(if $(filter a64-linux,$(1)),-fsigned-char,)
+release_image_dir = $(BUILD_DIR)/release-gen/$(1)
+release_image_stamp = $(call release_image_dir,$(1))/image.stamp
+release_mkimage = $(BUILD_DIR)/release/mkimage-$(1)
+release_cross_compiler = $(BUILD_DIR)/release/cross-$(1)
+RELEASE_IMAGE_TARGETS := x64-linux $(RELEASE_CROSS_TARGETS)
+PLUGIN_SOURCES := $(shell find plugins -type f 2>/dev/null)
 RELEASE_ASSETS := $(foreach target,$(RELEASE_TARGETS),$(foreach variant,$(RELEASE_VARIANTS),$(DESTDIR)/$(call release_asset_name,$(target),$(variant))))
 
 # Keep the TS output set aligned with the upstream release manifest.
@@ -144,6 +152,12 @@ $(TS_BUILD_DIR):
 
 $(BUILD_DIR)/release:
 	mkdir -p "$@"
+
+$(BUILD_DIR)/release-gen:
+	mkdir -p "$@"
+
+plugins/ftlc_plugins.inc: plugins/build.sh
+	printf '#include "%s"\\n' data/json.cpp data/csv.cpp data/toml.cpp sql/sql.cpp regex/re.cpp si/si.cpp soa/soa.cpp layout/layout.cpp omp/omp.cpp git/git.cpp interp/interp.cpp > "$@"
 
 $(BUILD_DIR)/mkembed: src/tools/mkembed.cpp src/tools/embed.h | $(BUILD_DIR)
 	$(CXX) $(HOST_CXXFLAGS) $(HOST_WARN_FLAGS) $< -o "$@"
@@ -247,32 +261,60 @@ $(BUILD_DIR)/stage3: $(BUILD_DIR)/stage2 $(FTLC_SOURCES)
 	file "$(BUILD_DIR)/stage1" "$(BUILD_DIR)/stage2" "$@"
 	sha256sum "$(BUILD_DIR)/stage1" "$(BUILD_DIR)/stage2" "$@"
 
-# Each compiler release artifact is independently buildable by its filename.
-# build-release.sh performs the target-specific compiler invocation only; Make
-# owns the dependency graph and the aggregate release manifest.
+# Each release binary is a first-class file target. The Makefile owns the
+# full graph: target image generation, cross compiler generation, then output.
+# There is no secondary release build script.
+define RELEASE_IMAGE_RULE
+$(call release_image_stamp,$(1)): $(BUILD_DIR)/mkembed $(BUILD_DIR)/stage3 src/tools/mkimage.cpp | $(BUILD_DIR)/release $(BUILD_DIR)/release-gen
+	mkdir -p "$(call release_image_dir,$(1))"
+	"$(BUILD_DIR)/mkembed" src "$(call release_image_dir,$(1))" "$(1)"
+	"$(BUILD_DIR)/stage2" $(FTLC_FLAGS) $(WARN_FLAGS) $(call release_target_defines,$(1)) \
+		-Isrc -I"$(call release_image_dir,$(1))" src/tools/mkimage.cpp -o "$(call release_mkimage,$(1))"
+	"$(call release_mkimage,$(1))" "$(call release_image_dir,$(1))/libimage.bin" \
+		"$(call release_image_dir,$(1))/libimage_embed.cpp"
+	test -s "$(call release_image_dir,$(1))/libimage.bin"
+	test -s "$(call release_image_dir,$(1))/libimage_embed.cpp"
+	test -s "$(call release_image_dir,$(1))/libimage_embed_literal.inc"
+	touch "$$@"
+endef
+$(foreach target,$(RELEASE_IMAGE_TARGETS),$(eval $(call RELEASE_IMAGE_RULE,$(target))))
+
 define RELEASE_CROSS_RULE
-$(BUILD_DIR)/release/cross-$(1): $(BUILD_DIR)/stage3 $(BUILD_DIR)/mkembed $(FTLC_SOURCES) tools/build-release.sh | $(BUILD_DIR)/release
-	FTLC_FLAGS="$(FTLC_FLAGS)" WARN_FLAGS="$(WARN_FLAGS)" tools/build-release.sh --build-dir "$(BUILD_DIR)" --cross-only --append --no-manifest \
-		--stage2 "$(abspath $(BUILD_DIR)/stage2)" --mkembed "$(abspath $(BUILD_DIR)/mkembed)" \
-		--out "$(abspath $(DESTDIR))" --targets "$(1)" --variants normal
+$(call release_cross_compiler,$(1)): $(call release_image_stamp,$(1)) $(BUILD_DIR)/stage3 $(FTLC_SOURCES) | $(BUILD_DIR)/release
+	"$(BUILD_DIR)/stage2" $(FTLC_FLAGS) $(WARN_FLAGS) $(call release_target_defines,$(1)) \
+		-Isrc -I"$(call release_image_dir,$(1))" src/unity.cpp -static -o "$$@"
 	test -x "$$@"
 endef
 $(foreach target,$(RELEASE_CROSS_TARGETS),$(eval $(call RELEASE_CROSS_RULE,$(target))))
 
-define RELEASE_ASSET_RULE
-$(DESTDIR)/$(call release_asset_name,$(1),$(2)): $(BUILD_DIR)/stage3 $(BUILD_DIR)/mkembed tools/build-release.sh $(if $(filter x64-linux,$(1)),,$(BUILD_DIR)/release/cross-$(1)) | $(DESTDIR)
-	rm -f "$$@"
-	if [[ "$(1)" == x64-linux && "$(2)" == normal ]]; then
-		cp "$(BUILD_DIR)/stage2" "$$@"
-	else
-		FTLC_FLAGS="$(FTLC_FLAGS)" WARN_FLAGS="$(WARN_FLAGS)" tools/build-release.sh --build-dir "$(BUILD_DIR)" --append --no-manifest $(if $(filter x64-linux,$(1)),,--reuse-cross) \
-			--stage2 "$(abspath $(BUILD_DIR)/stage2)" --mkembed "$(abspath $(BUILD_DIR)/mkembed)" \
-			--out "$(abspath $(DESTDIR))" --targets "$(1)" --variants "$(2)"
-	fi
+# Native x64 normal compiler is exactly stage2; plugin variant needs its own
+# target image and the runtime memo generated by the host build.
+$(DESTDIR)/lzcc-x64-linux: $(BUILD_DIR)/stage3 | $(DESTDIR)
+	cp "$(BUILD_DIR)/stage2" "$$@"
+	test -s "$$@"
+
+$(DESTDIR)/lzcc-x64-linux-plugins: $(BUILD_DIR)/stage3 $(call release_image_stamp,x64-linux) plugins/ftlc_plugins.inc $(PLUGIN_SOURCES) | $(DESTDIR)
+	cp "$(GEN_DIR)/rtmemo.inc" "$(call release_image_dir,x64-linux)/rtmemo.inc"
+	memo="-DFTLC_RTMEMO_IMAGE=$$(sha256sum "$(GEN_DIR)/rtmemo.inc" | cut -c1-64)"
+	"$(BUILD_DIR)/stage2" $(FTLC_FLAGS) $(WARN_FLAGS) "$$memo" \
+		$(call release_target_defines,x64-linux) -DFTL_PLUGINS -Iplugins -Isrc \
+		-I"$(call release_image_dir,x64-linux)" src/unity.cpp -static -o "$$@"
+	test -s "$$@"
+
+define RELEASE_CROSS_ASSET_RULE
+$(DESTDIR)/$(call release_asset_name,$(1),$(2)): $(call release_cross_compiler,$(1)) $(BUILD_DIR)/stage3 $(if $(filter plugins,$(2)),plugins/ftlc_plugins.inc $(PLUGIN_SOURCES),) | $(DESTDIR)
+	"$(call release_cross_compiler,$(1))" $(FTLC_FLAGS) $(WARN_FLAGS) $(call release_hosted_flags,$(1)) \
+		$(call release_target_defines,$(1)) $(if $(filter plugins,$(2)),-DFTL_PLUGINS -Iplugins,) \
+		-Isrc -I"$(call release_image_dir,$(1))" src/unity.cpp -o "$$@"
 	test -s "$$@"
 endef
-$(foreach target,$(RELEASE_TARGETS),$(foreach variant,$(RELEASE_VARIANTS),$(eval $(call RELEASE_ASSET_RULE,$(target),$(variant)))))
+$(foreach target,$(RELEASE_CROSS_TARGETS),$(foreach variant,$(RELEASE_VARIANTS),$(eval $(call RELEASE_CROSS_ASSET_RULE,$(target),$(variant)))))
 
+# Short aliases let callers request an artifact by filename, or use its
+# directory-qualified path (for example: make dist/lzcc-a64-linux).
+.PHONY: $(notdir $(RELEASE_ASSETS)) $(notdir $(TS_ASSETS))
+$(notdir $(RELEASE_ASSETS)): %: $(DESTDIR)/%
+	@:
 # Build the independent FTL TS compiler for each platform in the upstream
 # release manifest. Non-native target compilers are produced by the matching
 # lzcc/ftlc asset rule above and live under build/release/.
