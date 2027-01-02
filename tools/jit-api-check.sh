@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build the compiler library and exercise the native JIT C ABI.
-# Usage: tools/jit-api-check.sh <ftlc-or-lzcc> <source-root>
+# Usage: tools/jit-api-check.sh <lzcc> <source-root>
 set -euo pipefail
 if [[ $# -ne 2 ]]; then
-    echo "usage: tools/jit-api-check.sh <ftlc-or-lzcc> <source-root>" >&2
+    echo "usage: tools/jit-api-check.sh <lzcc> <source-root>" >&2
     exit 2
 fi
 compiler=$(realpath "$1")
