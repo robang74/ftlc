@@ -14,7 +14,7 @@
 # A static FTLC/LZCC binary may also be selected as CXX when suitable.
 #
 #   make tests    Build x64-linux/normal and run/package the CI test suites.
-#   make dist/lzcc-a64-linux  Build one release asset by filename.
+#   make lzcc-a64-linux  Build one release asset by filename (DESTDIR defaults to output).
 #   make all      Build every compiler and FTL TS release asset (no tests/publication).
 #   make asan CXX=g++|clang++  Build an ASan-instrumented lzcc for compiler debugging.
 #   make release  Alias for all; GitHub workflows perform release operations.
@@ -355,7 +355,7 @@ $(DESTDIR)/ftl-ts-wasm32-wasi.wasm: $(TS_BUILD_DIR)/bare-wasm32-wasi | $(DESTDIR
 	test -s "$@"
 
 # Short aliases preserve the release filename as the requested Make target;
-# callers may also request the full path (for example dist/lzcc-x64-linux).
+# callers may also request the full path (for example output/lzcc-a64-linux with the default DESTDIR).
 .PHONY: $(notdir $(RELEASE_ASSETS)) $(notdir $(TS_ASSETS))
 $(notdir $(RELEASE_ASSETS)): %: $(DESTDIR)/%
 	@:
