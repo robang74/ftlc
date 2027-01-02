@@ -1044,6 +1044,55 @@ Expr* Parser::call_dispatcher(Func* d, Expr* fp, Vec<Expr*> a, SrcLoc loc) {
     return c;
 }
 
+Expr* Parser::call_variadic_pointer(Expr* fp, Type* fty, const Vec<Expr*>& args, SrcLoc loc) {
+    if (!fn_ || unevaluated() || !(glibc_bridge || target_loads_libraries)) return nullptr;
+    auto word = [](const Type* t) { return t->is_scalar() && t->kind != TypeKind::Ref && t->size <= 8; };
+    if (fty->base->kind != TypeKind::Void && !word(fty->base)) return nullptr;
+    usize fixed = fty->params.size(), ints = 0;
+    Vec<Expr*> given = args;
+    Vec<Type*> types;
+    for (usize i = 0; i < args.size(); ++i) {
+        if (i >= fixed) given[i] = promote_vararg(decay(given[i]));
+        types.push_back(Types::unqual(i < fixed ? fty->params[i] : given[i]->ty));
+        if (!word(types[i])) return nullptr;
+        if (i < fixed) {
+            if (types[i]->is_ptr()) check_qual_drop(given[i], types[i]);
+            check_implicit_conv(given[i], types[i]);
+            ints += !types[i]->is_float();
+        }
+    }
+    Expr* pre = nullptr;
+    auto once = [&](Expr* e, Type* t) {
+        Var* v = new_temp(t, loc);
+        Expr* set = assign(var_ref(v, loc), cast(e, t));
+        pre = pre ? comma(pre, set) : set;
+        return v;
+    };
+    Var* f = once(fp, Types::unqual(fp->ty));
+    Vec<Var*> vars;
+    for (usize i = 0; i < given.size(); ++i) vars.push_back(once(given[i], types[i]));
+    Vec<Expr*> here, away;
+    Vec<Type*> as;
+    for (usize i = 0; i <= vars.size(); ++i) {
+        if (i == fixed && target_os_macos)
+            for (; ints < 8; ++ints) as.push_back(long_type), away.push_back(int_lit(0, long_type, loc));
+        if (i == vars.size()) break;
+        Expr* v = var_ref(vars[i], loc);
+        here.push_back(var_ref(vars[i], loc));
+        Type* t = types[i];
+        if (i >= fixed && target_os_macos && t->is_float())
+            v = un(ExprKind::Deref, long_type, cast(addr_of(v), ptr(long_type))), t = long_type;
+        else if (i >= fixed && target_os_macos && t->size < 8) v = cast(v, long_type), t = long_type;
+        as.push_back(t), away.push_back(v);
+    }
+    Type* outside = func(fty->base, ThinVec<Type*>(as.begin(), as.end()), false);
+    Expr* far = call_dispatcher(dispatcher_for(outside, false), var_ref(f, loc), std::move(away), loc);
+    Expr* near = call_dispatcher(dispatcher_for(fty, false), var_ref(f, loc), std::move(here), loc);
+    Expr* test = bin(ExprKind::Ge, int_type, cast(cast(var_ref(f, loc), long_type), ulong_type),
+                     int_lit(0x10000, ulong_type, loc));
+    return comma(pre, cond_of({fty->base, test, far, near}, loc));
+}
+
 Expr* Parser::call_through_pointer(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc loc) {
     if (!cxx() && fty->params.empty() && !fty->variadic && !args.empty() && !fty->noproto && !in_runtime())
         fatal(loc, "too many arguments to function");
@@ -1114,6 +1163,8 @@ Expr* Parser::call_through_pointer(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc
     if (args.size() < fty->params.size() || (args.size() > fty->params.size() && !fty->variadic))
         fatal(loc, "too {} arguments to function of type '{}'", args.size() < fty->params.size() ? "few" : "many",
               Types::display(fty));
+    if (fty->variadic && !in_runtime())
+        if (Expr* r = call_variadic_pointer(fp, fty, args, loc)) return r;
     if (fty->variadic && Ftl::host_fp_bridge() && !fty->base->is_aggregate()) {
         Vec<Expr*> a = args;
         Vec<Type*> ats;
