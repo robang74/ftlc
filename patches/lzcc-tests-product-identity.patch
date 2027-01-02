@@ -1,0 +1,207 @@
+diff --git a/tests/bootstrap.sh b/tests/bootstrap.sh
+--- a/tests/bootstrap.sh
++++ b/tests/bootstrap.sh
+@@ -1,16 +1,16 @@
+ #!/usr/bin/env bash
++# Usage: tests/bootstrap.sh <lzcc-source-dir> <seed-lzcc>
++# Builds LZCC for x86-64 Linux into <lzcc-source-dir>/build/; it must build itself to the same bytes.
+-# Usage: tests/bootstrap.sh <ftlc-source-dir> <seed-ftlc>
+-# Builds FTLC for x86-64 Linux into <ftlc-source-dir>/build/; it must build itself to the same bytes.
+ set -euo pipefail
++[ $# -eq 2 ] || { echo "usage: tests/bootstrap.sh <lzcc-source-dir> <seed-lzcc>" >&2; exit 2; }
+-[ $# -eq 2 ] || { echo "usage: tests/bootstrap.sh <ftlc-source-dir> <seed-ftlc>" >&2; exit 2; }
+ source_dir=$(realpath "$1"); seed=$(realpath "$2"); cd "$source_dir"; top=$PWD
+ export FTLC_NOCACHE=1
+ flags="-std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter"
+ rm -rf build/gen build/rtmemo; mkdir -p build/gen build/rtmemo
++"$seed" --driver=ftlc -std=c++23 -O3 src/tools/mkembed.cpp -o build/mkembed; build/mkembed src build/gen
++"$seed" --driver=ftlc -std=c++23 -O3 -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage
+-"$seed" -std=c++23 -O3 src/tools/mkembed.cpp -o build/mkembed; build/mkembed src build/gen
+-"$seed" -std=c++23 -O3 -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage
+ build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
++"$seed" --driver=ftlc $flags -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
+-"$seed" $flags -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
+ n=0
+ for f in src/tools/train/*.c src/tools/train/*.cpp; do for o in -O0 -O3; do
+     n=$((n + 1)); mkdir -p "build/rtmemo/$n"
+@@ -21,5 +21,5 @@
+ build/stage1 $flags "$memo" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
+ build/stage2 $flags "$memo" -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
+ cmp build/stage2 build/stage3
++cp build/stage2 build/lzcc
++echo "built build/lzcc"
+-cp build/stage2 build/ftlc
+-echo "built build/ftlc"
+
+diff --git a/tests/run.sh b/tests/run.sh
+--- a/tests/run.sh
++++ b/tests/run.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
++# Usage: tests/run.sh <lzcc>
+-# Usage: tests/run.sh <ftlc>
+ # tests/ok/*.cpp must compile and exit 0 at -O0 and -O3; so must tests/multi/<case>/*.cpp,
+ # each case one program, with its files in either order. tests/reject/*.cpp must fail to compile, with an error that
+ # contains the text after "// error: " on the first line. CXX=g++ tests/run.sh --check runs the same cases through
+@@ -9,7 +9,7 @@
+ set -u
+ shopt -s nullglob
+ cd "$(dirname "$0")" || exit 2
++[ $# -eq 1 ] || { echo "usage: tests/run.sh <lzcc>|--check" >&2; exit 2; }
+-[ $# -eq 1 ] || { echo "usage: tests/run.sh <ftlc>|--check" >&2; exit 2; }
+ check=0 cc=$1
+ if [ "$1" = --check ]; then check=1 cc=${CXX:-g++}; else cc=$(cd "$OLDPWD" && realpath "$1") || exit 2; fi
+ export FTLC_NOCACHE=1
+
+diff --git a/tests/driver.sh b/tests/driver.sh
+--- a/tests/driver.sh
++++ b/tests/driver.sh
+@@ -1,9 +1,17 @@
+ #!/usr/bin/env bash
++# Usage: tests/driver.sh <lzcc>: tests the FTLC-specific CLI through --driver=ftlc.
+-# Usage: tests/driver.sh <ftlc>: checks of options and warnings, by issue number.
+ set -u
++[ $# -eq 1 ] || { echo "usage: tests/driver.sh <lzcc>" >&2; exit 2; }
++compiler=$(realpath "$1") || exit 2
+-cc=$(realpath "$1") || exit 2
+ here=$(realpath "$(dirname "$0")")
+ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
++mode_driver="$tmp/lzcc-ftlc-mode"
++cat > "$mode_driver" <<EOF
++#!/bin/sh
++exec "$compiler" --driver=ftlc "\$@"
++EOF
++chmod +x "$mode_driver"
++cc="$mode_driver"
+ cd "$tmp" || exit 2
+ exec < /dev/null
+ export FTLC_NOCACHE=1
+
+diff --git a/tests/emit-function.sh b/tests/emit-function.sh
+--- a/tests/emit-function.sh
++++ b/tests/emit-function.sh
+@@ -1,9 +1,17 @@
+ #!/bin/sh
++# Run with an LZCC compiler built for a64-macos on Apple Silicon.
+-# Run with a compiler built for a64-macos on Apple Silicon.
+ set -eu
++[ $# -eq 1 ] || { echo "usage: tests/emit-function.sh <lzcc>" >&2; exit 2; }
++compiler=$(realpath "$1") || exit 2
+-ftlc=$1
+ tmp=$(mktemp -d)
+ trap 'rm -rf "$tmp"' EXIT
++mode_driver="$tmp/lzcc-ftlc-mode"
++cat > "$mode_driver" <<EOF
++#!/bin/sh
++exec "$compiler" --driver=ftlc "\$@"
++EOF
++chmod +x "$mode_driver"
++ftlc="$mode_driver"
+ cat > "$tmp/leaf.cpp" <<'CPP'
+ extern "C" double margin(double price, double cost) {
+     return price > 0 ? (price - cost) * 100 / price : 0;
+@@ -4,0 +1,0 @@
+ 
+diff --git a/tests/regressions/check-extra.sh b/tests/regressions/check-extra.sh
+--- a/tests/regressions/check-extra.sh
++++ b/tests/regressions/check-extra.sh
+@@ -1,10 +1,19 @@
+ #!/bin/sh
++# Run with a native Apple silicon LZCC build. Set LZCC to select another build.
+-# Run with a native Apple silicon FTLC build. Set CXX to select another build.
+ set -eu
++compiler=${LZCC:-${FTLC:-lzcc}}
++compiler=$(command -v "$compiler") || { echo "check-extra: no lzcc compiler; set LZCC" >&2; exit 2; }
++case $compiler in /*) ;; *) compiler=$PWD/$compiler ;; esac
+ cd "$(dirname "$0")"
+-compiler=${CXX:-ftlc}
+ out=$(mktemp -d)
+ trap 'rm -rf "$out"' EXIT
++mode_driver="$out/lzcc-ftlc-mode"
++cat > "$mode_driver" <<EOF
++#!/bin/sh
++exec "$compiler" --driver=ftlc "\$@"
++EOF
++chmod +x "$mode_driver"
++compiler="$mode_driver"
+ export FTLC_NOCACHE=1
+ 
+ for opt in -O0 -O3; do
+@@ -1,9 +1,9 @@
+ #!/usr/bin/env bash
+ # Tests --native-object: calls into C libraries, function pointers both ways, threads, callbacks and Vulkan.
++# Usage: tests/native_object/check.sh [lzcc]   (default: build/lzcc)
+-# Usage: tests/native_object/check.sh [compiler]   (default: build/stage1)
+ # Needs a C compiler. The Vulkan tests need its headers, loader and a 1.3 driver; the last one SDL3, glslc and a display.
+ set -euo pipefail
++compiler=$(realpath "${1:-$(dirname "$0")/../../build/lzcc}")
+-compiler=$(realpath "${1:-$(dirname "$0")/../../build/stage1}")
+ cd "$(dirname "$0")"
+ ulimit -c 0
+ export FTLC_NOCACHE=1
+@@ -11,7 +11,7 @@
+ trap 'rm -rf "$out"' EXIT
+ 
+ has() { [ -e "/usr/include/$1" ]; }
++# Isolate SDK headers from glibc's copies of LZCC's standard headers.
+-# Isolate SDK headers from glibc's copies of FTLC's standard headers.
+ mkdir "$out/include"
+ for sdk in SDL3 vulkan vk_video; do
+     if has "$sdk"; then ln -s "/usr/include/$sdk" "$out/include/$sdk"; fi
+
+diff --git a/tools/live/sunfall/proof/demo.sh b/tools/live/sunfall/proof/demo.sh
+--- a/tools/live/sunfall/proof/demo.sh
++++ b/tools/live/sunfall/proof/demo.sh
+@@ -27,7 +27,7 @@
+ sed 's/update(g);/update(g); connect(g);/;s/draw(g);/draw(g); draw_route(g);/' frame.c >> next.c
+ mv new.h state.h
+ mv next.c frame.c
++wait_line "LZCC v2 choose_$tag"
+-wait_line "FTLC v2 choose_$tag"
+ sleep 4
+ sed 's/ax\*ax/missing*ax/' choose.c > next.c
+ mv next.c choose.c
+@@ -35,7 +35,7 @@
+ sleep 2
+ sed "s/choose_NAME/choose_$tag/g" "$src/hull.c" > next.c
+ mv next.c choose.c
++wait_line "LZCC v3 choose_$tag"
+-wait_line "FTLC v3 choose_$tag"
+ cat session.log
+ echo "Now edit $tmp/choose.c to try your own code. This copy is removed when the window closes."
+ wait "$pid"
+
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,12 +1,12 @@
+ # lzcc tests
+ 
++Regression and feature tests for the LZCC compiler, split from the
+-Regression and feature tests for the lzcc/FTLC compiler, split from the
+ compiler repository. The suite was imported from `fwsGonzo/ftlc` and is run
+ against the compiler under test.
+ 
+ ## Running
+ 
++Pass the LZCC product binary as the argument:
+-Pass the compiler binary as the argument (an `ftlc` or `lzcc` build):
+ 
+ ```sh
+ tests/run.sh /path/to/lzcc
+@@ -15,7 +15,7 @@
+ ```
+ 
+ `tests/run.sh` covers the language, multi-file, issue-regression, and reject
++cases at `-O0` and `-O3`. `tests/driver.sh` checks the underlying FTLC-specific CLI through LZCC's explicit `--driver=ftlc` override, including options, diagnostics,
+-cases at `-O0` and `-O3`. `tests/driver.sh` checks driver options, diagnostics,
+ and object/archive handling. `tests/native_object/check.sh` tests
+ `--native-object` interoperability; its `function_address.sh` regression can
+ also be run standalone against a compiler binary.
+@@ -35,7 +35,7 @@
+   they use `tools/live/`.
+ - `tests/repl.py` — uses `tools/repl/`.
+ - `tests/emit-function.sh` — Apple Silicon `--emit-function` test.
++- `tests/bootstrap.sh <lzcc-source-dir> <seed-lzcc>` — rebuild the compiler
+-- `tests/bootstrap.sh <ftlc-source-dir> <seed-ftlc>` — rebuild the compiler
+   source checkout from a seed compiler before testing.
