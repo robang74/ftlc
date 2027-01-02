@@ -319,7 +319,8 @@ inline bool module_object = false;
 inline bool allow_cross_tu_virtual = false;
 inline constexpr StringView runtime_prefix = "__ftlc_rt_";
 inline bool runtime_c_abi_symbol(StringView name) {
-    return !name.starts_with("__ftl_") && !name.starts_with("__builtin_");
+    return name == "__ftl_libc_exit" || name == "__ftl_libc_pthread_detach"
+        || (!name.starts_with("__ftl_") && !name.starts_with("__builtin_"));
 }
 inline String runtime_symbol_name(StringView name) {
     String r(runtime_prefix);

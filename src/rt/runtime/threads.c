@@ -212,6 +212,9 @@ struct __ftl_thread* __ftl_detached;
 int __ftl_detached_lock;
 struct __ftl_thread* __ftl_thread_create(void* (*fn)(void*), void* arg, long stack, unsigned long* out);
 void* __ftl_thread_join(struct __ftl_thread* t);
+#ifdef __cplusplus
+extern "C"
+#endif
 int __ftl_libc_pthread_detach(unsigned long thread);
 void __ftl_thread_detach(struct __ftl_thread* t) {
   if (t == &__ftl_main_thread) return;
