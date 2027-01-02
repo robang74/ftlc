@@ -516,6 +516,7 @@ jobs:
           VERSION: ${{ steps.identity.outputs.version }}
           SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
           PACKAGE_BASE: ${{ steps.identity.outputs.base }}
+          SOURCE_BRANCH: ${{ steps.identity.outputs.source_branch }}
           BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
           RESTORE_BUILD_CACHE: ${{ inputs.restore_build_cache }}
           PREFLIGHT_OUTCOME: ${{ steps.test-preflight.outcome }}
@@ -618,10 +619,10 @@ jobs:
             cat > artifacts/meta/release-notes.md <<EOF
           ## FTLC/LZCC test-only diagnostics (external compiler baseline)
 
-          - Version: `${VERSION}`
-          - Source branch/ref: `${SOURCE_BRANCH}`
-          - Source HEAD: `$GITHUB_SHA`
-          - Test compiler: `${BOOTSTRAP_COMPILER_SOURCE}`
+          - Version: \`${VERSION}\`
+          - Source branch/ref: \`${SOURCE_BRANCH}\`
+          - Source HEAD: \`$GITHUB_SHA\`
+          - Test compiler: \`${BOOTSTRAP_COMPILER_SOURCE}\`
           - Architecture: `x86_64-linux`
           - Stage 1/2/3 and the devel5 compiler asset were not built in this run.
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
@@ -633,13 +634,13 @@ jobs:
             cat > artifacts/meta/release-notes.md <<EOF
           ## LZCC/FTLC x86_64 Linux test package
 
-          - Version: `${VERSION}`
-          - Source branch/ref: `${SOURCE_BRANCH}`
-          - Source HEAD: `$GITHUB_SHA`
-          - Tested compiler: `${PACKAGE_BASE}`
+          - Version: \`${VERSION}\`
+          - Source branch/ref: \`${SOURCE_BRANCH}\`
+          - Source HEAD: \`$GITHUB_SHA\`
+          - Tested compiler: \`${PACKAGE_BASE}\`
           - Architecture: `x86_64-linux`
-          - Bootstrap compiler: `${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}`
-          - Build cache restored: `${RESTORE_BUILD_CACHE:-true}`
+          - Bootstrap compiler: \`${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}\`
+          - Build cache restored: \`${RESTORE_BUILD_CACHE:-true}\`
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
           - JIT integration: excluded from this run.
@@ -788,6 +789,7 @@ jobs:
           SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
           PACKAGE_BASE: ${{ steps.identity.outputs.base }}
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
+          SOURCE_BRANCH: ${{ steps.identity.outputs.source_branch }}
           PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
           set -euo pipefail
@@ -918,8 +920,8 @@ jobs:
             echo "## tests"
             echo
             echo "- Version: \`${VERSION:-unknown}\`"
-            echo "- Branch/ref: `${SOURCE_BRANCH:-unknown}`"
-            echo "- HEAD: `$GITHUB_SHA` (`${SHORT_SHA:-unknown}`)"
+            echo "- Branch/ref: \`${SOURCE_BRANCH:-unknown}\`"
+            echo "- HEAD: \`$GITHUB_SHA\` (\`${SHORT_SHA:-unknown}\`)"
             echo "- Runner: \`$(uname -m)\` / Ubuntu 24.04"
             if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
               echo "- Compiler stages: not required (downloaded compiler selected)"
