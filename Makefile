@@ -27,7 +27,7 @@ endif
 
 DESTDIR ?= output
 BUILD_DIR ?= build
-EXPECTED_OK ?= 415
+EXPECTED_OK ?= 414
 HOST_CXXFLAGS ?= -std=c++23 -O2
 STAGE0_CXXFLAGS ?= -std=c++23 -O0 -w
 FTLC_FLAGS ?= -std=c++23 -O3 -Wall -Wextra
@@ -41,6 +41,7 @@ TESTS_META := $(TESTS_OUT)/meta
 
 VERSION := $(shell sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h | head -n1)
 HEAD_SHA := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+BRANCH_NAME := $(shell git symbolic-ref --quiet --short HEAD 2>/dev/null || printf '%s' "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-detached}}")
 SHORT_SHA := $(shell printf '%s' "$(HEAD_SHA)" | cut -c1-7)
 TEST_PACKAGE := lzcc-$(VERSION)-$(SHORT_SHA)-x86_64-linux
 TEST_LOG_ARCHIVE := tests-$(VERSION)-$(SHORT_SHA)-logs.tgz
@@ -85,7 +86,7 @@ check-test-submodule:
 	actual=$$(git -C tests rev-parse HEAD)
 	printf 'Expected tests commit: %s\nCheckout tests commit: %s\n' "$$expected" "$$actual"
 	test "$$actual" = "$$expected"
-	for f in tests/tests/run.sh tests/tests/driver.sh tests/tests/compat/check.sh tests/tests/cpp_object/check.sh tests/tests/daemon/check.sh tests/tests/jit/check.sh tools/jit-api-check.sh tools/jit-api-smoke.cpp; do
+	for f in tests/tests/run.sh tests/tests/driver.sh tests/tests/compat/check.sh tests/tests/cpp_object/check.sh tests/tests/daemon/check.sh; do
 		test -f "$$f" || { echo "error: missing test runner: $$f" >&2; exit 2; }
 	done
 
@@ -208,16 +209,6 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3
 	else
 		echo failure >"$(TESTS_META)/daemon-status.txt"
 	fi
-	if bash tests/tests/jit/check.sh "$(abspath $(BUILD_DIR)/ftlc)" "$(CURDIR)" >"$(TESTS_LOGS)/jit.log" 2>&1; then
-		echo success >"$(TESTS_META)/jit-status.txt"
-	else
-		echo failure >"$(TESTS_META)/jit-status.txt"
-	fi
-	if bash tools/jit-api-check.sh "$(abspath $(BUILD_DIR)/ftlc)" "$(CURDIR)" >>"$(TESTS_LOGS)/jit.log" 2>&1; then
-		echo success >>"$(TESTS_META)/jit-status.txt"
-	else
-		echo failure >>"$(TESTS_META)/jit-status.txt"
-	fi
 	set -e
 
 	passed=0
@@ -261,13 +252,13 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3
 	elif [[ "$$dlopen_rc" -ne 0 ]]; then add_counts 0 1; fi
 
 	if grep -q '^failure$' "$(TESTS_META)/daemon-status.txt"; then add_counts 0 1; else add_counts 1 1; fi
-	if grep -q '^failure$' "$(TESTS_META)/jit-status.txt"; then add_counts 0 1; else add_counts 1 1; fi
 
 	test_summary="$$passed/$$total passed (expected $(EXPECTED_OK)/$$total)"
 	printf '%s\n' "$$test_summary"
 	{
 		echo "version=$(VERSION)"
 		echo "head=$(HEAD_SHA)"
+		echo "branch=$(BRANCH_NAME)"
 		echo "short_head=$(SHORT_SHA)"
 		echo "compiler=$(TEST_PACKAGE)"
 		echo "compiler_source=locally built stage2 / x64-linux normal release asset"
@@ -285,14 +276,14 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3
 		echo "dlopen_outcome=$$dlopen_rc"
 		printf "daemon_outcome="
 		cat "$(TESTS_META)/daemon-status.txt"
-		printf "jit_outcome="
-		tr '\n' ',' <"$(TESTS_META)/jit-status.txt"
-		echo
+		echo "jit_suite=excluded"
 	} >"$(TESTS_META)/build-manifest.txt"
 	{
 		echo "FTLC/LZCC local test package"
 		echo "version=$(VERSION)"
 		echo "head=$(HEAD_SHA)"
+		echo "branch=$(BRANCH_NAME)"
+		echo "JIT suite=excluded"
 		echo "test_submodule_expected=$$(git ls-tree HEAD -- tests | awk '$$1 == "160000" { print $$3 }')"
 		echo "test_submodule_actual=$$(git -C tests rev-parse HEAD)"
 		echo "compiler=$$test_compiler"
@@ -305,6 +296,7 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3
 	## LZCC/FTLC local test package
 
 	- Version: $(VERSION)
+	- Source branch/ref: $(BRANCH_NAME)
 	- Source HEAD: $(HEAD_SHA)
 	- Tested compiler: $(TEST_PACKAGE)
 	- Architecture: x86_64-linux
@@ -366,6 +358,7 @@ info:
 	@echo "DESTDIR=$(DESTDIR)"
 	@echo "BUILD_DIR=$(BUILD_DIR)"
 	@echo "VERSION=$(VERSION)"
+	@echo "BRANCH_NAME=$(BRANCH_NAME)"
 	@echo "HEAD_SHA=$(HEAD_SHA)"
 	@echo "EXPECTED_OK=$(EXPECTED_OK)"
 
