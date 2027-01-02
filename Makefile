@@ -306,8 +306,6 @@ $(DESTDIR)/lzcc-x64-linux: $(BUILD_DIR)/stage3 | $(DESTDIR)
 	cp "$(BUILD_DIR)/stage2" "$@"
 	test -s "$@"
 
-.PHONY: x64-linux
-x64-linux: $(DESTDIR)/lzcc-x64-linux
 
 $(DESTDIR)/lzcc-x64-linux-plugins: $(BUILD_DIR)/stage3 $(call release_image_stamp,x64-linux) plugins/ftlc_plugins.inc $(PLUGIN_SOURCES) | $(DESTDIR)
 	cp "$(GEN_DIR)/rtmemo.inc" "$(call release_image_dir,x64-linux)/rtmemo.inc"
@@ -369,6 +367,17 @@ $(DESTDIR)/ftl-ts-x64-windows: $(TS_BUILD_DIR)/bare-x64-windows | $(DESTDIR)
 $(DESTDIR)/ftl-ts-wasm32-wasi.wasm: $(TS_BUILD_DIR)/bare-wasm32-wasi | $(DESTDIR)
 	cp "$(TS_BUILD_DIR)/bare-wasm32-wasi" "$@"
 	test -s "$@"
+
+# Human-friendly target aliases build only one normal release asset.
+# Keep the three filename conventions explicit so each pattern maps directly
+# to the corresponding first-class output-file target.
+WASM_HTARGETS := $(filter wasm32-wasi wasm64-wasi,$(RELEASE_TARGETS))
+WINDOWS_HTARGETS := $(filter x64-windows,$(RELEASE_TARGETS))
+HTARGETS := $(filter-out $(WASM_HTARGETS) $(WINDOWS_HTARGETS),$(RELEASE_TARGETS))
+.PHONY: $(HTARGETS) $(WINDOWS_HTARGETS) $(WASM_HTARGETS)
+$(HTARGETS): %: $(DESTDIR)/lzcc-%
+$(WINDOWS_HTARGETS): %: $(DESTDIR)/lzcc-%.exe
+$(WASM_HTARGETS): %: $(DESTDIR)/ftlc-%.wasm
 
 # Short aliases preserve the release filename as the requested Make target;
 # callers may also request the full path (for example output/lzcc-a64-linux with the default DESTDIR).

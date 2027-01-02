@@ -381,3 +381,9 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Concrete race fixed:** `persistent_worker()` previously called `pthread_create()` before assigning `PersistentWorker::bytes`, while the new thread immediately reads that field to initialise its stack guard. It now stores the requested stack size before creating the thread; the unsynchronised post-start write is removed.
 - **Validation:** source diff is limited to the target alias/comment and worker initialisation order. Static read-back can verify the edits, but the reported signal-11 reproduction and ASan run are still required before attributing the crash to this race or calling the crash resolved.
 
+### 9.9 One-target release aliases (2027-01-02)
+
+- **Make targets:** replaced the one-off `x64-linux` alias with static pattern rules for every normal release target. The `HTARGETS`, Windows, and WASI groups map to their existing output-file targets, including the `.exe` and `.wasm` suffixes.
+- **Build behavior:** requesting one short target builds only its corresponding normal asset and dependency graph; it does not depend on `all` or the full release asset list. Existing filename aliases and output-file recipes are unchanged.
+- **Validation:** tested the exact GNU Make static-pattern syntax against all six target names with `make -n`; each resolved to its intended single output-file target.
+
