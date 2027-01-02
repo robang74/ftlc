@@ -511,7 +511,8 @@ constexpr bool cross_compiler = true;
 #endif
 String program_name() {
     if (!cli_display_name.empty()) return cli_display_name;
-    return cross_compiler ? "ftlc-" + Ftl::target_name() : String("ftlc");
+    const char* prefix = lzcc_cli_mode ? "lzcc" : "ftlc";
+    return cross_compiler ? String(prefix) + "-" + Ftl::target_name() : String(prefix);
 }
 
 constexpr Pair<const char*, const char*> help_topics[] = {
@@ -529,10 +530,10 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "-fsyntax-only\tcheck the program, write nothing\n"
      "-MD, -MMD\talso write make dependencies (.d), as gcc does\n"
      "-MF -MT -MQ -MP\tthe dependency file's name, targets, phony rules\n"
-     "-l<name>, -L<dir>\tlink lib<name>.a, made by ftlc, from <dir>; -lm,\n"
+     "-l<name>, -L<dir>\tlink lib<name>.a, made by lzcc, from <dir>; -lm,\n"
      "\t-lpthread, -lstdc++ need nothing\n"
      "-Wl,<options>\tlinker options: -l, -L and, on Linux, -pie, -no-pie\n"
-     "-static, -s\thave no effect: FTLC's programs are static\n"
+     "-static, -s\thave no effect: LZCC's programs are static\n"
      "-pie\tload the program at a random address (Linux)\n"
      "--cache\treuse the results of unchanged compiles\n"
      "\t(FTLC_CACHE=1: always)\n"
@@ -544,7 +545,7 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "@Native objects (x86-64 Linux)\n"
      "--native-object\twhole-program ELF object for cc -no-pie (requires -o)\n"
      "--external-runtime\tnative object references a separate --runtime-object\n"
-     "--runtime-object\temit the FTLC runtime as a native object (no inputs)\n"
+     "--runtime-object\temit the LZCC runtime as a native object (no inputs)\n"
      "--module-object\tmain-less PIC native module (implies --external-runtime)\n"
      "--allow-cross-tu-virtual\tpermit cross-TU virtual dispatch in C++ object mode\n"
      "-fPIC\temit position-independent code for native/module objects\n"
@@ -633,7 +634,7 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "\tvectorizing) to <file> as JSON\n"},
     {"target", nullptr},
     {"plugins",
-     "--plugins\tlist the plugins built into this ftlc\n"
+     "--plugins\tlist the plugins built into this lzcc\n"
      "--plugin-trace\tprint what each plugin generates\n"
      "--plugin-out=<dir>\twhere plugins write their files\n"
      "\t(default: <output>.out)\n"
@@ -643,13 +644,13 @@ constexpr Pair<const char*, const char*> help_topics[] = {
     {"env",
      "NO_COLOR, FORCE_COLOR\tcolors off, or on through a pipe\n"
      "FTLC_CACHE=1\tuse the cache for every compile\n"
-     "FTLC_CACHE_DIR\tthe cache's directory (default: ~/.cache/ftlc,\n"
+     "FTLC_CACHE_DIR\tthe cache's directory (default: ~/.cache/lzcc,\n"
      "\tor under $XDG_CACHE_HOME)\n"
      "FTLC_CACHE_SIZE\tthe cache's largest size (default: 2G)\n"
      "FTLC_JOBS\tthe default thread count (as -j)\n"
      "FTLC_UNIT_JOBS\thow many sources of -c or -fsyntax-only compile\n"
      "\tat once (Linux; default: 1)\n"
-     "FTLC_RUN_CACHE_MAX\thow many programs 'ftlc run' keeps (default: 256)\n"
+     "FTLC_RUN_CACHE_MAX\thow many programs 'lzcc run' keeps (default: 256)\n"
      "FTLC_DIFF_TIMEOUT\tseconds each --diff-opt run may take\n"
      "SOURCE_DATE_EPOCH\tsets __DATE__ and __TIME__\n"
      "TMPDIR\twhere temporary files go\n"
@@ -684,11 +685,11 @@ String target_topic() {
          "-fhardened\tgcc's hardening: -fstack-protector-strong and\n"
          "\tthe library's checks\n"
          "@Targets\n"
-         "x86-64 Linux\tftlc (stable)\n"
-         "arm64 Linux\tftlc-a64-linux (experimental)\n"
-         "arm64 macOS\tftlc-a64-macos (experimental)\n"
-         "x86-64 Windows\tftlc-x64-windows (experimental)\n"
-         "WebAssembly\tftlc-wasm64-wasi, ftlc-wasm32-wasi (experimental)\n";
+         "x86-64 Linux\tlzcc (stable)\n"
+         "arm64 Linux\tlzcc-a64-linux (experimental)\n"
+         "arm64 macOS\tlzcc-a64-macos (experimental)\n"
+         "x86-64 Windows\tlzcc-x64-windows (experimental)\n"
+         "WebAssembly\tlzcc-wasm64-wasi, lzcc-wasm32-wasi (experimental; FTLC mode fallback)\n";
     return t;
 }
 
@@ -791,7 +792,7 @@ String help_lines(StringView text, bool c) {
                        : Ftl::target_os_unix                      ? "a C and C++ compiler for arm64 Linux (experimental)"
                                                                   : "a C and C++ compiler for WebAssembly (experimental)";
     const char* exe = Ftl::target_os_windows ? "a.exe" : "a.out";
-    out += String(B) + "FTLC is " + what + R + " " + D + "(" + ftlc_public_version + ")" + R + "\n\n";
+    out += String(B) + (lzcc_cli_mode ? "LZCC is " : "FTLC is ") + what + R + " " + D + "(" + ftlc_public_version + ")" + R + "\n\n";
     auto use = [&](const char* first, const char* args, const char* desc) {
         String a = name + " " + args;
         out += String(H) + first + R + a + String(a.size() < 30 ? 30 - a.size() : 2, ' ') + D + desc + R + "\n";
@@ -3145,7 +3146,7 @@ struct ProviderPass {
             for (const Ftl::Plugin::Plugin* p : Ftl::Plugin::all())
                 for (const char* e : p->providers)
                     if (e) list += String(list.empty() ? "" : ", ") + e;
-            if (list.empty()) list = "none: this ftlc is built without plugins; ftlc-plugins has them";
+            if (list.empty()) list = "none: this lzcc is built without plugins; lzcc-plugins has them";
             error(at, "no plugin provides declarations for '" + found + "' (providers: " + list + ")");
             return "";
         }
@@ -4118,7 +4119,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         for (IR::Function* f : mod.funcs)
             if (!f->owned_blocks.empty()) IR::release_body(*f);
     if (exe.memo_on && memo.verify)
-        std::fprintf(stderr, "ftlc: runtime memo: %zu functions verified\n", memo.hits.load());
+        std::fprintf(stderr, "%s: runtime memo: %zu functions verified\n", lzcc_cli_mode ? "lzcc" : "ftlc", memo.hits.load());
     if (facts) IR::Facts::write(opt.facts, mod, opt.opt_level);
     if (inline_notes) report_inline_notes(prog, IR::take_inline_notes());
     for (const IR::Function* f : mod.funcs)
@@ -4426,11 +4427,11 @@ static void on_crash(int sig) {
 }
 static void catch_crashes(const Vec<const char*>& inputs) {
 #if !defined(__SANITIZE_ADDRESS__)
-    String s = "ftlc: internal compiler error (signal ";
+    String s = String(lzcc_cli_mode ? "lzcc" : "ftlc") + ": internal compiler error (signal ";
     crash_at = s.size();
     s += ")";
     for (usize k = 0; k < inputs.size(); ++k) s += (k ? ", " : " while compiling "), s += inputs[k];
-    s += "\nThis is a bug in ftlc/lzcc. Report it: https://github.com/robang74/ftlc/issues\n";
+    s += "\nThis is a bug in lzcc. Report it: https://github.com/robang74/ftlc/issues\n";
     if constexpr (Ftl::host_is_experimental) s += Ftl::experimental_host(false);
     crash_len = min(s.size(), sizeof crash_line);
     std::memcpy(crash_line, s.data(), crash_len);
@@ -4490,11 +4491,19 @@ int main_on_large_stack(int argc, char** argv) {
             a == "--shared-object")
             native_flag = true;
     }
-    bool lzcc_backend = driver_override == 2 || (driver_override == 0 && (invoked_lzcc || in_backend_reentry));
-    Ftl::lzcc_build_mode = lzcc_backend;
-    bool use_lzcc_driver = (driver_override == 2 || (driver_override == 0 && invoked_lzcc)) && !native_flag;
+    bool lzcc_mode_requested = driver_override == 2 || (driver_override == 0 && invoked_lzcc);
+    bool lzcc_backend = lzcc_mode_requested || (driver_override == 0 && in_backend_reentry);
+    bool use_lzcc_driver = lzcc_mode_requested && !native_flag;
     if (in_backend_reentry) use_lzcc_driver = false;
     if (driver_override == 1) use_lzcc_driver = false;
+#if defined(__wasi__)
+    if (lzcc_mode_requested) {
+        std::fprintf(stderr, "Warning: 'lzcc' driver unavailable, fallback to 'ftlc' mode\n");
+        lzcc_backend = false;
+        use_lzcc_driver = false;
+    }
+#endif
+    Ftl::lzcc_build_mode = lzcc_backend;
     if (use_lzcc_driver) return lzcc_driver(argc, argv);
     if (argc >= 2 && std::strcmp(argv[1], "help") == 0) help(argc > 2 ? argv[2] : nullptr);
     if (argc >= 2 && std::strcmp(argv[1], "run") == 0) return Run::main(argc, argv, 2, false);
@@ -4884,9 +4893,9 @@ int compile_main(Options& opt) {
 
 #if defined(__FTLC__) && defined(__x86_64__) && defined(__linux__)
 #if defined(__AVX2__) && defined(__BMI2__)
-#define FTL_GATE_HEAD "ftlc: this build needs a CPU with AVX2 and BMI2 (Intel Haswell, 2013, or newer); missing:"
+#define FTL_GATE_HEAD "lzcc: this build needs a CPU with AVX2 and BMI2 (Intel Haswell, 2013, or newer); missing:"
 #else
-#define FTL_GATE_HEAD "ftlc: this build needs a newer CPU; missing:"
+#define FTL_GATE_HEAD "lzcc: this build needs a newer CPU; missing:"
 #endif
 #define FTL_CPUID(leaf, a, b, c, d) __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(leaf), "c"(sub))
 __attribute__((target("arch=x86-64"), noinline)) static void gate_say(const char* s, long n) {
