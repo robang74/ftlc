@@ -870,7 +870,7 @@ jobs:
               if (( attempt >= 4 )); then
                 return "$rc"
               fi
-              echo "::warning::GitHub CLI operation failed (attempt $attempt/4, exit $rc); retrying in ${delay}s."
+              echo "::warning::GitHub CLI operation failed (attempt $attempt/4, exit $rc); retrying in ${delay}s." >&2
               sleep "$delay"
               delay=$((delay * 2))
               attempt=$((attempt + 1))
@@ -946,6 +946,24 @@ jobs:
           if [[ "$release_exists" == true ]]; then
             echo "Refreshing existing release for $RELEASE_TAG (draft=$RELEASE_IS_DRAFT)."
             gh_retry gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+
+            # This workflow owns the release asset set. Remove obsolete assets
+            # left by an earlier run so the tag reflects this run exactly.
+            declare -A desired_asset_names=()
+            for asset_path in "${assets[@]}"; do
+              desired_asset_names["$(basename "$asset_path")"]=1
+            done
+            asset_names_file=$(mktemp)
+            gh_retry gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > "$asset_names_file"
+            while IFS= read -r existing_asset; do
+              [[ -n "$existing_asset" ]] || continue
+              if [[ -z "${desired_asset_names[$existing_asset]+present}" ]]; then
+                echo "Removing obsolete release asset: $existing_asset"
+                gh_retry gh release delete-asset "$RELEASE_TAG" "$existing_asset" --yes
+              fi
+            done < "$asset_names_file"
+            rm -f "$asset_names_file"
+
             if [[ "$PUBLISH_RELEASE" == true ]]; then
               gh_retry gh release edit "$RELEASE_TAG" \
                 --draft=false --prerelease --latest=false \
