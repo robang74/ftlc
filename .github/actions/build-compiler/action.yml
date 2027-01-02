@@ -200,8 +200,9 @@ runs:
           fi
           for target in "${targets[@]}"; do
             case "$target" in
-              # __wasi__ builds compile without lzcc_driver; keep the standalone FTLC name.
-              wasm32-wasi|wasm64-wasi) prefix=ftlc ;;
+              # WASI builds use the FTLC compiler frontend when the LZCC driver is unavailable.
+              # They still ship under the public LZCC product filename.
+              wasm32-wasi|wasm64-wasi) prefix=lzcc ;;
               *) prefix=lzcc ;;
             esac
             case "$target" in
