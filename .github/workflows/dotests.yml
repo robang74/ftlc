@@ -195,10 +195,10 @@ jobs:
           exec > >(tee -a artifacts/logs/bootstrap-compiler.log) 2>&1
           asset_name="${REQUESTED_COMPILER_URL##*/}"
           # The asset name is metadata only. Validate the downloaded file itself:
-          # x86-64 ELF plus a working compiler --version response below.
-          mkdir -p seed
-          # Use the downloaded compiler only as the test executable; this mode skips the source build.
-          candidate=./ftlc
+          # x86-64 ELF plus a working compiler --version response below. It will
+          # bootstrap stage 0; the compiler produced from this source is tested.
+          mkdir -p bootstrap
+          candidate=./bootstrap/ftlc
           rm -f "$candidate"
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
             --proto '=https' --proto-redir '=https' --tlsv1.2 "$REQUESTED_COMPILER_URL" -o "$candidate"
@@ -208,8 +208,8 @@ jobs:
           readelf -h "$candidate" > artifacts/logs/bootstrap-elf-header.txt
           cat artifacts/logs/bootstrap-elf-header.txt
           grep -Eq 'Machine:.*Advanced Micro Devices X86-64' artifacts/logs/bootstrap-elf-header.txt
-          # Do not compile a probe here: the front-end defects are the subject
-          # of this test run. Validate the downloaded executable itself instead.
+          # The strict Makefile bootstrap step will verify that this compiler
+          # can compile the current source into stage 0.
           if ! version_output=$(timeout 15s "$candidate" --version 2>&1); then
             echo "::error::Downloaded bootstrap compiler could not execute '--version'."
             printf '%s\n' "$version_output"
@@ -221,24 +221,23 @@ jobs:
           fi
           printf '%s\n' "$version_output"
           {
-            echo "CC=$PWD/ftlc"
-            echo "BOOTSTRAP_COMPILER_PATH=$PWD/ftlc"
+            echo "BOOTSTRAP_COMPILER_PATH=$PWD/bootstrap/ftlc"
             echo "BOOTSTRAP_COMPILER_SOURCE=$REQUESTED_COMPILER_URL"
-            echo "TEST_COMPILER=$PWD/ftlc"
           } >> "$GITHUB_ENV"
           {
             echo "url=$REQUESTED_COMPILER_URL"
             echo "asset=$asset_name"
+            echo "path=$PWD/bootstrap/ftlc"
           } >> "$GITHUB_OUTPUT"
-          printf 'Selected bootstrap compiler: %s\n' "$REQUESTED_COMPILER_URL"
-          printf 'CC=%s\n' "$PWD/ftlc"
+          printf 'Selected stage-0 bootstrap compiler: %s\n' "$REQUESTED_COMPILER_URL"
 
       - name: Build compiler and selected x64 test asset (shared with release workflow)
         id: compiler-build
-        if: ${{ inputs.bootstrap_compiler_url == '' }}
+        if: ${{ inputs.bootstrap_compiler_url == '' || steps.external-bootstrap.outcome == 'success' }}
         uses: ./.github/actions/build-compiler
         with:
-          seed_compiler: seed/ftlc
+          seed_compiler: ${{ steps.external-bootstrap.outputs.path || 'seed/ftlc' }}
+          require_seed_compiler: ${{ inputs.bootstrap_compiler_url != '' }}
           flags: ${{ env.FLAGS }}
           warn_flags: ${{ env.WARN_FLAGS }}
           asset_targets: x64-linux
@@ -271,7 +270,7 @@ jobs:
 
       - name: Language, issue, multi-file and reject tests
         id: test-language
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.compiler-build.outputs.asset_build_outcome == 'success' }}
         continue-on-error: true
         shell: bash
         env:
@@ -283,7 +282,7 @@ jobs:
 
       - name: GCC-compatible driver tests
         id: test-driver
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.compiler-build.outputs.asset_build_outcome == 'success' }}
         continue-on-error: true
         shell: bash
         env:
@@ -295,7 +294,7 @@ jobs:
 
       - name: C ABI and compatibility tests
         id: test-compat
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.compiler-build.outputs.asset_build_outcome == 'success' }}
         continue-on-error: true
         shell: bash
         env:
@@ -307,7 +306,7 @@ jobs:
 
       - name: C++ multi-translation-unit object tests
         id: test-cpp-object
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.compiler-build.outputs.asset_build_outcome == 'success' }}
         continue-on-error: true
         shell: bash
         env:
@@ -319,7 +318,7 @@ jobs:
 
       - name: glibc dynamic-loading tests
         id: test-dlopen
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.compiler-build.outputs.asset_build_outcome == 'success' }}
         continue-on-error: true
         shell: bash
         env:
@@ -360,7 +359,7 @@ jobs:
 
       - name: Daemon bounded-memory tests
         id: test-daemon
-        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.compiler-build.outputs.asset_build_outcome == 'success' }}
         continue-on-error: true
         shell: bash
         env:
@@ -541,11 +540,7 @@ jobs:
           # The test workflow does not request plugin or cross-target binaries.
           compiler_ready=false
           tested_binary_source=not-available
-          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-            # External bootstrap selections are test-only. Never publish them as
-            # an LZCC binary for this source HEAD.
-            tested_binary_source="external compiler used for test-only baseline; no compiler was built from this source"
-          elif [[ -x "$TEST_COMPILER" && -x build/stage2 && -x build/stage3 ]] &&
+          if [[ -x "$TEST_COMPILER" && -x build/stage2 && -x build/stage3 ]] &&
               cmp -s "$TEST_COMPILER" build/stage2 && cmp -s build/stage2 build/stage3; then
             cp "$TEST_COMPILER" "artifacts/packages/${PACKAGE_BASE}"
             chmod +x "artifacts/packages/${PACKAGE_BASE}"
@@ -576,14 +571,10 @@ jobs:
             echo "restore_build_cache=${RESTORE_BUILD_CACHE:-true}"
             echo "test_submodule_expected=$(git ls-tree HEAD -- tests 2>/dev/null | awk '$1 == "160000" {print $3}' || true)"
             echo "test_submodule_actual=$(git -C tests rev-parse HEAD 2>/dev/null || true)"
-            if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-              echo "self_build_stages=not-required (external compiler selected for tests)"
-            else
-              echo "stage1=$STAGE1_OUTCOME"
-              echo "stage2=$STAGE2_OUTCOME"
-              echo "stage3=$STAGE3_OUTCOME"
-              echo "asset_build=$ASSET_BUILD_OUTCOME"
-            fi
+            echo "stage1=$STAGE1_OUTCOME"
+            echo "stage2=$STAGE2_OUTCOME"
+            echo "stage3=$STAGE3_OUTCOME"
+            echo "asset_build=$ASSET_BUILD_OUTCOME"
             echo "Stage 1/2/3 outcomes: $STAGE_SUMMARY"
             echo "Release asset build: $ASSET_BUILD_OUTCOME"
             echo "tests suite: $PASSED_TESTS/$TOTAL_TESTS passed (expected $EXPECTED_OK/$TOTAL_TESTS)"
@@ -592,13 +583,9 @@ jobs:
           } > artifacts/meta/build-manifest.txt
           {
             echo "Preflight: ${PREFLIGHT_OUTCOME:-unknown} (ready=${PREFLIGHT_READY:-unset})"
-            if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-              echo "Compiler stages: not required for downloaded-compiler test run"
-            else
-              echo "Stage 1: ${STAGE1_OUTCOME:-unknown}"
-              echo "Stage 2: ${STAGE2_OUTCOME:-unknown}"
-              echo "Stage 3: ${STAGE3_OUTCOME:-unknown}"
-            fi
+            echo "Stage 1: ${STAGE1_OUTCOME:-unknown}"
+            echo "Stage 2: ${STAGE2_OUTCOME:-unknown}"
+            echo "Stage 3: ${STAGE3_OUTCOME:-unknown}"
             echo "Stage 1/2/3 outcomes: ${STAGE_SUMMARY:-not-run}"
             echo "Release asset build: ${ASSET_BUILD_OUTCOME:-not-run}"
             echo "tests suite: ${PASSED_TESTS:-0}/${TOTAL_TESTS:-0} passed (expected ${EXPECTED_OK:-NA}/${TOTAL_TESTS:-0})"
@@ -615,42 +602,25 @@ jobs:
             echo "Daemon: ${DAEMON_OUTCOME:-not-run}"
             echo "Compiler package ready: $compiler_ready"
           } | tee artifacts/meta/test-status.txt
-          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-            cat > artifacts/meta/release-notes.md <<EOF
-          ## FTLC/LZCC test-only diagnostics (external compiler baseline)
-
-          - Version: \`${VERSION}\`
-          - Source branch/ref: \`${SOURCE_BRANCH}\`
-          - Source HEAD: \`$GITHUB_SHA\`
-          - Test compiler: \`${BOOTSTRAP_COMPILER_SOURCE}\`
-          - Architecture: \`x86_64-linux\`
-          - Stage 1/2/3 and the devel5 compiler asset were not built in this run.
-          - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
-
-          This run tests an external compiler against the pinned suite. It does
-          not produce or validate an LZCC binary from this source HEAD.
-          EOF
-          else
-            cat > artifacts/meta/release-notes.md <<EOF
+          cat > artifacts/meta/release-notes.md <<EOF
           ## LZCC/FTLC x86_64 Linux test package
 
-          - Version: \`${VERSION}\`
-          - Source branch/ref: \`${SOURCE_BRANCH}\`
-          - Source HEAD: \`$GITHUB_SHA\`
-          - Tested compiler: \`${PACKAGE_BASE}\`
-          - Architecture: \`x86_64-linux\`
-          - Bootstrap compiler: \`${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}\`
-          - Build cache restored: \`${RESTORE_BUILD_CACHE:-true}\`
+          - Version: `${VERSION}`
+          - Source branch/ref: `${SOURCE_BRANCH}`
+          - Source HEAD: `$GITHUB_SHA`
+          - Tested compiler: `${PACKAGE_BASE}`
+          - Architecture: `x86_64-linux`
+          - Bootstrap compiler: `${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}`
+          - Build cache restored: `${RESTORE_BUILD_CACHE:-true}`
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
           - JIT integration: excluded from this run.
 
-          The asset bytes are those produced by the selected x64-linux release
-          build. Language tests invoke a copy named ftlc to select FTLC mode;
-          compatibility tests invoke the same bytes through an lzcc symlink to
-          select the GCC-compatible LZCC driver.
+          The tested asset is built from this source HEAD using the selected
+          bootstrap compiler. Language tests invoke a copy named ftlc to select
+          FTLC mode; compatibility tests invoke the same bytes through an lzcc
+          symlink to select the GCC-compatible driver.
           EOF
-          fi
           # Always package logs/status, even when the compiler build or tests fail.
           tar -czf "artifacts/packages/tests-${VERSION}-${SHORT_SHA}-logs.tgz" -C artifacts logs meta
           (
@@ -710,31 +680,23 @@ jobs:
             echo "::error::Test preflight did not complete successfully (outcome=$PREFLIGHT_OUTCOME)."
             failed=1
           fi
-          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-            if [[ "$BOOTSTRAP_OUTCOME" != success ]]; then
-              echo "::error::The requested downloaded compiler did not pass bootstrap validation (outcome=$BOOTSTRAP_OUTCOME)."
-              failed=1
-            else
-              echo "External compiler selected: stage 1/2/3 build outcomes are diagnostic only."
-            fi
-          else
-            for item in \
-              "Stage 1|$STAGE1_OUTCOME" \
-              "Stage 2|$STAGE2_OUTCOME" \
-              "Stage 3|$BUILD_OUTCOME"
-            do
-              IFS='|' read -r name outcome <<< "$item"
-              if [[ "$outcome" != success ]]; then
-                echo "::error::$name did not complete successfully (outcome=$outcome)."
-                failed=1
-              fi
-            done
-          fi
-
-          if [[ -z "$BOOTSTRAP_COMPILER_URL" && "$ASSET_BUILD_OUTCOME" != success ]]; then
-            echo "::error::Release asset build did not complete successfully (outcome=$ASSET_BUILD_OUTCOME)."
+          if [[ -n "$BOOTSTRAP_COMPILER_URL" && "$BOOTSTRAP_OUTCOME" != success ]]; then
+            echo "::error::The requested downloaded bootstrap compiler did not pass validation (outcome=$BOOTSTRAP_OUTCOME)."
             failed=1
           fi
+
+          for item in \
+            "Stage 1|$STAGE1_OUTCOME" \
+            "Stage 2|$STAGE2_OUTCOME" \
+            "Stage 3|$BUILD_OUTCOME" \
+            "Release asset|$ASSET_BUILD_OUTCOME"
+          do
+            IFS='|' read -r name outcome <<< "$item"
+            if [[ "$outcome" != success ]]; then
+              echo "::error::$name build did not complete successfully (outcome=$outcome)."
+              failed=1
+            fi
+          done
 
           if [[ ! "$PASSED_TESTS" =~ ^[0-9]+$ || ! "$TOTAL_TESTS" =~ ^[0-9]+$ ]]; then
             echo "::error::Test counters are missing or invalid (passed=$PASSED_TESTS total=$TOTAL_TESTS expected=$EXPECTED_OK)."
@@ -801,8 +763,7 @@ jobs:
 
           # Reconcile only the standalone compiler built from this source HEAD.
           # An external test baseline must never be published as this LZCC build.
-          if [[ -z "$BOOTSTRAP_COMPILER_URL" && -x "$TEST_COMPILER" &&
-                -x build/stage2 && -x build/stage3 &&
+          if [[ -x "$TEST_COMPILER" && -x build/stage2 && -x build/stage3 &&
                 ! -s "artifacts/packages/$PACKAGE_BASE" ]] &&
              cmp -s "$TEST_COMPILER" build/stage2 && cmp -s build/stage2 build/stage3; then
             cp "$TEST_COMPILER" "artifacts/packages/$PACKAGE_BASE"
