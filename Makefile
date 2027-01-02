@@ -252,7 +252,7 @@ $(BUILD_DIR)/stage3: $(BUILD_DIR)/stage2 $(FTLC_SOURCES)
 # owns the dependency graph and the aggregate release manifest.
 define RELEASE_CROSS_RULE
 $(BUILD_DIR)/release/cross-$(1): $(BUILD_DIR)/stage3 $(BUILD_DIR)/mkembed $(FTLC_SOURCES) tools/build-release.sh | $(BUILD_DIR)/release
-	WARN_FLAGS="$(WARN_FLAGS)" tools/build-release.sh --build-dir "$(BUILD_DIR)" --cross-only --append --no-manifest \
+	FTLC_FLAGS="$(FTLC_FLAGS)" WARN_FLAGS="$(WARN_FLAGS)" tools/build-release.sh --build-dir "$(BUILD_DIR)" --cross-only --append --no-manifest \
 		--stage2 "$(abspath $(BUILD_DIR)/stage2)" --mkembed "$(abspath $(BUILD_DIR)/mkembed)" \
 		--out "$(abspath $(DESTDIR))" --targets "$(1)" --variants normal
 	test -x "$$@"
@@ -265,7 +265,7 @@ $(DESTDIR)/$(call release_asset_name,$(1),$(2)): $(BUILD_DIR)/stage3 $(BUILD_DIR
 	if [[ "$(1)" == x64-linux && "$(2)" == normal ]]; then
 		cp "$(BUILD_DIR)/stage2" "$$@"
 	else
-		WARN_FLAGS="$(WARN_FLAGS)" tools/build-release.sh --build-dir "$(BUILD_DIR)" --append --no-manifest $(if $(filter x64-linux,$(1)),,--reuse-cross) \
+		FTLC_FLAGS="$(FTLC_FLAGS)" WARN_FLAGS="$(WARN_FLAGS)" tools/build-release.sh --build-dir "$(BUILD_DIR)" --append --no-manifest $(if $(filter x64-linux,$(1)),,--reuse-cross) \
 			--stage2 "$(abspath $(BUILD_DIR)/stage2)" --mkembed "$(abspath $(BUILD_DIR)/mkembed)" \
 			--out "$(abspath $(DESTDIR))" --targets "$(1)" --variants "$(2)"
 	fi
