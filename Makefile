@@ -15,6 +15,7 @@
 #
 #   make tests    Build x64-linux/normal and run/package the CI test suites.
 #   make release  Build the complete release target/variant matrix.
+#   make asan CXX=g++|clang++  Build an ASan-instrumented lzcc for compiler debugging.
 #   make all      Run tests first, then append only the missing release assets.
 #
 .DEFAULT_GOAL := all
@@ -37,6 +38,9 @@ FTLC_FLAGS ?= -std=c++23 -O3 -Wall -Wextra
 WARN_FLAGS ?= -Wno-unused-parameter -Wno-padding -Wno-unused-function -Wno-unused-field
 
 GEN_DIR := $(BUILD_DIR)/gen
+ASAN_BUILD_DIR ?= $(BUILD_DIR)/asan
+ASAN_GEN_DIR := $(ASAN_BUILD_DIR)/gen
+ASAN_CXXFLAGS ?= -std=$(HOST_CXX_STD) -O1 -g -fsanitize=address -fno-omit-frame-pointer -fno-optimize-sibling-calls
 RTMEMO_DIR := $(BUILD_DIR)/rtmemo
 TESTS_OUT := $(DESTDIR)/tests
 TESTS_LOGS := $(TESTS_OUT)/logs
@@ -69,7 +73,7 @@ TRAIN_SOURCES := $(wildcard src/tools/train/*.c src/tools/train/*.cpp)
 export FTLC_CACHE := 0
 export FTLC_BUILD_TRACE := 0
 
-.PHONY: all tests release check-toolchain check-test-submodule info clean distclean
+.PHONY: all tests release asan check-toolchain check-asan-toolchain check-test-submodule info clean distclean
 
 check-toolchain:
 	@if ! command -v "$(firstword $(CXX))" >/dev/null 2>&1 && [[ ! -x "$(firstword $(CXX))" ]]; then
@@ -89,6 +93,12 @@ check-toolchain:
 	echo "CXX: $(CXX)"
 	echo "CXX family: $(CXX_FAMILY)"
 	echo "CXX version: $(CXX_BANNER)"
+
+check-asan-toolchain: check-toolchain
+	@if [[ "$(CXX_FAMILY)" != gcc && "$(CXX_FAMILY)" != clang ]]; then
+		echo "error: 'make asan' requires GCC or Clang; invoke it with CXX=g++ or CXX=clang++." >&2
+		exit 2
+	fi
 
 check-test-submodule:
 	@set -euo pipefail
@@ -110,6 +120,38 @@ $(BUILD_DIR):
 
 $(BUILD_DIR)/mkembed: src/tools/mkembed.cpp src/tools/embed.h | $(BUILD_DIR)
 	$(CXX) $(HOST_CXXFLAGS) $(HOST_WARN_FLAGS) $< -o "$@"
+
+# Keep ASan host tools and generated files separate from the normal build.
+# In particular, this prevents a previous CXX=lzcc build from being reused.
+$(ASAN_BUILD_DIR):
+	mkdir -p "$@"
+
+$(ASAN_BUILD_DIR)/mkembed: src/tools/mkembed.cpp src/tools/embed.h | $(ASAN_BUILD_DIR)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_WARN_FLAGS) $< -o "$@"
+
+$(ASAN_BUILD_DIR)/generated.stamp: $(ASAN_BUILD_DIR)/mkembed $(FTLC_SOURCES)
+	mkdir -p "$(ASAN_GEN_DIR)"
+	"$(ASAN_BUILD_DIR)/mkembed" src "$(ASAN_GEN_DIR)"
+	test -s "$(ASAN_GEN_DIR)/runtime_embed.cpp"
+	test -s "$(ASAN_GEN_DIR)/ftlc_src_digest.h"
+	touch "$@"
+
+$(ASAN_BUILD_DIR)/mkimage: src/tools/mkimage.cpp src/tools/embed.h $(ASAN_BUILD_DIR)/generated.stamp
+	$(CXX) -std=$(HOST_CXX_STD) -O1 $(HOST_WARN_FLAGS) -Isrc -I"$(ASAN_GEN_DIR)" $< -o "$@"
+
+$(ASAN_BUILD_DIR)/host-tools.stamp: $(ASAN_BUILD_DIR)/mkimage
+	"$(ASAN_BUILD_DIR)/mkimage" "$(ASAN_GEN_DIR)/libimage.bin" "$(ASAN_GEN_DIR)/libimage_embed.cpp"
+	test -s "$(ASAN_GEN_DIR)/libimage.bin"
+	test -s "$(ASAN_GEN_DIR)/libimage_embed.cpp"
+	test -s "$(ASAN_GEN_DIR)/libimage_embed_literal.inc"
+	touch "$@"
+
+$(ASAN_BUILD_DIR)/lzcc: $(ASAN_BUILD_DIR)/host-tools.stamp $(FTLC_SOURCES)
+	$(CXX) $(ASAN_CXXFLAGS) $(HOST_WARN_FLAGS) -Isrc -I"$(ASAN_GEN_DIR)" src/unity.cpp -o "$@"
+
+asan: check-asan-toolchain $(ASAN_BUILD_DIR)/lzcc
+	echo "ASan-instrumented LZCC: $(abspath $(ASAN_BUILD_DIR)/lzcc)"
+	echo "Run it with: ASAN_OPTIONS=abort_on_error=1:halt_on_error=1:detect_leaks=0 $(ASAN_BUILD_DIR)/lzcc ..."
 
 $(BUILD_DIR)/generated.stamp: $(BUILD_DIR)/mkembed $(FTLC_SOURCES)
 	mkdir -p "$(GEN_DIR)"
