@@ -456,3 +456,21 @@ A recursive Git-tree comparison of the captured branch heads found:
   4. **Language tests:** isolate the three named cases and compare expected diagnostics/behavior with the pinned test revision; do not infer that the static-assert failure is an implementation regression without reading the case and runner.
 - **Validation state:** stage 1/2/3 and release asset build success are reported by the maintainer's workflow output. The suite failures above are also maintainer-reported. No local reproduction or post-failure fix has been performed in this checkpoint. The JIT-specific log contents were not included in the supplied excerpt and remain required for diagnosis.
 - **Sequencing:** continue the selective alignment audit, but prioritize the concrete failing integration boundaries now that a full compiler build is green. No new JIT feature scope is authorized; focus on completing and validating the existing JIT integration.
+
+
+### 8.18 JIT Shared-Library Build ICE — Exact Reproduction Boundary (2027-01-02)
+
+- **Workflow:** [dotests run 53221818046](https://github.com/robang74/ftlc/actions/runs/53221818046), source HEAD `9379fabd4c5e5d6d7bf39fcd141e6bcac85ec943`; diagnostic artifact `lzcc-0.5.10-9379fab-x86_64-linux-diagnostics`.
+- **Actual JIT diagnostic:** `jit: FAIL could not build liblzcc.so`; `ftlc: internal compiler error (signal 11) while compiling src/unity.cpp`. The JIT expression test does not reach host compilation, library loading, in-memory compilation, raw-function emission, lookup, or execution.
+- **Exact failing command** from the pinned `tests/jit/check.sh`:
+  ```sh
+  FTLC_JOBS=4 lzcc --allow-cross-tu-virtual -std=c++23 -O2 \
+    -fPIC -shared -DLZCC_LIBRARY -Isrc -Ibuild/gen \
+    src/unity.cpp -o "$out/liblzcc.so"
+  ```
+  Here `lzcc` is a symlink to the tested compiler, and `FTLC_NOCACHE=1` is set. The test script redirects compiler output to a temporary `build-lib.log`, prints its final 40 lines on failure, and deletes that temporary directory on exit. The retained artifact therefore has no compiler backtrace or finer-grained failing pass.
+- **Important cross-check:** the same workflow reports signal-11 ICEs in other integration cases: `c_api_lib.c` in the C ABI suite and `one.cpp` in the C++ object suite. These are separate inputs and test paths. This makes a shared compiler failure mode more plausible than a defect specific to the JIT loader, but the common root cause is not yet established.
+- **Execution order:** the workflow JIT step runs `tests/tests/jit/check.sh` before `tools/jit-api-check.sh` under `set -e`; the first failure aborts the step, so the native-module API smoke check was not reached. Both scripts independently attempt to build the same `src/unity.cpp` shared library with the same core flags and `FTLC_JOBS=4`.
+- **Interpretation:** classify this as a compiler ICE in the `-fPIC -shared -DLZCC_LIBRARY` compilation path (with cross-TU virtuals enabled and four jobs), not as a JIT runtime failure. The passing stage 1/2/3 executable builds do not cover this combination: they build `src/unity.cpp` as a static executable, with different optimization/driver flags.
+- **Next diagnostic step:** reproduce the shared-library command with `FTLC_JOBS=1` and `FTLC_JOBS=4`, retaining the temporary build log and any core/backtrace; then vary one axis at a time (`-fPIC`, `-shared`, `-DLZCC_LIBRARY`, `--allow-cross-tu-virtual`, `-O2`). Do not change JIT loader/API code until the compiler crash is localized.
+- **Validation state:** the release metadata, pinned test script, workflow job log, and diagnostic artifact were inspected. No local reproduction, stack trace, root cause, or implementation fix is available yet. The earlier §8.17 statement that the JIT-specific diagnostic was still missing is superseded by this checkpoint.
