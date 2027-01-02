@@ -593,7 +593,8 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
         f->c_runtime = runtime_c_pos(pos_);
         f->param_cv = pcv;
         f->extern_c = cxx() && user_extern_c_ && !in_runtime() && !cur_class_;
-        if (unit_langs_ && !in_runtime() && !cur_ns_ && c_linkage()) f->c_linkage = cxx() ? 2 : 1;
+        if (f->c_runtime) f->c_linkage = 1;
+        else if (unit_langs_ && !in_runtime() && !cur_ns_ && c_linkage()) f->c_linkage = cxx() ? 2 : 1;
         prog_.funcs.push_back(f);
         set_defaults(f, params);
         if (tu_main_lines_) in_runtime() ? note_fn_place(name, loc) : (tu_funcs_.insert(f), note_fn_view(f, name, loc, true));
