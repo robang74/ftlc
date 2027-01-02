@@ -1,7 +1,7 @@
 # LZCC-on-FTLC Integration Guide (Condensed)
 
 **Repo:** `robang74/ftlc` | **Goal:** Maintain LZCC as a low-divergence fork on top of upstream FTLC releases.
-**Active Integration Branch:** `devel5` (the only writable integration line for this work; `devel3`, `devel2`, and earlier branches are historical lineage and reference material).
+**Current Active Integration Branch:** `devel6` (the sole writable integration line for the current phase). `devel5` is a protected comparison/reference branch; `lzcc` and `master` remain read-only.
 
 ---
 
@@ -35,9 +35,11 @@ Do not confuse native C object compatibility with full C++ ABI compatibility:
 ## 2. Human Decisions (Keep As-Is)
 
 1. `master` remains the upstream reference and points to FTLC v0.5.10; earlier release tags remain available.
-2. `master`, `lzcc`, and every integration branch other than `devel5` are read-only for this work. Do not attempt writes to them.
-3. `devel5` is the sole authorized writable target. Re-fetch its head before each write; use ordinary fast-forward commits and no force-pushes.
+2. `master`, `lzcc`, `devel5`, and all other non-target branches are read-only for the current phase. Do not attempt writes to them.
+3. `devel6` is the sole authorized writable target. Re-fetch its head before each write; use ordinary fast-forward commits and no force-pushes.
 4. The maintainer has an offline backup, but that is a recovery measure, not permission to modify other branches or bypass normal Git safeguards.
+
+The earlier `devel5`-only instructions in §8.5 and historical checkpoints are superseded for the current phase by §8.33 below.
 
 ### Update n.1
 
@@ -605,3 +607,64 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Reported release failure:** the run for HEAD `1bfffe3` verified the compiler-package and log-archive checksums, then the release operation returned HTTP 500 from the GitHub release API (`/releases/507238383`). The supplied excerpt does not establish which individual `gh` subcommand received the 500; the workflow now retries transient failures and checks for a release after an ambiguous create failure.
 - **GitHub API failure handling:** a release lookup now treats only HTTP 404 / “not found” as absence. Other lookup failures, including transient 5xx responses, are retried and then fail safely rather than falling through to duplicate release creation. Asset uploads and release edits also receive bounded retries. If a release-create request fails ambiguously, the workflow rechecks the tag before deciding whether creation failed.
 - **Validation state:** workflow and log source changes are committed; no new Actions run has yet validated release replacement or the Ubuntu 24.04 bridge behaviour. The bridge investigation remains deferred.
+
+
+### 8.33 Current devel6 Baseline — Direct devel5 Tip Comparison and Alignment Plan (2027-01-02)
+
+- **Writable target:** `devel6`, captured head `0cc30bd7999b7df3d0c9046529d44555df144397`.
+- **Read-only comparison target:** protected `devel5`, captured head `7fe47165d534ea09daf06e59e8d80e53f148d2ff`.
+- **Original-author comparison reference:** protected `lzcc`, captured head `c5f181753ad42b670ab813a347c944a52bd80bcf`.
+- **Common ancestor of devel6/devel5:** `1fc8f42aa91c62effdc19a5054b732eba857b2e7`. GitHub reports the branches as diverged (44 commits ahead on devel5 and 29 ahead on devel6 relative to this base); these ancestry counts are not a measure of unique feature work.
+- **Direct recursive blob inventory at the captured tips:** 620 blob paths on each branch, no branch-exclusive blob paths, and 31 paths with different blob contents. The differing paths are concentrated in build/workflow/docs, API/JIT, frontend, driver/runtime forwarding and Linux native-object support. The tree inventory does not imply that any complete file should be replaced.
+- **Comparison method:** dispositions below are based on direct current-tip file-content inspection, not on treating the merge-base comparison patch as a complete semantic diff.
+
+#### 8.33.1 Confirmed correctness changes missing from devel6
+
+1. **Parallel-lowering arena ownership — import the narrow hunk from original-author-alignment commit `8c967e697a2a2f419461e578f0482ced370d7755`.**
+   - File: `src/ir/lower.cpp`.
+   - In the losing parallel-lowering path, devel6 currently calls `std::destroy_at(irf)`; devel5 calls `arena().destroy(irf)`.
+   - The target's `Arena::destroy(T*)` implementation is present. It performs the destructor call and removes the allocation's registered arena destructor, unlike a bare `std::destroy_at`. Retain the `arena().destroy(irf)` behavior to avoid a later second destruction during arena teardown.
+   - **Do not import** the separate `report_undefined_vars` condition from the same file: that change is coupled to devel5's AArch64 native-object support and `target_native_object`, which are not part of this backport.
+
+2. **Preprocessor snapshot and vector-bound corrections — import only the two missing hunks from the same `8c967e697a` change.**
+   - File: `src/front/preprocess.cpp`.
+   - Bound the source range of the `m.lx.strings` copy at `m.strings_at`, matching the destination vector resized to that snapshot, rather than copying through the full source vector's `end()`.
+   - Take `lines_from` and `strings_at` after `largest_first(...)` has calculated the work order, as in devel5, rather than before that ordering operation.
+   - **Already present and must remain unchanged:** devel6 has both `!library_mode` guards around retaining the per-worker `Worker` object and moving `UnitOut` storage into the arena. Do not reapply or replace these guards.
+
+3. **Using-declaration overload lookup — import the small predicate extension from commit `5a59182417b952236684b12c5a9f24e7cd3ad12d`.**
+   - File: `src/front/sema_overload.cpp`.
+   - The additional namespace check considers candidates in the namespace of the original using-declaration when it differs from both the effective target namespace and the introduced namespace.
+   - This is the change associated with the reported unnamed-namespace/using-declaration overload case.
+
+4. **Incomplete `is_base_of` base argument — import the small completion guard from the same `5a59182417` commit.**
+   - File: `src/front/sema_templates.cpp`.
+   - Do not eagerly complete the first template argument for `is_base_of` and `is_base_of_v`; the base type is permitted to be incomplete.
+   - This targets the reported `issues/10a.cpp` behavior.
+
+#### 8.33.2 Confirmed already present in devel6 — do not duplicate
+
+- Library-mode preprocessing arena ownership guards in `src/front/preprocess.cpp`.
+- Function-address constant classification via `Expr::is_fn_addr()` and `Expr::folded_var()`, with the parser/decltype lookup adaptations in `src/front/ast.h`, `src/front/parse_decls.cpp`, and `src/front/parser_impl.h`.
+- Parenthesized `decltype(auto)` reference recovery through `folded_var()` in `src/front/sema_classes.cpp`.
+- Variable-template folded-reference recovery in `src/front/sema_classes.cpp`.
+- The earlier devel5 commit's bounded worker-string copy and `arena().destroy(irf)` were not both fully present: the former and latter are specifically listed as missing in §8.33.1; the library-mode guards are already present.
+
+#### 8.33.3 Differences deliberately held for separate dependency-complete audits
+
+- **Foreign/variadic function-pointer and loaded-library dispatch:** the devel5 changes in `src/front/sema_funcptr.cpp` and `src/front/parser_impl.h` add `loads_libraries()`, typed foreign-call helpers, variadic-pointer dispatch and callback argument adaptation. These must be audited together with generated `__ftl_by_address` wrappers, runtime helpers, ABI classification and the glibc bridge. Do not transplant this large frontend delta as an isolated patch.
+- **glibc bridge and dynamic-loading state:** devel5 changes `Ftl::dynamic_loading` from `l.dlopen && !Ftl::glibc_bridge` to `l.dlopen`. The current devel6 Ubuntu 24.04 report concerns `__ftl_glibc_bridge_entry` and the wider bridge/core interaction. The log's §8.32 deferral remains in force: first define the full bridge/core file group and its data flow, then decide on changes. No fallback or mode toggle is imported in this checkpoint.
+- **Runtime forwarding:** changes across `assets/profiles/libc.forward`, `src/support/common.h`, `src/rt/runtime/stdio_out.c`, `src/rt/runtime/threads.c`, `src/driver/main.cpp`, and `src/driver/lzcc.cpp` form one forwarding chain. Do not import selected pieces without confirming symbol naming, C linkage, profile propagation through per-source builds, runtime-object builds, existing-object links, and shared-runtime cache invalidation.
+- **AArch64 native-object output:** `src/targets.h`, `src/os/linux/elf.cpp`, `src/os/linux/native.h`, `src/arch/a64/codegen.cpp`, `src/driver/main.cpp`, and the native-object portion of `src/ir/lower.cpp` are a coordinated feature set. Hold for a dedicated relocation/linker/target validation pass.
+- **Compiler-library ABI v3, raw-function emission and JIT:** devel5 adds substantial request/API, memory-source, x64 raw-function and JIT loader/test changes. Devel6 deliberately retains the v2 API and its JIT-excluded validation scope; `src/api/jit.cpp` is present but remains unlinked. Preserve the v2 API contract and existing devel6 test floor until a dependency-complete API/JIT plan and binary ABI tests are agreed and implemented.
+- **Build/workflow/release and documentation differences:** retain the current devel6 Makefile, simplified O3 build pipeline, non-JIT test wiring and release packaging. The devel5 workflow and Makefile changes must not be copied wholesale.
+- **Low-priority runtime difference:** `src/rt/runtime/posix.c` uses an architecture-specific literal for case 75 in devel6 and `PTHREAD_STACK_MIN` in devel5. Record for portability review; do not include in the first correctness changeset without checking the target headers and expected values.
+
+#### 8.33.4 Execution order and validation boundary
+
+1. Apply the four focused correctness backports in §8.33.1, preserving all unrelated devel6 behavior and the library-mode guards.
+2. Record each resulting devel6 commit SHA and exact file/hunk disposition here. Re-fetch devel6 before each write; use fast-forward-only commits; never modify devel5 or lzcc.
+3. After these small backports, review the glibc/foreign-function-pointer/runtime-forwarding group as one separate unit, starting with bridge entry registration, code generation/root retention, typed wrapper generation and runtime symbol resolution.
+4. Review AArch64 native-object support and the v3/JIT/API feature set separately, with focused target-specific and ABI tests before any adoption.
+5. Validation for this checkpoint is **remote source/tree inspection only**. No local build, compiler bootstrap, runtime test, ABI test or GitHub Actions run has been executed for these proposed backports. The earlier devel6 non-JIT result recorded in §8.29 is a baseline at its own historical head and is not validation of the changes below.
+
