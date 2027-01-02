@@ -32,6 +32,7 @@ endif
 
 DESTDIR ?= output
 BUILD_DIR ?= build
+BOOTSTRAP_COMPILER ?= seed/ftlc
 EXPECTED_OK ?= 414
 HOST_CXXFLAGS ?= -std=$(HOST_CXX_STD) -O2
 STAGE0_CXXFLAGS ?= -std=$(HOST_CXX_STD) -O0 -w
@@ -193,7 +194,13 @@ $(BUILD_DIR)/host-tools.stamp: $(BUILD_DIR)/mkimage
 	touch "$@"
 
 $(BUILD_DIR)/stage0: $(BUILD_DIR)/host-tools.stamp $(FTLC_SOURCES)
-	$(CXX) $(STAGE0_CXXFLAGS) $(HOST_WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
+	if [[ -x "$(BOOTSTRAP_COMPILER)" ]] && "$(BOOTSTRAP_COMPILER)" $(FTLC_FLAGS) $(WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"; then
+		echo "Stage 0 built by bootstrap compiler: $(BOOTSTRAP_COMPILER)"
+	else
+		rm -f "$@"
+		echo "Bootstrap compiler unavailable or unable to build the current source; falling back to $(CXX)."
+		$(CXX) $(STAGE0_CXXFLAGS) $(HOST_WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
+	fi
 
 $(BUILD_DIR)/stage1: $(BUILD_DIR)/stage0 $(FTLC_SOURCES)
 	"$(BUILD_DIR)/stage0" $(FTLC_FLAGS) $(WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
@@ -488,6 +495,7 @@ info:
 	@echo "CXX version=$(CXX_BANNER)"
 	@echo "DESTDIR=$(DESTDIR)"
 	@echo "BUILD_DIR=$(BUILD_DIR)"
+	@echo "BOOTSTRAP_COMPILER=$(BOOTSTRAP_COMPILER)"
 	@echo "VERSION=$(VERSION)"
 	@echo "BRANCH_NAME=$(BRANCH_NAME)"
 	@echo "HEAD_SHA=$(HEAD_SHA)"
