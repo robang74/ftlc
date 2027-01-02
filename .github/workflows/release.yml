@@ -114,6 +114,15 @@ jobs:
           path: seed
           key: ftlc-${{ env.VERSION }}
           restore-keys: ftlc-
+      - name: Install QEMU user emulator for ARM64 FTL TS
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v qemu-aarch64-static >/dev/null 2>&1 && ! command -v qemu-aarch64 >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q qemu-user-static || sudo apt-get install -y -q qemu-user
+          fi
+
       - name: Build compiler and full release asset set (shared with tests workflow)
         id: compiler-build
         uses: ./.github/actions/build-compiler
@@ -163,6 +172,7 @@ jobs:
               "" \
               "- lzcc-<target> / lzcc-<target>-plugins: GCC/Clang-compatible lzcc driver and plugin-enabled variant." \
               "- ftlc-wasm32-wasi*.wasm / ftlc-wasm64-wasi*.wasm: WASI-hosted compilers." \
+              "- ftl-ts-<target>: separate TypeScript compiler built by this release's FTLC compiler." \
               "- Copy or rename a desktop lzcc-<target> binary to ftlc to select the standalone ftlc personality." \
               "- checksums.txt contains the SHA-256 of every uploaded binary.")
             gh release create "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt LICENSES/LGPL-3.0-or-later.txt LICENSES/GPL-3.0-or-later.txt \
