@@ -291,7 +291,9 @@ The checkpoints below document the earlier integration work. They are not, by th
   - **Actual fix (`4c8581c0`, `src/front/sema_overload.cpp`):** Set `f->c_linkage = 1` whenever `f->c_runtime` is true, so C-runtime declarations keep C linkage when parsed in C++ native-object builds.
 - **Validation state:** Source-level inspection only; no local build, Clang 15 run, `make clean tests CXX=lzcc` retry, or post-change CI run has verified these latest commits[cite: 1].
 
-### 8.39 Build/test pipeline reconciliation with upstream FTLC and original-author `lzcc` (2027-01-02)
+## 9. Phase 4 — Build/Test and Release Hardening (2027-01-02)
+
+### 9.1 Build/test pipeline reconciliation with upstream FTLC and original-author `lzcc` (2027-01-02)
 
 - **Branch comparison:** `lzcc` remains a read-only comparison branch and has no Makefile, `ts/` tree, `tests` submodule, `dotests` workflow, or shared `.github/actions/build-compiler` action. Its release workflow is self-contained. These build/test additions belong to the FTLC-side integration and should be retained, but their responsibilities need consolidation.
 - **Current build duplication:** `devel6` has compiler stage rules in `Makefile`, a second stage pipeline in `.github/actions/build-compiler/action.yml`, and the target/variant build matrix in `tools/build-release.sh`. The Makefile exposes mostly aggregate targets; release artefacts do not yet have individual filename targets. `all` currently invokes `tests` and then appends release binaries, mixing build, test, packaging, and release concerns.
@@ -305,7 +307,7 @@ The checkpoints below document the earlier integration work. They are not, by th
   5. Verify target naming and dependencies against upstream `master`'s TS release recipe and the existing release asset manifest; then run dry-run/static checks, the Makefile test target, and the full release workflow.
 - **Review boundary:** this section records the intended plan before implementation. No files outside `devel6` are to be changed; keep each coherent change as a normal fast-forward commit.
 
-### 8.40 Build/test pipeline implementation — Makefile as the single build graph (2027-01-02)
+### 9.2 Build/test pipeline implementation — Makefile as the single build graph (2027-01-02)
 
 - **Build graph consolidated:** the compiler release recipes now live in `Makefile`: per-platform embedded-image generation, one cross compiler per non-native platform, then each normal/plugin binary as a separate output file. The normal and plugin outputs reuse the same platform cross compiler and generated image. The Makefile generates `plugins/ftlc_plugins.inc` when absent, matching the include list used by `plugins/build.sh`.
 - **Single-file targets:** every compiler release filename is a Make target, with short filename aliases and directory-qualified targets. The five independent TS release outputs are also individual targets: `ftl-ts-x64-linux`, `ftl-ts-a64-linux`, `ftl-ts-a64-macos`, `ftl-ts-x64-windows`, and `ftl-ts-wasm32-wasi.wasm`. The Makefile derives target defines, architecture-specific hosted flags, prefixes and extensions centrally.
