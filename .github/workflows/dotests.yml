@@ -524,7 +524,7 @@ jobs:
           PACKAGE_BASE: ${{ steps.identity.outputs.base }}
           SOURCE_BRANCH: ${{ steps.identity.outputs.source_branch }}
           BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
-          RESTORE_BUILD_CACHE: ${{ inputs.restore_build_cache }}
+          RESTORE_BUILD_CACHE: ${{ steps.build-cache.outputs.cache-hit == 'true' }}
           PREFLIGHT_OUTCOME: ${{ steps.test-preflight.outcome }}
           PREFLIGHT_READY: ${{ steps.test-preflight.outputs.ready }}
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
@@ -572,8 +572,8 @@ jobs:
             echo "tested_binary=$TEST_COMPILER"
             echo "binary_source=$tested_binary_source"
             echo "bootstrap_compiler_url=${BOOTSTRAP_COMPILER_URL:-not-provided}"
-            echo "bootstrap_compiler_source=${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
-            echo "bootstrap_compiler_validation=explicit URL: download+ELF-x86_64+--version; selected directly as Make CXX"
+            echo "make_cxx=${BOOTSTRAP_COMPILER_SOURCE:-g++-14}"
+            echo "external_compiler_validation=explicit URL: download+ELF-x86_64+--version; selected directly as Make CXX"
             echo "bootstrap_compiler_path=${BOOTSTRAP_COMPILER_PATH:-seed/ftlc}"
             echo "restore_build_cache=${RESTORE_BUILD_CACHE:-true}"
             echo "test_submodule_expected=$(git ls-tree HEAD -- tests 2>/dev/null | awk '$1 == "160000" {print $3}' || true)"
@@ -597,10 +597,10 @@ jobs:
             echo "Release asset build: ${ASSET_BUILD_OUTCOME:-not-run}"
             echo "tests suite: ${PASSED_TESTS:-0}/${TOTAL_TESTS:-0} passed (expected ${EXPECTED_OK:-NA}/${TOTAL_TESTS:-0})"
             echo "JIT: excluded"
-            echo "Bootstrap compiler: ${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}"
-            echo "Bootstrap compiler path: ${BOOTSTRAP_COMPILER_PATH:-seed/ftlc}"
-            echo "Build cache restore: ${RESTORE_BUILD_CACHE:-true}"
-            echo "Bootstrap validation: download + x86-64 ELF + --version; no checksum"
+            echo "Make CXX: ${BOOTSTRAP_COMPILER_SOURCE:-g++-14}"
+            echo "External compiler path: ${BOOTSTRAP_COMPILER_PATH:-not-provided}"
+            echo "Build cache restored: ${RESTORE_BUILD_CACHE:-false}"
+            echo "External compiler validation: download + x86-64 ELF + --version; no checksum"
             echo "Language/issue/multi-file/reject: ${LANGUAGE_OUTCOME:-not-run}"
             echo "Driver: ${DRIVER_OUTCOME:-not-run}"
             echo "C ABI/compatibility: ${COMPAT_OUTCOME:-not-run}"
@@ -768,6 +768,8 @@ jobs:
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
           SOURCE_BRANCH: ${{ steps.identity.outputs.source_branch }}
           PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          RESTORE_BUILD_CACHE: ${{ steps.build-cache.outputs.cache-hit == 'true' }}
+          EXTERNAL_CXX_COMPILER: ${{ steps.external-bootstrap.outputs.url || 'g++-14' }}
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs artifacts/meta artifacts/packages
@@ -828,12 +830,32 @@ jobs:
             {
               echo "## LZCC/FTLC tests upload"
               echo
-              echo "- Version: \`${VERSION}\`"
-              echo "- Source HEAD: \`${GITHUB_SHA}\`"
-              echo "- Architecture: \`x86_64-linux\`"
+              echo "- Version: ${VERSION}"
+              echo "- Source branch/ref: ${SOURCE_BRANCH}"
+              echo "- Source HEAD: $GITHUB_SHA"
+              echo "- Tested compiler: ${PACKAGE_BASE}"
+              echo "- Architecture: x86_64-linux"
+              echo "- Make CXX: ${EXTERNAL_CXX_COMPILER}"
+              echo "- Build cache restored: ${RESTORE_BUILD_CACHE}"
               echo "- Build and test logs are attached."
             } > "$notes_file"
           fi
+
+          # Validate the body that will actually be uploaded. The release step
+          # runs with always() so it must reject an incomplete assembler output.
+          for required_line in \
+            "- Version: $VERSION" \
+            "- Source branch/ref: $SOURCE_BRANCH" \
+            "- Source HEAD: $GITHUB_SHA" \
+            "- Tested compiler: $PACKAGE_BASE" \
+            "- Architecture: x86_64-linux" \
+            "- Make CXX: $EXTERNAL_CXX_COMPILER"
+          do
+            if ! grep -Fqx -- "$required_line" "$notes_file"; then
+              echo "::error::Refusing to publish incomplete release notes; missing: $required_line"
+              exit 1
+            fi
+          done
 
           # A failed release lookup is not necessarily a missing release:
           # GitHub can return transient 5xx responses. Only HTTP 404 means absent.
