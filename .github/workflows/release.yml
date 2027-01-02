@@ -32,6 +32,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      source_branch: ${{ steps.version.outputs.source_branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,7 +42,9 @@ jobs:
         id: version
         env:
           TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          SOURCE_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
+          source_branch="${SOURCE_BRANCH:-unknown}"
           version="$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)"
           test -n "$version"
           tag="${TAG:-v$version}"
@@ -51,6 +54,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "source_branch=$source_branch" >> "$GITHUB_OUTPUT"
       - name: Ensure release tag exists
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,7 +92,9 @@ jobs:
         id: version
         env:
           TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          SOURCE_BRANCH: ${{ needs.check.outputs.source_branch }}
         run: |
+          source_branch="${SOURCE_BRANCH:-unknown}"
           version="$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)"
           test -n "$version"
           tag="${TAG:-v$version}"
@@ -98,6 +104,7 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "SOURCE_BRANCH=$source_branch" >> "$GITHUB_ENV"
       - name: Seed (the previous release's compiler)
         id: seed
         # Push/tag releases always restore; manual dispatch can opt out.
@@ -123,7 +130,9 @@ jobs:
         env:
           SELF_SECONDS: ${{ steps.compiler-build.outputs.self_seconds }}
           RESTORE_BUILD_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.restore_build_cache }}
+          SOURCE_BRANCH: ${{ needs.check.outputs.source_branch }}
         run: |
+          echo "Source branch/ref: $SOURCE_BRANCH" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           echo "Seed cache restoration: $RESTORE_BUILD_CACHE" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
       # A leftover draft of this version is deleted first; a published release is never touched. A version with a
@@ -132,6 +141,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SOURCE_BRANCH: ${{ needs.check.outputs.source_branch }}
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/* LICENSE LICENSES/apache-2.0.txt LICENSES/LGPL-3.0-or-later.txt LICENSES/GPL-3.0-or-later.txt --clobber
@@ -147,6 +157,7 @@ jobs:
             fi
             notes=$(printf '%s\n' \
               "lzcc $VERSION" \
+              "Source branch/ref: $SOURCE_BRANCH" \
               "" \
               "Precompiled binaries for x64-linux, a64-linux, a64-macos, x64-windows, wasm32-wasi and wasm64-wasi." \
               "" \
