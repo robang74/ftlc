@@ -237,7 +237,7 @@ jobs:
         uses: ./.github/actions/build-compiler
         with:
           seed_compiler: ${{ steps.external-bootstrap.outputs.path || 'seed/ftlc' }}
-          require_seed_compiler: ${{ inputs.bootstrap_compiler_url != '' }}
+          require_seed_compiler: ${{ inputs.bootstrap_compiler_url != '' && '1' || '0' }}
           flags: ${{ env.FLAGS }}
           warn_flags: ${{ env.WARN_FLAGS }}
           asset_targets: x64-linux
