@@ -364,3 +364,11 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Scope:** only `.github/workflows/dotests.yml` and this phase log changed. No Makefile, compiler source, or test source was modified.
 - **Validation:** GitHub read-back confirms the release-note field matches its guard, the release step remains independent of suite outcomes, suite failures use a non-blocking diagnostic result, no ASan invocation is present, and the broken-pipe pipeline is gone. A new `dotests` run is still required for runtime confirmation of release delivery.
 - **Implementation:** workflow fix `ceda37a` (`ci: preserve diagnostic release delivery`).
+
+
+### 9.7 ARM64 FTL TS QEMU recipe escaping (2027-01-02)
+
+- **Run 53312896604 diagnosis:** the ARM64 TS compiler itself cross-compiled. The final library-embedding recipe failed because GNU Make consumed `$q` in the shell references `"$qemu"`, leaving `"emu"` for Bash to execute.
+- **Focused fix:** escape the two shell-variable references as `"$$qemu"` in the non-native TS embedding recipe. The existing `qemu=$$(command -v ...)` assignment was already correctly escaped.
+- **Scope:** only the two missing dollar escapes in the ARM64 Linux TS recipe; no cross-compiler, QEMU installation, workflow, or other target changes.
+- **Validation:** the Makefile was read back from GitHub with both escaped references present. A Make dry-run of the recipe is used to verify expansion; runtime QEMU embedding still requires a new release run.

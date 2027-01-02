@@ -351,8 +351,8 @@ $(DESTDIR)/ftl-ts-x64-linux: $(TS_BUILD_DIR)/bare-x64-linux $(TS_BUILD_DIR)/layo
 
 $(DESTDIR)/ftl-ts-a64-linux: $(TS_BUILD_DIR)/bare-a64-linux | $(DESTDIR)
 	qemu=$$(command -v qemu-aarch64-static || command -v qemu-aarch64 || true)
-	test -n "$qemu" || { echo "error: install qemu-user-static or qemu-user to embed ARM64 TS libraries" >&2; exit 2; }
-	"$qemu" "$(abspath $(TS_BUILD_DIR)/bare-a64-linux)" --embed-libs "$(abspath $@)"
+	test -n "$$qemu" || { echo "error: install qemu-user-static or qemu-user to embed ARM64 TS libraries" >&2; exit 2; }
+	"$$qemu" "$(abspath $(TS_BUILD_DIR)/bare-a64-linux)" --embed-libs "$(abspath $@)"
 	test -s "$@"
 
 $(DESTDIR)/ftl-ts-a64-macos: $(TS_BUILD_DIR)/bare-a64-macos | $(DESTDIR)
