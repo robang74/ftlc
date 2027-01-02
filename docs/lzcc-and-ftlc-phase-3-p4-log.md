@@ -595,3 +595,12 @@ A recursive Git-tree comparison of the captured branch heads found:
 
 - The unquoted release-notes heredocs also contained literal Markdown inline code around `x86_64-linux`; this was another unintended shell command substitution and explains the blank Architecture field. Escaped the backticks in both release-notes templates.
 - This completes escaping of every interpolated or literal Markdown-code field in the release-notes heredocs. No new Actions run has yet validated the rendered output.
+
+
+
+### 8.32 Deferred glibc Bridge Investigation and Idempotent Test-Release Refresh (2027-01-02)
+
+- **Deferred Ubuntu 24.04 bridge issue:** a Makefile test run reports a problem involving `__ftl_glibc_bridge_entry`. The user reports that the original LZCC 0.5.10 does not reproduce it on Ubuntu 24.04. This is not yet attributed to that symbol alone: the suspected scope is the broader glibc bridge and possibly related internal core code. Investigation is deliberately deferred. Before changing code, identify the complete group of bridge/core files involved and agree on the inspection and modification scope.
+- **Test-release overwrite policy:** the test workflow now refreshes assets with `gh release upload --clobber` and updates the title/notes for an existing version/HEAD tag even when `publish_release=false`. That setting controls publication of a new draft and does not prevent refreshing an existing release; for an existing release, its draft/public visibility is preserved unless `publish_release=true` explicitly requests publication.
+- **GitHub API failure handling:** a release lookup now treats only HTTP 404 / “not found” as absence. Other lookup failures, including transient 5xx responses, are retried and then fail safely rather than falling through to duplicate release creation. Asset uploads and release edits also receive bounded retries. If a release-create request fails ambiguously, the workflow rechecks the tag before deciding whether creation failed.
+- **Validation state:** workflow and log source changes are committed; no new Actions run has yet validated release replacement or the Ubuntu 24.04 bridge behaviour. The bridge investigation remains deferred.
