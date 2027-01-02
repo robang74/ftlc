@@ -276,7 +276,9 @@ static constexpr StringView lzcc_default_libc_profile =
     "pthread_create=pthread_create\n"
     "pthread_join=pthread_join\n"
     "pthread_detach=pthread_detach\n"
-    "pthread_exit=pthread_exit\n";
+    "pthread_exit=pthread_exit\n"
+    "__ftl_libc_exit=exit\n"
+    "__ftl_libc_pthread_detach=pthread_detach\n";
 
 bool ftlc_read_forward_profile(const String& spec, Vec<Pair<String, String>>& out, String& err) {
     String path = ftlc_profile_path(spec);
@@ -4163,7 +4165,12 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                         (f->ty->base->kind != TypeKind::Void && !scalar(f->ty->base))
                         || !std::ranges::all_of(f->ty->params, scalar))
                         error(f->loc, "native import '{}' needs a C signature using scalars, data pointers or C structs", u.irf->name);
-                    mod.host_imports[u.irf].second = interner().name(f->name);
+                    String host_name(interner().name(f->name));
+                    if (f->runtime) {
+                        auto forward = Ftl::runtime_forward_symbols.find(host_name);
+                        if (forward != Ftl::runtime_forward_symbols.end()) host_name = forward->second;
+                    }
+                    mod.host_imports[u.irf].second = std::move(host_name);
                 } else {
                     mod.host_imports[u.irf].second = String(interner().name(f->link_name));
                 }
