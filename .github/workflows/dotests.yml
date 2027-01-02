@@ -537,8 +537,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs artifacts/packages artifacts/meta
-          # Package exactly the compiler asset produced by build-release.sh.
-          # The test workflow requests only x64-linux/normal, not plugin or cross assets.
+          # Package only the x64-linux/normal asset built from this source HEAD.
+          # The test workflow does not request plugin or cross-target binaries.
           compiler_ready=false
           tested_binary_source=not-available
           if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
@@ -802,7 +802,9 @@ jobs:
           # Reconcile only the standalone compiler built from this source HEAD.
           # An external test baseline must never be published as this LZCC build.
           if [[ -z "$BOOTSTRAP_COMPILER_URL" && -x "$TEST_COMPILER" &&
-                ! -s "artifacts/packages/$PACKAGE_BASE" ]]; then
+                -x build/stage2 && -x build/stage3 &&
+                ! -s "artifacts/packages/$PACKAGE_BASE" ]] &&
+             cmp -s "$TEST_COMPILER" build/stage2 && cmp -s build/stage2 build/stage3; then
             cp "$TEST_COMPILER" "artifacts/packages/$PACKAGE_BASE"
             chmod +x "artifacts/packages/$PACKAGE_BASE"
           fi
