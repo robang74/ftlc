@@ -2340,7 +2340,7 @@ void code_flags(const Options& opt) {
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
     Ftl::glibc_bridge = l.dlopen && Ftl::target_has_glibc_bridge;
-    Ftl::dynamic_loading = l.dlopen && !Ftl::glibc_bridge;
+    Ftl::dynamic_loading = l.dlopen;
     Ftl::fast_math = {l.finite_math, l.associative_math, l.reciprocal_math, l.signed_zeros,
                       l.no_math_errno, l.no_trapping_math, l.fp_contract};
 }
