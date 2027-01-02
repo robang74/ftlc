@@ -353,7 +353,7 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
     bool paren_ref = vds.decltype_auto && is(Tok::LParen) && toks_[closer(pos_) + 1].kind == Tok::Semi;
     if (cxx() && ((ref_decl && !deduced) || paren_ref) && !any_dep && !is(Tok::LBrace)) {
         Expr* init = assignment();
-        if (paren_ref && init->kind == ExprKind::Int && init->var) init = var_ref(init->var, loc);
+        if (paren_ref) if (Var* iv = init->folded_var()) init = var_ref(iv, loc);
         if (init->is_lvalue() && !has_effects(init) && !(paren_ref && (init->xvalue || comma_last(init)->xvalue))) {
             pop_scope();
             restore(st);
