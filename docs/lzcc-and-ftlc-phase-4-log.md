@@ -435,3 +435,22 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Test split:** the general language/issue suite and LZCC compatibility, C++ object, dynamic-loading, and daemon suites should run against the actual `lzcc` executable. The existing `tests/driver.sh` specifically exercises FTLC-only command-line entry points such as `run` and `--facts`; keep that suite on the same product binary through an explicit `--driver=ftlc` launcher, rather than copying the binary to an `ftlc` filename and accidentally testing a different default personality.
 - **Planned files:** Makefile; `.github/actions/build-compiler/action.yml`; `.github/workflows/dotests.yml`; `.github/workflows/release.yml`; `tools/build-release.sh` (WASM-prefix rationale); and `tools/jit-api-check.sh` (LZCC product invocation wording).
 - **Expected end state:** native release outputs and their checksums remain `lzcc-<target>`; the dotests package is the exact `lzcc-x64-linux` product binary; bootstrap artifacts are cached as `seed/lzcc`; tests do not copy the product binary under the `ftlc` name; WASI assets remain `ftlc-wasm32-wasi.wasm` and `ftlc-wasm64-wasi.wasm`.
+
+
+### 9.14 LZCC product identity changes committed (2027-01-02)
+
+- **Maintainer confirmation:** the maintainer confirmed the executable-name/backend re-entry fix from `9.12` resolved the signal-11 failure on the affected real-hardware machine.
+- **Makefile / local build:**
+  - The default bootstrap executable and stage-2 cache copy are now `seed/lzcc`.
+  - The native x64 test binary is materialized as `build/lzcc` from `lzcc-x64-linux`, and the test package copies that exact LZCC product binary.
+  - Product-facing language, compatibility, C++ object, dynamic-loading, and daemon suites use the LZCC executable identity.
+  - The FTLC-only `tests/driver.sh` cases exercise `run` and other FTLC CLI behavior. They now use a small `build/ftlc-driver` launcher that invokes the same LZCC binary with explicit `--driver=ftlc`; there is no misleading second compiler copy renamed to `ftlc`.
+- **GitHub Actions:**
+  - The shared build action identifies itself as the LZCC build action and defaults to `seed/lzcc`.
+  - `dotests.yml` builds/tests/packages `build/lzcc`, explicitly checks its `lzcc` version banner, and uses the FTLC override launcher only for FTLC-specific driver tests.
+  - The dotests cache prefix was changed to `lzcc-tests-` so a cache containing only the old `seed/ftlc` filename cannot be restored as the new LZCC seed.
+  - `release.yml` now restores/saves the `lzcc-` cache namespace and materializes `seed/lzcc`.
+- **Scripts:** `tools/build-release.sh` documents the WASI prefix exception; `tools/jit-api-check.sh` now documents `lzcc` as its compiler argument.
+- **WASM decision, checked against source:** `main.cpp` excludes `driver/lzcc.cpp` under `__wasi__` and supplies an unavailable-driver stub instead. Consequently, WASI compiler assets deliberately remain `ftlc-wasm32-wasi*.wasm` and `ftlc-wasm64-wasi*.wasm`; native release targets use `lzcc-` names. The Makefile, shared build action, release script and release notes retain this distinction.
+- **Static verification:** the pushed versions of the Makefile, both workflows, shared build action, release script, JIT API script, and WASI dispatch source were read back from `devel6`. The Makefile test recipe was checked for correct shell-variable escaping, including its daemon-test invocation. Remaining `ftlc` references in product build/test files are intentional: WASI artifact names, FTLC-specific `--driver=ftlc` test invocation, and descriptive text.
+- **Runtime status:** GitHub Actions was not dispatched from this editing session. The source and workflow changes are committed and statically checked, but the updated `dotests` and release workflows still need their next normal execution to verify end-to-end build, tests, cache restore/save, and asset publication.
