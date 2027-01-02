@@ -623,7 +623,7 @@ jobs:
           - Source branch/ref: \`${SOURCE_BRANCH}\`
           - Source HEAD: \`$GITHUB_SHA\`
           - Test compiler: \`${BOOTSTRAP_COMPILER_SOURCE}\`
-          - Architecture: `x86_64-linux`
+          - Architecture: \`x86_64-linux\`
           - Stage 1/2/3 and the devel5 compiler asset were not built in this run.
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
 
@@ -638,7 +638,7 @@ jobs:
           - Source branch/ref: \`${SOURCE_BRANCH}\`
           - Source HEAD: \`$GITHUB_SHA\`
           - Tested compiler: \`${PACKAGE_BASE}\`
-          - Architecture: `x86_64-linux`
+          - Architecture: \`x86_64-linux\`
           - Bootstrap compiler: \`${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}\`
           - Build cache restored: \`${RESTORE_BUILD_CACHE:-true}\`
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
