@@ -1623,7 +1623,7 @@ Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc, const Var* 
             Expr* a = var_node(p, p->ty, loc);
             if (Type* t = Types::unqual(p->ty);
                 loads_libraries() && t->kind == TypeKind::Ptr && !t->mem_of && t->base && t->base->kind == TypeKind::Func)
-                a = callback_address(a, loc);
+                a = fp_to_raw_arg(a, t, loc);
             if (typed && p->ty->kind == TypeKind::Ref) a = var_node(p, long_type, loc);
             else if (typed && !p->ty->is_float()) a = cast(a, long_type);
             c->args().push_back(a);
