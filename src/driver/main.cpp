@@ -4491,6 +4491,7 @@ int main_on_large_stack(int argc, char** argv) {
             a == "--shared-object")
             native_flag = true;
     }
+    if (driver_override == 2) lzcc_cli_mode = true;
     bool lzcc_mode_requested = driver_override == 2 || (driver_override == 0 && invoked_lzcc);
     bool lzcc_backend = lzcc_mode_requested || (driver_override == 0 && in_backend_reentry);
     bool use_lzcc_driver = lzcc_mode_requested && !native_flag;
