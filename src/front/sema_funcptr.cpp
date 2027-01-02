@@ -2278,9 +2278,9 @@ Func* Parser::raw_callback_thunk(Func* target, Type* fty, SrcLoc loc) {
                r->kind == TypeKind::Ptr && !r->mem_of && r->base && r->base->kind == TypeKind::Func) {
         body->list().push_back(return_of(fp_to_raw_arg(c, fty->base, loc), loc));
     } else {
-        Stmt* r = mk_stmt(StmtKind::Return, loc);
-        r->expr = same_type(c->ty, fty->base) ? c : cast(c, fty->base);
-        body->list().push_back(r);
+        Stmt* ret_stmt = mk_stmt(StmtKind::Return, loc);
+        ret_stmt->expr = same_type(c->ty, fty->base) ? c : cast(c, fty->base);
+        body->list().push_back(ret_stmt);
     }
     t->body = body;
     return t;
