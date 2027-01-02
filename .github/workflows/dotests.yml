@@ -617,7 +617,7 @@ jobs:
           - Source HEAD: $GITHUB_SHA
           - Tested compiler: ${PACKAGE_BASE}
           - Architecture: x86_64-linux
-          - External CXX compiler: ${BOOTSTRAP_COMPILER_SOURCE:-g++-14}
+          - Make CXX: ${BOOTSTRAP_COMPILER_SOURCE:-g++-14}
           - Build cache restored: ${RESTORE_BUILD_CACHE:-false}
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
@@ -738,7 +738,7 @@ jobs:
               if [[ "$outcome" == failure && -f "$logfile" ]]; then
                 echo
                 echo "**$name**"
-                grep -E '(^FAIL |^compat: FAIL|^[0-9]+ passed, [0-9]+ failed|^COMPILE FAILED:|^RUN FAILED:|error:)' "$logfile" | head -n 8 || true
+                awk '/^FAIL |^compat: FAIL|^[0-9]+ passed, [0-9]+ failed|^COMPILE FAILED:|^RUN FAILED:|error:/ { print; if (++shown == 8) exit }' "$logfile"
               fi
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -748,12 +748,24 @@ jobs:
             echo "result=failure" >> "$GITHUB_OUTPUT"
             exit 1
           fi
-          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
-            echo "The source-built compiler passed the tests using the requested external stage-0 bootstrap."
+          if [[ "$LANGUAGE_OUTCOME" == failure ||
+                "$DRIVER_OUTCOME" == failure ||
+                "$COMPAT_OUTCOME" == failure ||
+                "$CPP_OBJECT_OUTCOME" == failure ||
+                "$DLOPEN_OUTCOME" == failure ||
+                "$DAEMON_OUTCOME" == failure ]]; then
+            echo "One or more test suites reported failures."
+            echo "Failure diagnostics are retained in the test package; release delivery continues."
+            echo "result=diagnostic-failures" >> "$GITHUB_OUTPUT"
           else
-            echo "Compiler stages succeeded and the aggregate EXPECTED_OK test threshold was met."
+            if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+              echo "The source-built compiler was built using the requested external Make CXX."
+              echo "All executed test suites completed without reported failures."
+            else
+              echo "Compiler stages succeeded and all executed test suites completed without reported failures."
+            fi
+            echo "result=success" >> "$GITHUB_OUTPUT"
           fi
-          echo "result=success" >> "$GITHUB_OUTPUT"
 
       - name: Save private draft release or publish when explicitly requested
         id: release
