@@ -8,3 +8,5 @@ pthread_create=pthread_create
 pthread_join=pthread_join
 pthread_detach=pthread_detach
 pthread_exit=pthread_exit
+__ftl_libc_exit=exit
+__ftl_libc_pthread_detach=pthread_detach
