@@ -193,13 +193,8 @@ jobs:
           set -euo pipefail
           exec > >(tee -a artifacts/logs/bootstrap-compiler.log) 2>&1
           asset_name="${REQUESTED_COMPILER_URL##*/}"
-          case "$asset_name" in
-            lzcc-x64-linux|lzcc-*-*-x86_64-linux) ;;
-            *)
-              echo "::error::Unsupported bootstrap asset '$asset_name'; supply lzcc-x64-linux or a tests x86_64 lzcc binary."
-              exit 2
-              ;;
-          esac
+          # The asset name is metadata only. Validate the downloaded file itself:
+          # x86-64 ELF plus a working compiler --version response below.
           mkdir -p seed
           # Use the ftlc driver personality for bootstrapping the merged source.
           candidate=./ftlc

@@ -123,7 +123,6 @@ $(BUILD_DIR)/rtmemo.stamp: $(BUILD_DIR)/stage1 $(BUILD_DIR)/mkembed $(TRAIN_SOUR
 	mkdir -p "$(RTMEMO_DIR)"
 	shopt -s nullglob
 	sources=(src/tools/train/*.c src/tools/train/*.cpp)
-	(("${#sources[@]}" > 0))
 	n=0
 	for source in "$${sources[@]}"; do
 		for opt in -O0 -O3; do

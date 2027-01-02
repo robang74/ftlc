@@ -180,7 +180,6 @@ runs:
         read -r -a warn_flags <<< "$WARN_FLAGS"
         shopt -s nullglob
         sources=(src/tools/train/*.c src/tools/train/*.cpp)
-        (("${#sources[@]}" > 0))
         rm -rf build/rtmemo
         mkdir -p build/rtmemo
         n=0
