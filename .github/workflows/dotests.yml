@@ -184,7 +184,7 @@ jobs:
           restore-keys: |
             tests-ubuntu-24.04-${{ runner.arch }}-
 
-      - name: Download and validate requested bootstrap compiler
+      - name: Download and validate requested external compiler
         id: external-bootstrap
         if: ${{ inputs.bootstrap_compiler_url != '' }}
         shell: bash
@@ -207,15 +207,15 @@ jobs:
           readelf -h "$candidate" > artifacts/logs/bootstrap-elf-header.txt
           cat artifacts/logs/bootstrap-elf-header.txt
           grep -Eq 'Machine:.*Advanced Micro Devices X86-64' artifacts/logs/bootstrap-elf-header.txt
-          # The strict Makefile bootstrap step will verify that this compiler
-          # can compile the current source into stage 0.
+          # --version is the download sanity check; the Make target below
+          # verifies that this executable can build the selected target.
           if ! version_output=$(timeout 15s "$candidate" --version 2>&1); then
-            echo "::error::Downloaded bootstrap compiler could not execute '--version'."
+            echo "::error::Downloaded compiler could not execute '--version'."
             printf '%s\n' "$version_output"
             exit 1
           fi
           if [[ -z "$version_output" ]]; then
-            echo "::error::Downloaded bootstrap compiler returned no version output."
+            echo "::error::Downloaded compiler returned no version output."
             exit 1
           fi
           printf '%s\n' "$version_output"
