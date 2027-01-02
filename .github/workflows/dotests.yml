@@ -857,31 +857,117 @@ jobs:
             } > "$notes_file"
           fi
 
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            is_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)
-            if [[ "$is_draft" == true ]]; then
-              gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-            elif [[ "$PUBLISH_RELEASE" == true ]]; then
-              # Explicit publication also authorizes refreshing an already-public
-              # release for this exact version/HEAD.
-              gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-            else
-              echo "A public release for this exact version/HEAD already exists; leaving it unchanged."
-              echo "- Existing public release: https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
+          # A failed release lookup is not necessarily a missing release:
+          # GitHub can return transient 5xx responses. Only HTTP 404 means absent.
+          gh_retry() {
+            local attempt=1 delay=2 rc=0
+            while true; do
+              if "$@"; then
+                return 0
+              else
+                rc=$?
+              fi
+              if (( attempt >= 4 )); then
+                return "$rc"
+              fi
+              echo "::warning::GitHub CLI operation failed (attempt $attempt/4, exit $rc); retrying in ${delay}s."
+              sleep "$delay"
+              delay=$((delay * 2))
+              attempt=$((attempt + 1))
+            done
+          }
+
+          RELEASE_IS_DRAFT=false
+          find_release() {
+            local attempt=1 delay=2 output_file error_file
+            output_file=$(mktemp)
+            error_file=$(mktemp)
+            while true; do
+              if gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft >"$output_file" 2>"$error_file"; then
+                RELEASE_IS_DRAFT=$(<"$output_file")
+                rm -f "$output_file" "$error_file"
+                return 0
+              fi
+              if grep -Eiq 'HTTP 404|not found' "$error_file"; then
+                rm -f "$output_file" "$error_file"
+                return 1
+              fi
+              if (( attempt >= 4 )); then
+                cat "$error_file" >&2
+                echo "::error::Could not determine whether release $RELEASE_TAG exists; refusing to create a duplicate." >&2
+                rm -f "$output_file" "$error_file"
+                return 2
+              fi
+              echo "::warning::GitHub release lookup failed (attempt $attempt/4); retrying in ${delay}s."
+              sleep "$delay"
+              delay=$((delay * 2))
+              attempt=$((attempt + 1))
+            done
+          }
+
+          release_exists=false
+          if find_release; then
+            release_exists=true
           else
-            gh release create "$RELEASE_TAG" "${assets[@]}" \
+            lookup_status=$?
+            if [[ "$lookup_status" -ne 1 ]]; then
+              exit "$lookup_status"
+            fi
+          fi
+
+          created_new=false
+          if [[ "$release_exists" != true ]]; then
+            if gh release create "$RELEASE_TAG" "${assets[@]}" \
               --title "$title" \
               --notes-file "$notes_file" \
               --target "$GITHUB_SHA" \
               --draft \
               --prerelease \
-              --latest=false
+              --latest=false; then
+              created_new=true
+            else
+              # A server error can be returned after the create actually
+              # succeeded. Recheck the tag before failing or attempting another
+              # create; never interpret an API 5xx as proof that it is absent.
+              echo "::warning::Release creation returned an error; checking whether GitHub created the tag."
+              if find_release; then
+                release_exists=true
+              else
+                lookup_status=$?
+                if [[ "$lookup_status" -ne 1 ]]; then
+                  exit "$lookup_status"
+                fi
+                echo "::error::Release creation failed and no release exists for $RELEASE_TAG."
+                exit 1
+              fi
+            fi
           fi
 
-          if [[ "$PUBLISH_RELEASE" == true ]]; then
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false --notes-file "$notes_file"
+          if [[ "$release_exists" == true ]]; then
+            echo "Refreshing existing release for $RELEASE_TAG (draft=$RELEASE_IS_DRAFT)."
+            gh_retry gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            if [[ "$PUBLISH_RELEASE" == true ]]; then
+              gh_retry gh release edit "$RELEASE_TAG" \
+                --draft=false --prerelease --latest=false \
+                --title "$title" --notes-file "$notes_file"
+              echo "Refreshed and published public prerelease: $RELEASE_TAG"
+              echo "- Updated public prerelease: https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+            else
+              # Refresh the contents, but preserve whether this release is
+              # already public or remains a private draft.
+              gh_retry gh release edit "$RELEASE_TAG" --title "$title" --notes-file "$notes_file"
+              if [[ "$RELEASE_IS_DRAFT" == true ]]; then
+                echo "Refreshed existing private draft release: $RELEASE_TAG"
+                echo "- Refreshed private draft release: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "Refreshed existing public release without changing its visibility: $RELEASE_TAG"
+                echo "- Refreshed existing public release: https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+          elif [[ "$created_new" == true && "$PUBLISH_RELEASE" == true ]]; then
+            gh_retry gh release edit "$RELEASE_TAG" \
+              --draft=false --prerelease --latest=false \
+              --title "$title" --notes-file "$notes_file"
             echo "Published public prerelease: $RELEASE_TAG"
             echo "- Public prerelease: https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
           else
