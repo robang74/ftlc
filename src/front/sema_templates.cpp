@@ -5267,6 +5267,8 @@ Type* Parser::instantiate_class(TemplateDef* td, Vec<TArg> args) {
     if (td->runtime && (!lazy_insts_.empty() || !nested_pending_.empty()) && !lazy_args.contains(td->name)
         && !lib_instance_waits(td, args) && !(td->is_class && lazy_mark(td) == 2))
         for (const TArg& a : args) {
+            static const u32 base_of = interner().intern("is_base_of"), base_of_v = interner().intern("is_base_of_v");
+            if (&a == &args[0] && (td->name == base_of || td->name == base_of_v)) continue;  // the base type need not be complete
             auto named = [](const Type* x) { return x && (x->kind == TypeKind::Ref || x->kind == TypeKind::Ptr) ? x->base : x; };
             const Type* t = named(a.ty);
             if (a.ty && a.ty->kind == TypeKind::Ptr && none_of(args, [&](const TArg& b) {
