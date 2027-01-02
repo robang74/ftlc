@@ -8,7 +8,7 @@ inputs:
   require_seed_compiler:
     description: Fail if the selected bootstrap compiler cannot build stage 0; do not fall back to the host compiler.
     required: false
-    default: false
+    default: "0"
   flags:
     description: Compiler flags for the optimized self-hosted stages.
     required: false
@@ -72,7 +72,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
-        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler && '1' || '0' }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -92,7 +92,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
-        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler && '1' || '0' }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -112,7 +112,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
-        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler && '1' || '0' }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -132,7 +132,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
-        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler && '1' || '0' }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -155,7 +155,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
-        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler && '1' || '0' }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_DIR: ${{ inputs.asset_dir }}
@@ -175,7 +175,7 @@ runs:
       env:
         CXX: g++-14
         BOOTSTRAP_COMPILER: ${{ inputs.seed_compiler }}
-        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler && '1' || '0' }}
+        BOOTSTRAP_REQUIRED: ${{ inputs.require_seed_compiler }}
         FLAGS: ${{ inputs.flags }}
         WARN_FLAGS: ${{ inputs.warn_flags }}
         ASSET_TARGETS: ${{ inputs.asset_targets }}
