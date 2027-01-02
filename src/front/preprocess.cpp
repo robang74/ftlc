@@ -5741,7 +5741,9 @@ struct Preprocessor {
             }
             trial_names = nullptr;
             if constexpr (skip_teardown) {
-                [[maybe_unused]] Worker* kept = w.release();
+                if (!library_mode) {
+                    [[maybe_unused]] Worker* kept = w.release();
+                }
             }
         });
         usize toks = base, copied = 0, others = 0, marked = 0;
@@ -5817,7 +5819,9 @@ struct Preprocessor {
         end.line += outs[n - 1].line_shift;
         to.push_back(end);
         dst = &to;
-        if constexpr (skip_teardown) arena().make<Vec<UnitOut>>(std::move(outs));
+        if constexpr (skip_teardown) {
+            if (!library_mode) arena().make<Vec<UnitOut>>(std::move(outs));
+        }
     }
     const Vec<u8>* unit_langs = nullptr;
     usize unit = 0;
