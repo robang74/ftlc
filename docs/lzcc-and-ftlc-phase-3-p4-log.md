@@ -437,3 +437,22 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Known loader scope/limitations to retain in the checklist:** non-empty TLS sections/relocations are rejected; module `.fini_array` callbacks are not executed by `lzcc_jit_destroy()`; destruction requires the caller to ensure no thread is still executing image code. Review external-symbol resolution, GOT/PLT trampolines, relocation bounds/range handling, init-array execution, and cleanup/error paths under actual runtime tests.
 - **Next action:** first resolve and record the actual Stage-1 compiler diagnostic from the retained build log. Do not treat the current skipped JIT result as a JIT regression, and do not mark JIT integration complete until the x86-64 tests and the available AArch64/API checks have executed successfully.
 - **Validation state:** workflow gating, runner scope, JIT API smoke coverage, and the loader's TLS/fini limitations were checked from the current source and pinned test submodule. No JIT test was executed in the reported run; no new runtime/build success is claimed.
+
+
+### 8.17 Full Compiler/Test Run — Compiler Green, Integration Suites Still Red (2027-01-02)
+
+- **Latest maintainer-provided result:** stage 1/2/3 = `ok / ok / ok`; compiler build and release asset build = success; preflight, driver, and daemon = success; aggregate tests = `422/467` (threshold `415/467`). Despite exceeding the aggregate threshold, the workflow correctly fails because several required integration suites failed.
+- **Failed suites and first diagnostics:**
+  - **Language/issue/multi-file/reject:** `issues/10a.cpp` fails its `static_assert` at both `-O0` and `-O3`; `issues/17c.cpp` exits 1 at both optimization levels; `issues/25b.cpp` reports `ux` does not name a type. The `grep: write error: Broken pipe` is diagnostic-pipeline noise, not established as a compiler defect.
+  - **C ABI/compatibility:** supported case `c_api_lib` fails.
+  - **C++ object:** FTLC reports no definition of `main`; determine whether this is a test invocation/link-mode issue or object emission/linking regression.
+  - **glibc dlopen:** missing `__ftl_glibc_bridge_start` entry for `pointers_and_threads.cpp`; `system_libraries.cpp` also reports undefined generated `__ftl_by_address.__ftl_fnptr_call<...>` wrappers.
+  - **JIT raw-function/native-module:** suite outcome is failure. The supplied summary contains no JIT-specific diagnostic lines, so the failing subtest and cause remain unknown; inspect the retained `artifacts/logs/jit.log` before changing loader code.
+- **Interpretation:** unlike the earlier run recorded in §8.16, this run reached the test suites: compiler stages and asset build succeeded, so the JIT outcome is now actionable and must not be described as skipped. JIT integration remains incomplete and requires its own failure log and end-to-end checks. The aggregate count exceeds its threshold but does not override the failed mandatory integration suites.
+- **Work plan (keep tracks separate):**
+  1. **JIT:** inspect the retained JIT log; identify the first failing compile/load/lookup/call/destroy step; fix only the demonstrated cause; rerun raw-function and native-module tests. Then verify C API v3 and v2 compatibility, and AArch64 Linux coverage.
+  2. **C ABI / dlopen:** investigate `c_api_lib`, bridge-start root registration/emission, and generated `__ftl_by_address` wrapper definitions as one interop track, without assuming the previous source-presence checks prove runtime correctness.
+  3. **C++ object:** inspect the exact compile/link command and expected entry-point semantics before changing object emission.
+  4. **Language tests:** isolate the three named cases and compare expected diagnostics/behavior with the pinned test revision; do not infer that the static-assert failure is an implementation regression without reading the case and runner.
+- **Validation state:** stage 1/2/3 and release asset build success are reported by the maintainer's workflow output. The suite failures above are also maintainer-reported. No local reproduction or post-failure fix has been performed in this checkpoint. The JIT-specific log contents were not included in the supplied excerpt and remain required for diagnosis.
+- **Sequencing:** continue the selective alignment audit, but prioritize the concrete failing integration boundaries now that a full compiler build is green. No new JIT feature scope is authorized; focus on completing and validating the existing JIT integration.
