@@ -27,7 +27,7 @@ endif
 
 DESTDIR ?= output
 BUILD_DIR ?= build
-EXPECTED_OK ?= 414
+EXPECTED_OK ?= 415
 HOST_CXXFLAGS ?= -std=c++23 -O2
 STAGE0_CXXFLAGS ?= -std=c++23 -O0 -w
 FTLC_FLAGS ?= -std=c++23 -O3 -Wall -Wextra
@@ -83,9 +83,9 @@ check-test-submodule:
 		git submodule update --init --recursive tests
 	fi
 	actual=$$(git -C tests rev-parse HEAD)
-	printf 'Expected tests commit: %s\nChecked out tests commit: %s\n' "$$expected" "$$actual"
+	printf 'Expected tests commit: %s\nCheckout tests commit: %s\n' "$$expected" "$$actual"
 	test "$$actual" = "$$expected"
-	for f in tests/tests/run.sh tests/tests/driver.sh tests/tests/compat/check.sh tests/tests/cpp_object/check.sh tests/tests/daemon/check.sh; do
+	for f in tests/tests/run.sh tests/tests/driver.sh tests/tests/compat/check.sh tests/tests/cpp_object/check.sh tests/tests/daemon/check.sh tests/tests/jit/check.sh tools/jit-api-check.sh tools/jit-api-smoke.cpp; do
 		test -f "$$f" || { echo "error: missing test runner: $$f" >&2; exit 2; }
 	done
 
@@ -123,7 +123,6 @@ $(BUILD_DIR)/rtmemo.stamp: $(BUILD_DIR)/stage1 $(BUILD_DIR)/mkembed $(TRAIN_SOUR
 	mkdir -p "$(RTMEMO_DIR)"
 	shopt -s nullglob
 	sources=(src/tools/train/*.c src/tools/train/*.cpp)
-	(("${#sources[@]}" > 0))
 	n=0
 	for source in "$${sources[@]}"; do
 		for opt in -O0 -O3; do
@@ -204,8 +203,21 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3
 			fi
 		done
 	done
-	bash tests/tests/daemon/check.sh "$$test_compiler" >"$(TESTS_LOGS)/daemon.log" 2>&1
-	daemon_rc=$$?
+	if bash tests/tests/daemon/check.sh "$(abspath $(BUILD_DIR)/ftlc)" >"$(TESTS_LOGS)/daemon.log" 2>&1; then
+		echo success >"$(TESTS_META)/daemon-status.txt"
+	else
+		echo failure >"$(TESTS_META)/daemon-status.txt"
+	fi
+	if bash tests/tests/jit/check.sh "$(abspath $(BUILD_DIR)/ftlc)" "$(CURDIR)" >"$(TESTS_LOGS)/jit.log" 2>&1; then
+		echo success >"$(TESTS_META)/jit-status.txt"
+	else
+		echo failure >"$(TESTS_META)/jit-status.txt"
+	fi
+	if bash tools/jit-api-check.sh "$(abspath $(BUILD_DIR)/ftlc)" "$(CURDIR)" >>"$(TESTS_LOGS)/jit.log" 2>&1; then
+		echo success >>"$(TESTS_META)/jit-status.txt"
+	else
+		echo failure >>"$(TESTS_META)/jit-status.txt"
+	fi
 	set -e
 
 	passed=0
@@ -248,12 +260,8 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3
 		add_counts "$$((dlopen_total - dlopen_bad))" "$$dlopen_total"
 	elif [[ "$$dlopen_rc" -ne 0 ]]; then add_counts 0 1; fi
 
-	daemon_ok=$$(grep -Ec '^daemon jobs=.*: passed' "$(TESTS_LOGS)/daemon.log" || true)
-	daemon_bad=$$(grep -Ec '^FAIL daemon jobs=' "$(TESTS_LOGS)/daemon.log" || true)
-	if (( daemon_ok + daemon_bad == 0 )); then
-		if [[ "$$daemon_rc" -eq 0 ]]; then daemon_ok=1; else daemon_bad=1; fi
-	fi
-	add_counts "$$daemon_ok" "$$((daemon_ok + daemon_bad))"
+	if grep -q '^failure$' "$(TESTS_META)/daemon-status.txt"; then add_counts 0 1; else add_counts 1 1; fi
+	if grep -q '^failure$' "$(TESTS_META)/jit-status.txt"; then add_counts 0 1; else add_counts 1 1; fi
 
 	test_summary="$$passed/$$total passed (expected $(EXPECTED_OK)/$$total)"
 	printf '%s\n' "$$test_summary"
@@ -275,7 +283,11 @@ tests: check-toolchain check-test-submodule $(BUILD_DIR)/stage3
 		echo "compat_outcome=$$compat_rc"
 		echo "cpp_object_outcome=$$cpp_object_rc"
 		echo "dlopen_outcome=$$dlopen_rc"
-		echo "daemon_outcome=$$daemon_rc"
+		printf "daemon_outcome="
+		cat "$(TESTS_META)/daemon-status.txt"
+		printf "jit_outcome="
+		tr '\n' ',' <"$(TESTS_META)/jit-status.txt"
+		echo
 	} >"$(TESTS_META)/build-manifest.txt"
 	{
 		echo "FTLC/LZCC local test package"

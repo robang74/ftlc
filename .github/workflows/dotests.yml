@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       bootstrap_compiler_url:
-        description: "Optional direct HTTPS URL of a previously released x86-64 lzcc binary used to bootstrap this source build"
+        description: "Optional direct HTTPS URL of an x86-64 FTLC/LZCC compiler used only as a test baseline; skips the source build"
         required: false
         default: ""
         type: string
@@ -21,9 +21,9 @@ on:
         type: boolean
 
 # Aggregate pass floor. Increase this as LZCC gains passing regression coverage.
-# Initial baseline: 13 language + 6 driver + 2 daemon cases.
+# Initial baseline: 414 existing cases; the JIT integration composite adds one required case.
 env:
-  EXPECTED_OK: "414"
+  EXPECTED_OK: "415"
 
 permissions:
   contents: read
@@ -151,7 +151,10 @@ jobs:
             tests/tests/driver.sh \
             tests/tests/compat/check.sh \
             tests/tests/cpp_object/check.sh \
-            tests/tests/daemon/check.sh
+            tests/tests/daemon/check.sh \
+            tests/tests/jit/check.sh \
+            tools/jit-api-check.sh \
+            tools/jit-api-smoke.cpp
           do
             if [[ ! -f "$path" ]]; then
               echo "Missing required test runner: $path"
@@ -190,15 +193,10 @@ jobs:
           set -euo pipefail
           exec > >(tee -a artifacts/logs/bootstrap-compiler.log) 2>&1
           asset_name="${REQUESTED_COMPILER_URL##*/}"
-          case "$asset_name" in
-            lzcc-x64-linux|lzcc-*-*-x86_64-linux) ;;
-            *)
-              echo "::error::Unsupported bootstrap asset '$asset_name'; supply lzcc-x64-linux or a tests x86_64 lzcc binary."
-              exit 2
-              ;;
-          esac
+          # The asset name is metadata only. Validate the downloaded file itself:
+          # x86-64 ELF plus a working compiler --version response below.
           mkdir -p seed
-          # Use the ftlc driver personality for bootstrapping the merged source.
+          # Use the downloaded compiler only as the test executable; this mode skips the source build.
           candidate=./ftlc
           rm -f "$candidate"
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 \
@@ -371,6 +369,20 @@ jobs:
           exec > >(tee -a artifacts/logs/daemon.log) 2>&1
           bash tests/tests/daemon/check.sh "$TEST_COMPILER"
 
+
+      - name: In-memory raw-function and native JIT module tests
+        id: test-jit
+        if: ${{ always() && steps.test-preflight.outputs.ready == '1' && (steps.external-bootstrap.outcome == 'success' || (inputs.bootstrap_compiler_url == '' && steps.compiler-build.outputs.asset_build_outcome == 'success')) }}
+        continue-on-error: true
+        shell: bash
+        env:
+          FTLC_NOCACHE: "1"
+        run: |
+          set -euo pipefail
+          exec > >(tee -a artifacts/logs/jit.log) 2>&1
+          bash tests/tests/jit/check.sh "$TEST_COMPILER" "$PWD"
+          bash tools/jit-api-check.sh "$TEST_COMPILER" "$PWD"
+
       - name: Count passed and total test cases
         id: test-counts
         if: always()
@@ -384,6 +396,7 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
+          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           STAGE3_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
@@ -478,6 +491,12 @@ jobs:
             add_counts 1 1
           fi
 
+          # JIT raw-function + native-module checks form one composite integration case.
+          case "$JIT_OUTCOME" in
+            success) add_counts 1 1 ;;
+            failure) add_counts 0 1 ;;
+          esac
+
           expected_ok=${EXPECTED_OK:-NA}
           stage_outcome() {
             case "$1" in
@@ -533,6 +552,7 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
+          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs artifacts/packages artifacts/meta
@@ -540,13 +560,10 @@ jobs:
           # The test workflow requests only x64-linux/normal, not plugin or cross assets.
           compiler_ready=false
           tested_binary_source=not-available
-          if [[ -n "$BOOTSTRAP_COMPILER_URL" && -x "$BOOTSTRAP_COMPILER_PATH" ]]; then
-            cp "$BOOTSTRAP_COMPILER_PATH" "artifacts/packages/${PACKAGE_BASE}"
-            chmod +x "artifacts/packages/${PACKAGE_BASE}"
-            file "artifacts/packages/${PACKAGE_BASE}"
-            sha256sum "artifacts/packages/${PACKAGE_BASE}"
-            tested_binary_source="downloaded bootstrap: $BOOTSTRAP_COMPILER_SOURCE"
-            compiler_ready=true
+          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+            # External bootstrap selections are test-only. Never publish them as
+            # an LZCC binary for this source HEAD.
+            tested_binary_source="external compiler used for test-only baseline; no compiler was built from this source"
           elif [[ -x "$TEST_COMPILER" && -x build/stage2 && -x build/stage3 ]] &&
               cmp -s "$TEST_COMPILER" build/stage2 && cmp -s build/stage2 build/stage3; then
             cp "$TEST_COMPILER" "artifacts/packages/${PACKAGE_BASE}"
@@ -614,15 +631,30 @@ jobs:
             echo "Daemon: ${DAEMON_OUTCOME:-not-run}"
             echo "Compiler package ready: $compiler_ready"
           } | tee artifacts/meta/test-status.txt
-          cat > artifacts/meta/release-notes.md <<EOF
+          if [[ -n "$BOOTSTRAP_COMPILER_URL" ]]; then
+            cat > artifacts/meta/release-notes.md <<EOF
+          ## FTLC/LZCC test-only diagnostics (external compiler baseline)
+
+          - Version: `${VERSION}`
+          - Source HEAD: `$GITHUB_SHA`
+          - Test compiler: `${BOOTSTRAP_COMPILER_SOURCE}`
+          - Architecture: `x86_64-linux`
+          - Stage 1/2/3 and the devel5 compiler asset were not built in this run.
+          - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
+
+          This run tests an external compiler against the pinned suite. It does
+          not produce or validate an LZCC binary from this source HEAD.
+          EOF
+          else
+            cat > artifacts/meta/release-notes.md <<EOF
           ## LZCC/FTLC x86_64 Linux test package
 
-          - Version: \`${VERSION}\`
-          - Source HEAD: \`$GITHUB_SHA\`
-          - Tested compiler: \`${PACKAGE_BASE}\`
-          - Architecture: \`x86_64-linux\`
-          - Bootstrap compiler: \`${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}\`
-          - Build cache restored: \`${RESTORE_BUILD_CACHE:-true}\`
+          - Version: `${VERSION}`
+          - Source HEAD: `$GITHUB_SHA`
+          - Tested compiler: `${PACKAGE_BASE}`
+          - Architecture: `x86_64-linux`
+          - Bootstrap compiler: `${BOOTSTRAP_COMPILER_SOURCE:-cached seed or GCC 14 fallback}`
+          - Build cache restored: `${RESTORE_BUILD_CACHE:-true}`
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
 
@@ -631,6 +663,7 @@ jobs:
           compatibility tests invoke the same bytes through an lzcc symlink to
           select the GCC-compatible LZCC driver.
           EOF
+          fi
           # Always package logs/status, even when the compiler build or tests fail.
           tar -czf "artifacts/packages/tests-${VERSION}-${SHORT_SHA}-logs.tgz" -C artifacts logs meta
           (
@@ -660,6 +693,7 @@ jobs:
           CPP_OBJECT_OUTCOME: ${{ steps.test-cpp-object.outcome }}
           DLOPEN_OUTCOME: ${{ steps.test-dlopen.outcome }}
           DAEMON_OUTCOME: ${{ steps.test-daemon.outcome }}
+          JIT_OUTCOME: ${{ steps.test-jit.outcome }}
           STAGE1_OUTCOME: ${{ steps.compiler-build.outputs.stage1_outcome || 'skipped' }}
           STAGE2_OUTCOME: ${{ steps.compiler-build.outputs.stage2_outcome || 'skipped' }}
           BUILD_OUTCOME: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
@@ -678,6 +712,7 @@ jobs:
             "C++ object|${CPP_OBJECT_OUTCOME}|artifacts/logs/cpp-object.log"
             "glibc dlopen|${DLOPEN_OUTCOME}|artifacts/logs/dlopen.log"
             "Daemon|${DAEMON_OUTCOME}|artifacts/logs/daemon.log"
+            "JIT raw-function/native-module|${JIT_OUTCOME}|artifacts/logs/jit.log"
             "Compiler build|${BUILD_OUTCOME}|artifacts/logs/stage3.log"
             "Release asset build|${ASSET_BUILD_OUTCOME}|artifacts/logs/asset-build.log"
           )
@@ -686,6 +721,10 @@ jobs:
             printf '%s: %s\n' "$name" "$outcome"
           done
 
+          if [[ "$JIT_OUTCOME" != success ]]; then
+            echo "::error::JIT raw-function/native-module suite did not complete successfully (outcome=$JIT_OUTCOME)."
+            failed=1
+          fi
           if [[ "$PREFLIGHT_OUTCOME" != success ]]; then
             echo "::error::Test preflight did not complete successfully (outcome=$PREFLIGHT_OUTCOME)."
             failed=1
@@ -778,14 +817,10 @@ jobs:
           PACKAGE_BASE="${PACKAGE_BASE:-lzcc-${VERSION}-${SHORT_SHA}-x86_64-linux}"
           RELEASE_TAG="${RELEASE_TAG:-tests-v${VERSION}-${SHORT_SHA}}"
 
-          # Reconcile the standalone compiler and the one top-level LICENSE
-          # even if the package-assembly step could not complete.
-          if [[ -n "$BOOTSTRAP_COMPILER_URL" && -x "$BOOTSTRAP_COMPILER_PATH" &&
+          # Reconcile only the standalone compiler built from this source HEAD.
+          # An external test baseline must never be published as this LZCC build.
+          if [[ -z "$BOOTSTRAP_COMPILER_URL" && -x "$TEST_COMPILER" &&
                 ! -s "artifacts/packages/$PACKAGE_BASE" ]]; then
-            cp "$BOOTSTRAP_COMPILER_PATH" "artifacts/packages/$PACKAGE_BASE"
-            chmod +x "artifacts/packages/$PACKAGE_BASE"
-          elif [[ -z "$BOOTSTRAP_COMPILER_URL" && -x "$TEST_COMPILER" &&
-                  ! -s "artifacts/packages/$PACKAGE_BASE" ]]; then
             cp "$TEST_COMPILER" "artifacts/packages/$PACKAGE_BASE"
             chmod +x "artifacts/packages/$PACKAGE_BASE"
           fi
@@ -879,6 +914,7 @@ jobs:
           path: |
             artifacts/logs/
             artifacts/meta/
+            artifacts/packages/*.tgz
           if-no-files-found: warn
           retention-days: 30
 
