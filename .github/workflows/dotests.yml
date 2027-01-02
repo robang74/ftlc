@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       bootstrap_compiler_url:
-        description: "Optional direct HTTPS URL of an x86-64 FTLC/LZCC compiler used directly as Make CXX; the resulting target is tested and packaged"
+        description: "Optional direct HTTPS URL of an x86-64 LZCC compiler used directly as Make CXX; the resulting target is tested and packaged"
         required: false
         default: ""
         type: string
@@ -45,10 +45,10 @@ jobs:
       FTLC_CACHE: "0"
       FTLC_BUILD_TRACE: "0"
       BOOTSTRAP_COMPILER_URL: ${{ inputs.bootstrap_compiler_url }}
-      CC: seed/ftlc
+      CC: seed/lzcc
       BOOTSTRAP_COMPILER_PATH: not-provided
       BOOTSTRAP_COMPILER_SOURCE: g++-14
-      TEST_COMPILER: build/ftlc
+      TEST_COMPILER: build/lzcc
 
     steps:
       - name: Checkout compiler source
@@ -179,7 +179,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            seed/ftlc
+            seed/lzcc
           key: tests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
           restore-keys: |
             tests-ubuntu-24.04-${{ runner.arch }}-
@@ -256,28 +256,37 @@ jobs:
           echo "asset_build_outcome=success" >> "$GITHUB_OUTPUT"
           echo "asset_dir=dist" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare FTLC personality from the selected release asset
+      - name: Prepare LZCC product binary and FTLC test launcher
         id: prepare-test-compiler
         if: steps.compiler-build.outputs.asset_build_outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
-          # FTLC/LZCC select their frontend from argv[0]. The release asset
-          # is named lzcc-x64-linux; tests/run.sh and tests/driver.sh exercise
-          # standalone FTLC and therefore must invoke the same bytes as "ftlc".
-          cp dist/lzcc-x64-linux build/ftlc
-          chmod +x build/ftlc
-          test -x build/ftlc
-          cmp build/ftlc build/stage2
+          # Test and package the exact native product asset under its real
+          # executable identity. Do not copy it to "ftlc" to change behavior.
+          cp dist/lzcc-x64-linux build/lzcc
+          chmod +x build/lzcc
+          test -x build/lzcc
+          cmp build/lzcc build/stage2
           cmp build/stage2 build/stage3
-          build/ftlc --version
+          build/lzcc --version | tee artifacts/logs/lzcc-version.log
+          grep -q '^lzcc ' artifacts/logs/lzcc-version.log
+
+          # driver.sh covers FTLC-only CLI commands (for example run/--facts).
+          # Route those tests through the product binary with an explicit mode
+          # override; all product-facing suites receive build/lzcc directly.
+          cat > build/ftlc-driver <<'EOF'
+          #!/bin/sh
+          exec "$(dirname "$0")/lzcc" --driver=ftlc "$@"
+          EOF
+          chmod +x build/ftlc-driver
 
       # Cache saving remains enabled when restore_build_cache is false.
       - name: Save compiler seed
         if: steps.compiler-build.outputs.stage3_outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: seed/ftlc
+          path: seed/lzcc
           key: tests-ubuntu-24.04-${{ runner.arch }}-${{ github.sha }}
 
       - name: Language, issue, multi-file and reject tests
@@ -292,7 +301,7 @@ jobs:
           exec > >(tee -a artifacts/logs/language-issue-multifile-reject.log) 2>&1
           bash tests/tests/run.sh "$TEST_COMPILER"
 
-      - name: GCC-compatible driver tests
+      - name: FTLC-specific driver tests (explicit LZCC mode override)
         id: test-driver
         if: ${{ always() && steps.test-preflight.outputs.ready == '1' && steps.compiler-build.outputs.asset_build_outcome == 'success' }}
         continue-on-error: true
@@ -302,7 +311,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/driver.log) 2>&1
-          bash tests/tests/driver.sh "$TEST_COMPILER"
+          bash tests/tests/driver.sh build/ftlc-driver
 
       - name: C ABI and compatibility tests
         id: test-compat
@@ -553,7 +562,7 @@ jobs:
             chmod +x "artifacts/packages/${PACKAGE_BASE}"
             file "artifacts/packages/${PACKAGE_BASE}"
             sha256sum "artifacts/packages/${PACKAGE_BASE}"
-            tested_binary_source="dist/lzcc-x64-linux copied to build/ftlc for standalone FTLC argv[0]; byte-identical to stage2/stage3"
+            tested_binary_source="dist/lzcc-x64-linux copied to build/lzcc and tested under the LZCC product identity; byte-identical to stage2/stage3"
             compiler_ready=true
           else
             echo "No verified compiler binary is available for packaging."
@@ -563,7 +572,7 @@ jobs:
           fi
           if [[ -f LICENSE ]]; then cp LICENSE artifacts/packages/LICENSE; else echo "::warning::LICENSE is missing"; fi
           {
-            echo "FTLC/LZCC tests compiler package"
+            echo "LZCC product compiler package"
             echo "version=$VERSION"
             echo "head=$GITHUB_SHA"
             echo "branch=$SOURCE_BRANCH"
@@ -610,7 +619,7 @@ jobs:
             echo "Compiler package ready: $compiler_ready"
           } | tee artifacts/meta/test-status.txt
           cat > artifacts/meta/release-notes.md <<EOF
-          ## LZCC/FTLC x86_64 Linux test package
+          ## LZCC x86_64 Linux product test package
 
           - Version: ${VERSION}
           - Source branch/ref: ${SOURCE_BRANCH}
@@ -624,8 +633,10 @@ jobs:
           - JIT integration: excluded from this run.
 
           Make was invoked with the selected compiler as CXX to build this
-          source HEAD's target. The test suites ran against that exact binary,
-          copied under the name ftlc to select the FTLC frontend.
+          source HEAD's target. Product-facing suites ran against the exact
+          x64-linux release binary under its delivered "lzcc" identity.
+          The FTLC-only driver regression suite used an explicit --driver=ftlc
+          launcher that executes the same LZCC binary.
           EOF
           # Fail rather than publishing release notes with missing identity fields.
           test -n "$VERSION"
