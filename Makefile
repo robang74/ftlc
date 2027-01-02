@@ -33,6 +33,7 @@ endif
 DESTDIR ?= output
 BUILD_DIR ?= build
 BOOTSTRAP_COMPILER ?= seed/ftlc
+BOOTSTRAP_REQUIRED ?= 0
 EXPECTED_OK ?= 414
 HOST_CXXFLAGS ?= -std=$(HOST_CXX_STD) -O2
 STAGE0_CXXFLAGS ?= -std=$(HOST_CXX_STD) -O0 -w
@@ -212,11 +213,23 @@ $(BUILD_DIR)/host-tools.stamp: $(BUILD_DIR)/mkimage
 	touch "$@"
 
 $(BUILD_DIR)/stage0: $(BUILD_DIR)/host-tools.stamp $(FTLC_SOURCES)
-	if [[ -x "$(BOOTSTRAP_COMPILER)" ]] && "$(BOOTSTRAP_COMPILER)" $(FTLC_FLAGS) $(WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"; then
-		echo "Stage 0 built by bootstrap compiler: $(BOOTSTRAP_COMPILER)"
+	if [[ -x "$(BOOTSTRAP_COMPILER)" ]]; then
+		if "$(BOOTSTRAP_COMPILER)" $(FTLC_FLAGS) $(WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"; then
+			echo "Stage 0 built by bootstrap compiler: $(BOOTSTRAP_COMPILER)"
+		elif [[ "$(BOOTSTRAP_REQUIRED)" == 1 ]]; then
+			rm -f "$@"
+			echo "error: required bootstrap compiler failed to build the current source: $(BOOTSTRAP_COMPILER)" >&2
+			exit 1
+		else
+			rm -f "$@"
+			echo "Bootstrap compiler could not build the current source; falling back to $(CXX)."
+			$(CXX) $(STAGE0_CXXFLAGS) $(HOST_WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
+		fi
+	elif [[ "$(BOOTSTRAP_REQUIRED)" == 1 ]]; then
+		echo "error: required bootstrap compiler is not executable: $(BOOTSTRAP_COMPILER)" >&2
+		exit 1
 	else
-		rm -f "$@"
-		echo "Bootstrap compiler unavailable or unable to build the current source; falling back to $(CXX)."
+		echo "Bootstrap compiler unavailable; falling back to $(CXX)."
 		$(CXX) $(STAGE0_CXXFLAGS) $(HOST_WARN_FLAGS) -Isrc -I"$(GEN_DIR)" src/unity.cpp -static -o "$@"
 	fi
 
@@ -549,6 +562,7 @@ info:
 	@echo "DESTDIR=$(DESTDIR)"
 	@echo "BUILD_DIR=$(BUILD_DIR)"
 	@echo "BOOTSTRAP_COMPILER=$(BOOTSTRAP_COMPILER)"
+	@echo "BOOTSTRAP_REQUIRED=$(BOOTSTRAP_REQUIRED)"
 	@echo "VERSION=$(VERSION)"
 	@echo "BRANCH_NAME=$(BRANCH_NAME)"
 	@echo "HEAD_SHA=$(HEAD_SHA)"
