@@ -1,10 +1,10 @@
-name: Build FTLC compiler and release assets
-description: Build the compiler and requested release binaries through the repository Makefile.
+name: Build LZCC compiler and release assets
+description: Build the LZCC product and requested release binaries through the repository Makefile.
 inputs:
   seed_compiler:
     description: Optional cached compiler used by Make as the first-stage bootstrap.
     required: false
-    default: seed/ftlc
+    default: seed/lzcc
   require_seed_compiler:
     description: Fail if the selected bootstrap compiler cannot build stage 0; do not fall back to the host compiler.
     required: false
@@ -200,6 +200,7 @@ runs:
           fi
           for target in "${targets[@]}"; do
             case "$target" in
+              # __wasi__ builds compile without lzcc_driver; keep the standalone FTLC name.
               wasm32-wasi|wasm64-wasi) prefix=ftlc ;;
               *) prefix=lzcc ;;
             esac
