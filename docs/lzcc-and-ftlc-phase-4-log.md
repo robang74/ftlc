@@ -395,3 +395,19 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Kernel correlation:** upstream commit `f35e3b5784221654f9cdbd6222275a7fa203f6c3` fixes a private-futex-hash resize race. This runtime uses unflagged shared futex operations, so that fix is not a direct explanation for the observed crash.
 - **Status:** no futex code changed. The previous persistent-worker stack-size ordering fix is independent and is not considered a fix for this SIGSEGV. Isolation should compare `FTLC_JOBS=1`, `FTLC_THREADS=1`, and both together, with a GDB backtrace captured before the program's SIGSEGV handler exits.
 
+
+
+### 9.11 Independent LZCC merge comparison and 2 MiB mmap/SIGSEGV investigation (2027-01-02)
+
+- **Branch baseline:** `devel6` is at `f35068495e968f65cd5284259f51f26c74e83d66`. The independent `lzcc` branch is `c5f1817`; relative to `devel6`, Git reports the branches diverged from `b4d0130`, with 81 commits unique to `lzcc` and 456 unique to `devel6`. This is not a small cherry-pick range; compare by behavior and file intent.
+- **Relevant worker difference:** `devel6` contains `5ea9917` (`fix: initialise compiler worker stack before start`): `PersistentWorker::bytes` is assigned before `pthread_create()`. The independent `lzcc` branch still starts the thread in the static initializer and assigns `w->bytes = bytes` only after thread creation. Keep the `devel6` ordering; do not port the older race.
+- **Mmap/arena comparison:** the `Arena` allocator and its `map_aligned_chunks()`, `map_chunk()`, `new_arena_chunk()`, and `release_arena_chunk()` paths are identical in the two branches. No mmap implementation change from the independent branch is identified for porting.
+- **Trace correlation:** `arena_chunk_size` is exactly 2 MiB. `release_arena_chunk()` calls `munmap(m, size)` for that chunk size. Its two direct callers are `Arena::~Arena()` and `Arena::refill_alloc()` when a previously retained chunk is replaced by a differently sized allocation after arena reuse. Therefore the three 2 MiB unmaps are consistent with arena chunk release, but strace alone does not distinguish teardown from chunk replacement or prove that a chunk was released twice.
+- **Fault-address qualification:** the reported `SEGV_MAPERR` address `0x1c5` is not in any of the three unmapped high-address ranges. It indicates a near-null invalid access, not a direct instruction fetch/read/write at one of those unmapped chunk addresses. A stale pointer or allocator corruption could still be upstream of that invalid pointer, but that relationship is not established.
+- **Investigation plan before changing allocator behavior:**
+  1. Identify whether the release calls are from arena destruction or `refill_alloc()` chunk replacement, and record the releasing thread, chunk address, size, and arena epoch.
+  2. Audit `bump_arena_epoch()` boundaries and the lifetime of arena-backed objects captured by or returned from worker jobs; verify that no pointer survives the epoch in which its owning arena can recycle storage.
+  3. Obtain the faulting instruction and per-thread backtraces with the debugger stopping on SIGSEGV before FTLC's signal handler runs; correlate the faulting thread with the arena release events.
+  4. Use the existing arena diagnostic/ASan build path where practical, and isolate with single-job/single-thread runs. Do not treat a clean ASan result as proof if the tested build bypasses the mmap arena.
+  5. Commit an allocator or worker-pool fix only when the ownership/lifetime defect is identified. Do not disable `munmap()` or change the 2 MiB mapping strategy merely to suppress the symptom.
+- **Status:** source comparison and syscall-to-allocator correlation are complete. No new compiler source fix is justified yet; the exact faulting instruction and the caller of the three unmaps remain unobserved.
