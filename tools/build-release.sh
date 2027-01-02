@@ -1,32 +1,40 @@
 #!/usr/bin/env bash
 # Build selected release binaries for the requested targets and variants.
-# Usage: tools/build-release.sh [--stage2 PATH] [--mkembed PATH] [--out DIR] [--gen-root DIR] [--targets LIST] [--variants LIST] [--append] [--no-manifest]
+# Usage: tools/build-release.sh [--stage2 PATH] [--mkembed PATH] [--out DIR] [--gen-root DIR] [--targets LIST] [--variants LIST] [--append] [--no-manifest] [--build-dir DIR] [--cross-only] [--reuse-cross]
 # Run from any directory in the repository. The stage2 compiler must target x64-linux.
 set -euo pipefail
 
 stage2="build/stage2"
 mkembed="build/mkembed"
 out="dist"
-gen_root="build/release-gen"
+build_dir="build"
+gen_root=""
 target_list=""
 variant_list=""
 append=0
 write_manifest=1
+cross_only=0
+reuse_cross=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --stage2) stage2=${2:?}; shift 2 ;;
         --mkembed) mkembed=${2:?}; shift 2 ;;
         --out) out=${2:?}; shift 2 ;;
+        --build-dir) build_dir=${2:?}; shift 2 ;;
         --gen-root) gen_root=${2:?}; shift 2 ;;
         --targets) target_list=${2:?}; shift 2 ;;
         --variants) variant_list=${2:?}; shift 2 ;;
         --append) append=1; shift ;;
         --no-manifest) write_manifest=0; shift ;;
+        --cross-only) cross_only=1; shift ;;
+        --reuse-cross) reuse_cross=1; shift ;;
         -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
         *) echo "build-release: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+
+[ -n "$gen_root" ] || gen_root="$build_dir/release-gen"
 
 cd "$(dirname "$0")/.."
 test -x "$stage2" || { echo "build-release: stage2 compiler not executable: $stage2" >&2; exit 2; }
@@ -90,6 +98,9 @@ run_build() {
 if [ -n "${MEMO:-}" ]; then
     read -r -a memo <<< "$MEMO"
 fi
+if [ "${#memo[@]}" -eq 0 ] && [ -s "$build_dir/gen/rtmemo.inc" ]; then
+    memo=("-DFTLC_RTMEMO_IMAGE=$(sha256sum "$build_dir/gen/rtmemo.inc" | cut -c1-64)")
+fi
 
 ensure_plugin_manifest() {
     if [ ! -f plugins/ftlc_plugins.inc ]; then
@@ -147,7 +158,7 @@ prepare_x64_memo() {
     local gen_dir=$1
     [ ${#memo[@]} -gt 0 ] || return 0
     [ -f "$gen_dir/rtmemo.inc" ] && return 0
-    for candidate in build/gen/rtmemo.inc build/xmake/gen/rtmemo.inc "$(dirname "$stage2")/gen/rtmemo.inc"; do
+    for candidate in "$build_dir/gen/rtmemo.inc" "$build_dir/xmake/gen/rtmemo.inc" "$(dirname "$stage2")/gen/rtmemo.inc"; do
         if [ -f "$candidate" ]; then
             cp "$candidate" "$gen_dir/rtmemo.inc"
             return 0
@@ -158,13 +169,23 @@ prepare_x64_memo() {
 }
 
 assets=()
-if contains plugins "${variants[@]}"; then ensure_plugin_manifest; fi
-if [ "$append" = 1 ]; then
-    rm -rf "$gen_root"
-else
+if [ "$cross_only" != 1 ] && contains plugins "${variants[@]}"; then ensure_plugin_manifest; fi
+if [ "$cross_only" = 1 ] && [ "$reuse_cross" = 1 ]; then
+    echo "build-release: --cross-only and --reuse-cross cannot be combined" >&2
+    exit 2
+fi
+if [ "$cross_only" = 1 ] && contains x64-linux "${targets[@]}"; then
+    echo "build-release: x64-linux does not need a cross compiler" >&2
+    exit 2
+fi
+if [ "$reuse_cross" = 1 ] && contains x64-linux "${targets[@]}"; then
+    echo "build-release: --reuse-cross applies only to non-native targets" >&2
+    exit 2
+fi
+if [ "$append" != 1 ]; then
     rm -rf "$out" "$gen_root"
 fi
-mkdir -p "$out" "$gen_root" build/release
+mkdir -p "$out" "$gen_root" "$build_dir/release"
 
 for target in "${targets[@]}"; do
     echo "==> $target"
@@ -175,6 +196,7 @@ for target in "${targets[@]}"; do
     normal="$prefix-$target$ext"
     plugins="$prefix-$target-plugins$ext"
     gen="$gen_root/$target"
+    cross="$build_dir/release/cross-$target"
 
     build_normal=0
     build_plugins=0
@@ -194,22 +216,32 @@ for target in "${targets[@]}"; do
             build_plugins=1
         fi
     fi
-    if [ "$build_normal" = 0 ] && [ "$build_plugins" = 0 ]; then
+    if [ "$cross_only" != 1 ] && [ "$build_normal" = 0 ] && [ "$build_plugins" = 0 ]; then
         echo "    selected assets already present"
         continue
     fi
 
-    # The native x64 normal asset is exactly stage2; no target image generation
-    # is needed unless the plugin asset is requested. Other targets need their
-    # target-specific embedded image before a compiler can be emitted.
+    # Native x64 normal is stage2. Other target assets reuse a separately
+    # materialized cross compiler and its generated target embedding sources.
     need_generated=0
     if [ "$target" != x64-linux ] || [ "$build_plugins" = 1 ]; then
         need_generated=1
     fi
+    if [ "$cross_only" = 1 ]; then
+        rm -rf "$gen"
+        need_generated=1
+    elif [ "$reuse_cross" = 1 ]; then
+        test -x "$cross" || { echo "build-release: cross compiler is missing: $cross" >&2; exit 2; }
+        test -s "$gen/libimage.bin" && test -s "$gen/libimage_embed.cpp" && test -s "$gen/libimage_embed_literal.inc" || {
+            echo "build-release: generated target image is missing for $target; rebuild $cross first" >&2
+            exit 2
+        }
+        need_generated=0
+    fi
     if [ "$need_generated" = 1 ]; then
         mkdir -p "$gen"
         run_build "generate embedded sources" "$mkembed" src "$gen" "$target"
-        mkimage="build/release/mkimage-$target"
+        mkimage="$build_dir/release/mkimage-$target"
         run_build "stage2 builds target mkimage" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/tools/mkimage.cpp -o "$mkimage"
         run_build "generate embedded image source" "$mkimage" "$gen/libimage.bin" "$gen/libimage_embed.cpp"
     fi
@@ -231,8 +263,16 @@ for target in "${targets[@]}"; do
             echo "    built $plugins"
         fi
     else
-        cross="build/release/cross-$target"
-        run_build "stage2 generates target compiler" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -static -o "$cross"
+        if [ "$reuse_cross" = 1 ]; then
+            echo "    reusing $cross"
+        else
+            run_build "stage2 generates target compiler" "$stage2" "${flags[@]}" "${warn_flags[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -static -o "$cross"
+        fi
+        if [ "$cross_only" = 1 ]; then
+            test -x "$cross"
+            echo "    prepared cross compiler $cross"
+            continue
+        fi
         if [ "$build_normal" = 1 ]; then
             run_build "target compiler self-builds normal compiler" "$cross" "${flags[@]}" "${warn_flags[@]}" "${hosted[@]}" "${defines[@]}" -Isrc -I"$gen" src/unity.cpp -o "$out/$normal"
             test -s "$out/$normal"
@@ -248,6 +288,10 @@ for target in "${targets[@]}"; do
         fi
     fi
 done
+if [ "$cross_only" = 1 ]; then
+    echo "cross compilers prepared in $build_dir/release"
+    exit 0
+fi
 [ "${#assets[@]}" -gt 0 ] || { echo "build-release: no assets selected" >&2; exit 2; }
 
 if [ "$write_manifest" = 1 ]; then
