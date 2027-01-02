@@ -75,7 +75,12 @@ contains() {
     return 1
 }
 
-flags=(-std=c++23 -O3 -Wall -Wextra)
+flags=()
+if [ -n "${FTLC_FLAGS:-}" ]; then
+    read -r -a flags <<< "$FTLC_FLAGS"
+else
+    flags=(-std=c++23 -O3 -Wall -Wextra)
+fi
 warn_flags=()
 if [ -n "${WARN_FLAGS:-}" ]; then
     read -r -a warn_flags <<< "$WARN_FLAGS"
