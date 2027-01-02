@@ -618,7 +618,7 @@ jobs:
           - Tested compiler: ${PACKAGE_BASE}
           - Architecture: x86_64-linux
           - External CXX compiler: ${BOOTSTRAP_COMPILER_SOURCE:-g++-14}
-          - Build cache restored: ${RESTORE_BUILD_CACHE:-true}
+          - Build cache restored: ${RESTORE_BUILD_CACHE:-false}
           - Stage 1/2/3 outcomes: ${STAGE_SUMMARY}
           - tests suite: ${PASSED_TESTS}/${TOTAL_TESTS} passed (expected ${EXPECTED_OK}/${TOTAL_TESTS})
           - JIT integration: excluded from this run.
