@@ -411,3 +411,17 @@ The checkpoints below document the earlier integration work. They are not, by th
   4. Use the existing arena diagnostic/ASan build path where practical, and isolate with single-job/single-thread runs. Do not treat a clean ASan result as proof if the tested build bypasses the mmap arena.
   5. Commit an allocator or worker-pool fix only when the ownership/lifetime defect is identified. Do not disable `munmap()` or change the 2 MiB mapping strategy merely to suppress the symptom.
 - **Status:** source comparison and syscall-to-allocator correlation are complete. No new compiler source fix is justified yet; the exact faulting instruction and the caller of the three unmaps remain unobserved.
+
+
+### 9.12 LZCC executable-name isolation for internal backend re-entry (2027-01-02)
+
+- **Maintainer clarification:** the same compiler binary works under the `ftlc` name but faults when invoked under the `lzcc` name. This directs the investigation to the basename-selected LZCC driver path, not to an independently established mmap defect.
+- **Dispatch correction — `6f5f604`:** `main_on_large_stack()` now reads `LZCC_BACKEND` before applying basename detection. When the marker is present, `argv[0]` cannot set `invoked_lzcc`, `lzcc_cli_mode`, or `cli_display_name`. The backend marker still sets `lzcc_build_mode`, and the backend path still bypasses `lzcc_driver()`. A normal top-level invocation named `lzcc` continues to select the public GCC-compatible driver.
+- **Subprocess identity correction — `3a9082f`:** `lzcc_run()` now launches the internal compiler with `argv[0] = "ftlc"`, regardless of the installed executable name. It continues to execute the same binary via `/proc/self/exe` and passes `LZCC_BACKEND=1` in the child environment. Thus the public driver's name is no longer propagated into its internal FTLC backend process; backend mode is conveyed explicitly by the environment marker.
+- **Intended dispatch states:**
+  - Top-level `lzcc`, without `LZCC_BACKEND`: public LZCC driver selected.
+  - Internal child, with `LZCC_BACKEND=1`: FTLC compiler path selected, LZCC build mode retained, public wrapper bypassed, and neutral `argv[0]` used.
+  - Top-level `ftlc`, without `LZCC_BACKEND`: original FTLC compiler path unchanged.
+- **Static verification:** read back both changed files from the pushed branch. Confirmed the backend marker is checked before basename selection; the marker still enables `lzcc_build_mode`; it disables the public driver; internal subprocess arguments replace the parent `argv[0]` with `ftlc`; and the child environment still contains `LZCC_BACKEND=1`.
+- **Runtime status:** no local compiler build or real-hardware reproduction was available during this source-edit session. The changes directly remove the inherited `lzcc` basename from internal backend dispatch, but the original signal-11 reproduction must still be rerun on the affected machine before marking the crash fixed. Do not infer that the mmap allocator itself was defective from the earlier unmaps.
+- **Scope:** only `src/driver/main.cpp`, `src/driver/lzcc.cpp`, and this log were changed. No allocator, mmap, futex, or worker-pool behavior was altered.
