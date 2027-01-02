@@ -559,3 +559,18 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Expected effect:** the runtime's private __ftl_libc_exit import is emitted as host exit rather than left as an unresolved FTLC-private symbol; the pthread-detach bridge is handled consistently. This is a targeted repair of the forwarding seam, not a general C++ ABI compatibility change.
 - **Commits:** bf9ff803d9d2f375b4d5be86f593aec313936301 (apply forwarding during native import resolution); d93fa6773f63936cf704e81958f36e4f810ea96e (add bridge mappings to the shipped profile); 5d5acd0f9424ea81102fde2d0fb62f118208f8d2 and 55b2ddcef1a205ce78720b611cd1a6490663c639 (propagate forwarding arguments to all runtime-object build paths).
 - **Validation state:** verified the updated source and profile files on devel5, including all three runtime-object build paths. No compiler build, make clean tests CXX=lzcc reproduction, or post-change CI run has been executed here. The maintainer must test the pushed head; this checkpoint does not claim the unresolved-symbol failure is confirmed fixed.
+
+
+## 8.26 Keep Dynamic Loading Enabled Alongside the glibc Bridge (2027-01-02)
+
+The latest `dlopen` failures suggest a regression at the boundary between the built-in glibc bridge and ordinary dynamic symbol loading. In `src/driver/main.cpp`, `Ftl::dynamic_loading` was set to `l.dlopen && !Ftl::glibc_bridge`. Thus enabling `-fdlopen` on a target with the glibc bridge enabled also disabled the general dynamic-loading mode.
+
+The corresponding `lzcc` branch keeps these modes independent: `Ftl::dynamic_loading = l.dlopen` and `Ftl::glibc_bridge = l.glibc_bridge`. The devel5 assignment was changed to match that separation while retaining its current option parsing:
+
+```cpp
+Ftl::dynamic_loading = l.dlopen;
+```
+
+This is a speculative one-line correction, not a confirmed root cause. It is intended to let the compiler retain dynamic symbol-loading behavior while also using the glibc startup bridge. No local build or test was run after this change; CI/user testing is required to determine whether it addresses the missing bridge entry and unresolved by-address wrappers.
+
+Commit: `3e1360e2b814f4ce2f75ea1726da86223f12d7c1`.
