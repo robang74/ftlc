@@ -123,15 +123,36 @@ jobs:
           git -C tests ls-tree -r --name-only HEAD | grep -E '^tests/(run\.sh|driver\.sh|compat/check\.sh|cpp_object/check\.sh|daemon/check\.sh|dlopen/.*\.cpp)$' || true
           git -C tests status --short
 
+      - name: Apply LZCC product-name adjustments to the pinned test suite
+        id: lzcc-test-patch
+        if: steps.submodule.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch="$GITHUB_WORKSPACE/patches/lzcc-tests-product-identity.patch"
+          test -s "$patch"
+          if git -C tests apply --reverse --check "$patch" >/dev/null 2>&1; then
+            echo "LZCC product-name patch is already applied."
+          else
+            git -C tests apply "$patch"
+            echo "Applied LZCC product-name patch to the pinned test checkout."
+          fi
+
       - name: Preflight test files and compiler host
         id: test-preflight
         if: always()
         continue-on-error: true
         shell: bash
+        env:
+          LZCC_TEST_PATCH_OUTCOME: ${{ steps.lzcc-test-patch.outcome }}
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/test-preflight.log) 2>&1
           ready=1
+          if [[ "$LZCC_TEST_PATCH_OUTCOME" != success ]]; then
+            echo "LZCC product-name test patch did not apply successfully (outcome=$LZCC_TEST_PATCH_OUTCOME)."
+            ready=0
+          fi
           if [[ "$(uname -m)" != x86_64 ]]; then
             echo "Unsupported runner architecture: $(uname -m); tests is intentionally x86_64-only."
             ready=0
@@ -256,7 +277,7 @@ jobs:
           echo "asset_build_outcome=success" >> "$GITHUB_OUTPUT"
           echo "asset_dir=dist" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare LZCC product binary and FTLC test launcher
+      - name: Prepare LZCC product binary
         id: prepare-test-compiler
         if: steps.compiler-build.outputs.asset_build_outcome == 'success'
         shell: bash
@@ -272,14 +293,6 @@ jobs:
           build/lzcc --version | tee artifacts/logs/lzcc-version.log
           grep -q '^lzcc ' artifacts/logs/lzcc-version.log
 
-          # driver.sh covers FTLC-only CLI commands (for example run/--facts).
-          # Route those tests through the product binary with an explicit mode
-          # override; all product-facing suites receive build/lzcc directly.
-          cat > build/ftlc-driver <<'EOF'
-          #!/bin/sh
-          exec "$(dirname "$0")/lzcc" --driver=ftlc "$@"
-          EOF
-          chmod +x build/ftlc-driver
 
       # Cache saving remains enabled when restore_build_cache is false.
       - name: Save compiler seed
@@ -311,7 +324,7 @@ jobs:
         run: |
           set -euo pipefail
           exec > >(tee -a artifacts/logs/driver.log) 2>&1
-          bash tests/tests/driver.sh build/ftlc-driver
+          bash tests/tests/driver.sh "$TEST_COMPILER"
 
       - name: C ABI and compatibility tests
         id: test-compat
