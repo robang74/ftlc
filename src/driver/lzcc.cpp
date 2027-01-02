@@ -563,6 +563,7 @@ int lzcc_driver(int argc, char** argv) {
     String rt = tmp.file("runtime.o");
     {
         Vec<String> a{program_name(), "--runtime-object", "-o", rt};
+        for (const String& f : forward_args) a.push_back(f);
         int r = lzcc_run(a);
         if (r != 0) return r;
     }
