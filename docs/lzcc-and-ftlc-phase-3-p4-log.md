@@ -227,6 +227,7 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Carry-overs & kept deltas:** File stamps, hidden-spec/var-template locality, `flat_map`/`flat_set` cleanup, and `alias.cpp`/`builtins.cpp`/`simplify.cpp`/`unroll.cpp`/`slp.cpp`/`cfg.cpp`/`memory.cpp`/`support.cpp`/`core.c`/`malloc.c`/`a64.c` fast paths were already present; kept `include_expand.cpp` guard span, `parse_decls.cpp`/`parse_exprs.cpp` ODR/reflection/char8 superset, `__ftl_dl_dlsym`, `__ftl_va_view`, deferred-free allocator, and `__FTL_FE_INVALID`.
 - **Next work:** Port vanilla whole-program cache + LZCC `module_key`/eligibility; implement build/link seams; reconcile `dlopen`/`glibc_bridge`; run AArch64 (QEMU/native/freestanding), x64 (VEX/flags/memo), and `-fdlopen` validation gates; decide FTL TS scope.
 
+---
 
 ## 8. Phase 3 Part 12 — Independent Original-Author `lzcc` Merge Comparison & Alignment Plan (2027-01-01)
 
@@ -283,7 +284,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - The current comparison is source/tree inspection only. No build, JIT execution, ABI compatibility test, QEMU run, or CI result is claimed by this checkpoint.
 - **Baseline CI finding (addressed):** at the captured baseline, neither `.github/workflows/dotests.yml` nor the Makefile invoked the pinned JIT/raw-function tests. They are now wired into both paths by checkpoint 8.10; actual execution remains pending.
 
-
 ### 8.6 Implementation Checkpoint 1 — Size-Safe Compiler API v3 (2027-01-01)
 
 - **Commit:** `fe023aaee7e447910232bd66d9d25bbae0d30202` (pushed to `devel5`).
@@ -293,7 +293,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Static review performed:** confirmed the existing v2 declaration is not enlarged; v3 has a distinct type and exported version/compile entry points; the API call passes bounded `StringView` values synchronously and clears the global memory-source views after the call; in-memory source is excluded from caching. The `compile.hpp` wrapper uses the explicit v3 ABI version function before invoking the v3 symbol.
 - **Not yet verified:** no compiler build, C/C++ ABI binary compatibility test, in-memory include test, raw function generation test, or runtime execution has been run. Next step is x86-64 raw function backend implementation, then JIT/native module work and CI wiring.
 
-
 ### 8.7 Implementation Checkpoint 2 — x86-64 Raw Function Emission (2027-01-01)
 
 - **Commit:** `5c7d59d49cd02bd3b407028f50f9b16ce5db6cc1` (pushed to `devel5`).
@@ -302,7 +301,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Preserved existing AArch64 behavior:** `devel5` already had the AArch64 raw-function selection path, which accepts only the relocation-free subset. Documentation now distinguishes x86-64 constant-pool support from the stricter AArch64 restriction.
 - **Static review performed:** compared the patch against original-author commit `3b35cfd`; checked `SymReloc` members (`pool`, `rel`, `index`, `addend`), `PoolReq` kinds, `FuncCode` code/pool/call vectors, and existing `write_output_file` API on `devel5`. The branch already handled `--emit-function` command-line parsing and AArch64 function output.
 - **Not yet verified:** no x86-64 binary build/run, executable mapping test, relocation rejection test, or `tests/jit/check.sh` run yet. The code follows the original-author implementation, but dynamic validation remains mandatory.
-
 
 ### 8.8 Implementation Checkpoint 3 — AArch64 Native Object Support and Cross-Arch Driver Alignment (2027-01-01)
 
@@ -337,7 +335,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Architecture:** the existing raw-function shell test is x86-64-only. The native-module check recognizes x86-64/AArch64 Linux; AArch64 execution is not exercised by the current x86-64 GitHub runner and needs a dedicated arm64 runner/QEMU environment.
 - **Not yet verified:** no CI workflow has run after these changes. The test scripts and workflow wiring are committed for the next manual `workflow_dispatch`; no pass is claimed by this log entry.
 
-
 ### 8.11 Test-Infrastructure Corrections and Static Recheck (2027-01-01)
 
 - **Commits:** `dd28dda331cd4a505b9c2ef97a7c9ee6a9b1bd35` restored the Makefile from its clean pre-JIT revision and reapplied the test hooks, and `2fa4b594b89a58c68a4090859d9f5d2136c1dfa1` removed shell-variable escaping from the newly inserted recipe by using make-expanded compiler paths and status files for daemon/JIT outcomes.
@@ -345,7 +342,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Static checks:** the current Makefile has one default-goal/header block, the JIT runner calls both `tests/jit/check.sh` and `tools/jit-api-check.sh`, and the workflow contains the matching test step, outcome accounting, and summary entry. The CI preflight checks the new script/source paths.
 - **Small robustness adjustment:** in-memory source reading now avoids calling `String::append` with an empty view; the native JIT smoke test explicitly includes `<cstddef>`.
 - **Not verified:** no local Makefile parse, build, shell-script execution, workflow run, ABI binary-compatibility check, x86-64 JIT execution, or AArch64/QEMU test has been performed. These commits address static issues found during review; they are not validation results.
-
 
 ### 8.12 Final Static Review Checkpoint (2027-01-01)
 
@@ -355,7 +351,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Remote static recheck:** `devel5` contains the complete expected test hooks in `Makefile` and `.github/workflows/dotests.yml`; the Makefile was reconstructed from the clean pre-JIT revision before the additions, and the follow-up uses make-expanded compiler paths/status files rather than new shell variables. The workflow preflight uses one continuation backslash per continued line.
 - **CI status:** no push-triggered workflow run or commit status was returned for this checkpoint. The test workflow remains available for manual dispatch; no CI success is claimed.
 - **Validation still required:** build/self-host, the full `make tests` suite, workflow dispatch, v2 ABI binary compatibility, v3 in-memory source compile, x86-64 JIT module compile/lookup/call/destroy, and native-object/JIT execution on AArch64 Linux.
-
 
 ### 8.13 Bootstrap Blocker — Duplicate Namespace Close (2027-01-01)
 
@@ -417,7 +412,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Alignment progress:** the above are targeted backports identified from the latest test output, not completion of the full 83-path behavioral audit described in §8.14. Continue the branch comparison across frontend, ABI/API, driver, runtime, backend and target paths. Keep JIT expansion and the broad build/test campaign deferred until that alignment pass is complete.
 - **Validation state:** only remote source/tree inspection and Git object/ref checks have been performed in this environment. No local compiler build, Makefile run, post-change test-suite execution, JIT run or GitHub Actions success is claimed. The latest user-provided test report predates commits 5a59182 and cf38ecd; their effect must be measured by a fresh run after the alignment phase.
 
-
 ### 8.15 Stage-1 Build Blocker — Stale Callback Conversion Name (2027-01-02)
 
 - **Reported compiler error:** `src/front/sema_funcptr.cpp:1626: callback_address was not declared`.
@@ -440,7 +434,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Next action:** first resolve and record the actual Stage-1 compiler diagnostic from the retained build log. Do not treat the current skipped JIT result as a JIT regression, and do not mark JIT integration complete until the x86-64 tests and the available AArch64/API checks have executed successfully.
 - **Validation state:** workflow gating, runner scope, JIT API smoke coverage, and the loader's TLS/fini limitations were checked from the current source and pinned test submodule. No JIT test was executed in the reported run; no new runtime/build success is claimed.
 
-
 ### 8.17 Full Compiler/Test Run — Compiler Green, Integration Suites Still Red (2027-01-02)
 
 - **Latest maintainer-provided result:** stage 1/2/3 = `ok / ok / ok`; compiler build and release asset build = success; preflight, driver, and daemon = success; aggregate tests = `422/467` (threshold `415/467`). Despite exceeding the aggregate threshold, the workflow correctly fails because several required integration suites failed.
@@ -459,7 +452,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Validation state:** stage 1/2/3 and release asset build success are reported by the maintainer's workflow output. The suite failures above are also maintainer-reported. No local reproduction or post-failure fix has been performed in this checkpoint. The JIT-specific log contents were not included in the supplied excerpt and remain required for diagnosis.
 - **Sequencing:** continue the selective alignment audit, but prioritize the concrete failing integration boundaries now that a full compiler build is green. No new JIT feature scope is authorized; focus on completing and validating the existing JIT integration.
 
-
 ### 8.18 JIT Shared-Library Build ICE — Exact Reproduction Boundary (2027-01-02)
 
 - **Workflow:** [dotests run 53221818046](https://github.com/robang74/ftlc/actions/runs/53221818046), source HEAD `9379fabd4c5e5d6d7bf39fcd141e6bcac85ec943`; diagnostic artifact `lzcc-0.5.10-9379fab-x86_64-linux-diagnostics`.
@@ -476,7 +468,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Interpretation:** classify this as a compiler ICE in the `-fPIC -shared -DLZCC_LIBRARY` compilation path (with cross-TU virtuals enabled and four jobs), not as a JIT runtime failure. The passing stage 1/2/3 executable builds do not cover this combination: they build `src/unity.cpp` as a static executable, with different optimization/driver flags.
 - **Next diagnostic step:** reproduce the shared-library command with `FTLC_JOBS=1` and `FTLC_JOBS=4`, retaining the temporary build log and any core/backtrace; then vary one axis at a time (`-fPIC`, `-shared`, `-DLZCC_LIBRARY`, `--allow-cross-tu-virtual`, `-O2`). Do not change JIT loader/API code until the compiler crash is localized.
 - **Validation state:** the release metadata, pinned test script, workflow job log, and diagnostic artifact were inspected. No local reproduction, stack trace, root cause, or implementation fix is available yet. The earlier §8.17 statement that the JIT-specific diagnostic was still missing is superseded by this checkpoint.
-
 
 ### 8.19 Devel4 Native-Import Bootstrap Failure — Attribution Correction (2027-01-02)
 
@@ -505,7 +496,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Relationship to the hardware report:** as clarified by the maintainer, original `ftlc` builds the source successfully, while the subsequent self-build using the prebuilt `devel4` `lzcc` fails on a native import named `__ftlc__...`. That is a `devel4` bootstrap/compiler issue and is not evidence of a `devel5` source regression.
 - **Validation:** the release metadata, full workflow job step outcomes, and job log were inspected. The workflow correction is source-reviewed only; this commit does not claim a new self-hosting build or passing test run. The existing prerelease asset was not deleted by this change and should be treated as mislabeled external-bootstrap bytes, not a `devel5` compiler release.
 
-
 ### 8.22 Function-Address Constants — Missing Original-Branch Frontend Fix (2027-01-02)
 
 - **Failing no-cache run:** [dotests run 53232488433](https://github.com/robang74/ftlc/actions/runs/53232488433), tested source HEAD `b68a928fea0dc5cfec46d1902ebf7650b456348c`, with build-cache restoration disabled. Stage 1/2/3 and release-asset build completed. The retained JIT log reports a signal-11 ICE while building `liblzcc.so` from `src/unity.cpp` with `--allow-cross-tu-virtual -std=c++23 -O2 -fPIC -shared -DLZCC_LIBRARY` and `FTLC_JOBS=4`. Other failures in the same run include the C-ABI `c_api_lib.c` ICE, the C++ object `one.cpp` ICE, glibc bridge-start omissions, and undefined `__ftl_by_address` wrappers for `__ftl_ld`/`__ftl_ldiv`.
@@ -517,7 +507,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Selective port:** applied the exact three-part frontend correction to `src/front/ast.h`, `src/front/parse_decls.cpp`, and `src/front/parser_impl.h`. This is a confirmed omitted change in the branch comparison and is directly relevant to function-address constants/function-pointer interop. It is not a broad merge of the `3b35cfd` commit.
 - **Other JIT/native fixes checked:** the `__ftl_native_no_fn` fallback stub from `34f2ee5` is already present in devel5's `src/ir/jit_names.cpp`; the C-ABI register-passing passes are also already present. They were not re-imported.
 - **Validation state:** the source changes have been applied and are being pushed with this log entry. No rebuild or JIT rerun has yet occurred; therefore this fixes a demonstrated alignment omission but is not yet a verified resolution of the signal-11 crash or the remaining glibc/C-ABI failures.
-
 
 ### 8.23 GCC 14 No-Cache Integration Run — Compiler Failures Across Independent Suites (2027-01-02)
 
@@ -540,7 +529,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Next investigation order:** (1) reproduce the three signal-11 ICEs with retained backtraces and compare their common compiler phase; (2) fix the C++ object-mode/main handling and C ABI crash; (3) fix the missing glibc bridge entry and `__ftl_ld`/`__ftl_ldiv` wrappers; (4) triage the language/multi-file regressions against the pinned test source and original-author `lzcc` branch; (5) rerun the JIT test only after `liblzcc.so` compiles. Keep the failing compiler binary and logs from this exact no-cache run as the regression baseline.
 - **Validation state:** the diagnostic artifact `lzcc-0.5.10-2f42734-x86_64-linux-diagnostics` (Actions artifact ID `18439593011`) and its nested test-log archive were inspected. No source fix or successful rerun is claimed in this checkpoint.
 
-
 ### 8.24 Backport of Post-devel4 Fixes from the Independent `lzcc` Branch (2027-01-02)
 
 - **Comparison correction:** `devel4` and `lzcc` have substantially diverged histories, so the raw ahead/behind count is not a useful integration measure. Review was done against shared source paths and the concrete post-devel4 commits on `lzcc`, especially `86f21bdf9b5fb70a7cc9398b276ec9576afc7f74` and `3b35cfd21b2708914747adb46e252a425a71e7c8`.
@@ -550,7 +538,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Unresolved symbol report:** the reported `__ftlc__libc_exit` failure while using `CXX=lzcc` to compile `mkembed.cpp` has not yet been reproduced from a retained command/log in this workspace. Neither backport is claimed as a fix for that symbol-resolution error. It needs a minimal exact invocation and full diagnostic, including whether the compiler is invoked as `ftlc` or `lzcc`, its flags, and the final link step.
 - **Current source commits:** `bdf4b4725b858bc78e08b387775f61943ffc34e6` (library-mode preprocessing ownership); `a32b6cf213d7ebec60a29cff9e151d533e2e96ab` (folded variable-template reference). Both are pushed to `devel5`.
 - **Validation:** source-level comparison and backport only. No local compiler build, Makefile `CXX=lzcc` reproduction, or post-backport CI run has been executed in this checkpoint.
-
 
 ### 8.27 Devel6 Reset, Selective Bugfix Carry-Forward, and JIT-Excluded Test Scope (2027-01-02)
 
@@ -566,7 +553,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Changesets:** preprocessing `1e0758d723a736f65fda492d9ccaa2df8f75cf38`; Expr classification `b9c0a363c440435bcf52c7e3822ed40262725dee`; decltype qualifier lookup `de78e01a2a7020e50421fc4cc697747c384da469`; parser folded-var classification `aa6a1f65207707d0e1706d800f52a127b3570f47`; var-template reference `7877b759ceeea5c2dab858f92916c0580bb826c6`; missing source import `d6f4088ded91e1b602cea4f20bab9d6ecda1c47f`; Makefile `433598272f000bc603d5eb268021f8571fa2cd00`; test workflow `96933ab656e3f949bf435e9874f32861b2d992b8`.
 - **Validation state:** source and workflow changes are pushed, but no local build or new CI run has been executed after these changes. The previous run's preflight failure is the only CI evidence inspected for this branch state. Release workflow and metadata edits are source-reviewed only.
 
-
 ### 8.28 Branch-Ref Fallback Correction and Final devel6 Audit (2027-01-02)
 
 - **Makefile branch detection:** the initial `BRANCH_NAME` fallback used shell parameter expansion inside Make's `$(shell ...)` expression. Replaced that fallback with `printenv GITHUB_HEAD_REF || printenv GITHUB_REF_NAME || printf '%s' detached`, while keeping `git symbolic-ref --short HEAD` as the preferred local branch name. This avoids Make expanding shell `${...}` syntax prematurely. Commit: `07d597def9ceb44867e6c46fed1e3796affb4aaa`.
@@ -574,7 +560,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Final source audit:** `src/driver/main.cpp` and `src/driver/lzcc.cpp` remain byte-identical to `devel4`; none of the speculative `devel5` runtime-forwarding or dynamic-loading changes were copied. `src/unity.cpp` continues to include `api/library.cpp` only; the imported `src/api/jit.cpp` remains intentionally unlinked and excluded from tests.
 - **JIT/test audit:** no JIT runner/helper/log references remain in the test workflow or Makefile execution/preflight paths; only explicit `jit_suite=excluded` metadata remains. Test threshold is 414. The release workflow exposes the source ref in its job outputs, summary, and new release notes. The test workflow records it in identity, build manifest, release notes, fallback metadata, and summary.
 - **Validation state:** final file contents and branch pointers were checked through the GitHub API. No local compiler build, Makefile test run, release build, or post-change GitHub Actions run has been executed. Therefore the next CI result is still required to establish that the revised build/test system passes.
-
 
 ### 8.29 Test-Release Markdown Backticks Were Executed by the Shell (2027-01-02)
 
@@ -584,7 +569,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Makefile helper audit:** the `Makefile` at both the published run's commit and current `devel6` contains no reference to `tools/jit-api-check.sh` or `tools/jit/*`. Its `check-test-submodule` loop requires only the five non-JIT test runners, and the tests recipe runs no JIT check. If a local `make tests` still reports that missing path, it is not coming from the current tracked Makefile contents; verify the checkout/ref and local edits with `git rev-parse HEAD` and `git grep -n 'jit-api-check.sh' -- Makefile`.
 - **Validation state:** the release template and summary fixes are source-reviewed and pushed. The successful workflow's archived identity and release-notes files were inspected. No new Actions run has yet exercised the corrected heredoc.
 
-
 ### 8.30 Explicit Branch Output in Summary and Refreshable Release Notes (2027-01-02)
 
 - Added `SOURCE_BRANCH: ${{ steps.identity.outputs.source_branch }}` explicitly to the final job-summary step as well as the assembler step; this removes dependence on implicit job environment propagation for user-facing metadata.
@@ -592,13 +576,10 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Commits:** workflow metadata/backtick fix `311bb6505f1de9ff090cfb10d3976fe4a811ddd1`; project log `e95ae8a43bcfc84eca1e12855e0bd6b2e2dc0228`; this follow-up records the explicit summary binding and release-note refresh behavior.
 - **Validation:** source inspection only; no new CI run or release publication was executed after these changes.
 
-
 ### 8.31 Literal Architecture Label Escaping (2027-01-02)
 
 - The unquoted release-notes heredocs also contained literal Markdown inline code around `x86_64-linux`; this was another unintended shell command substitution and explains the blank Architecture field. Escaped the backticks in both release-notes templates.
 - This completes escaping of every interpolated or literal Markdown-code field in the release-notes heredocs. No new Actions run has yet validated the rendered output.
-
-
 
 ### 8.32 Deferred glibc Bridge Investigation and Idempotent Test-Release Refresh (2027-01-02)
 
@@ -607,7 +588,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Reported release failure:** the run for HEAD `1bfffe3` verified the compiler-package and log-archive checksums, then the release operation returned HTTP 500 from the GitHub release API (`/releases/507238383`). The supplied excerpt does not establish which individual `gh` subcommand received the 500; the workflow now retries transient failures and checks for a release after an ambiguous create failure.
 - **GitHub API failure handling:** a release lookup now treats only HTTP 404 / “not found” as absence. Other lookup failures, including transient 5xx responses, are retried and then fail safely rather than falling through to duplicate release creation. Asset uploads and release edits also receive bounded retries. If a release-create request fails ambiguously, the workflow rechecks the tag before deciding whether creation failed.
 - **Validation state:** workflow and log source changes are committed; no new Actions run has yet validated release replacement or the Ubuntu 24.04 bridge behaviour. The bridge investigation remains deferred.
-
 
 ### 8.33 Current devel6 Baseline — Direct devel5 Tip Comparison and Alignment Plan (2027-01-02)
 
@@ -668,8 +648,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 4. Review AArch64 native-object support and the v3/JIT/API feature set separately, with focused target-specific and ABI tests before any adoption.
 5. Validation for this checkpoint is **remote source/tree inspection only**. No local build, compiler bootstrap, runtime test, ABI test or GitHub Actions run has been executed for these proposed backports. The earlier devel6 non-JIT result recorded in §8.29 is a baseline at its own historical head and is not validation of the changes below.
 
-
-
 ### 8.34 Selective devel5 Correctness Backports Applied to devel6 (2027-01-02)
 
 - **Target:** `devel6`; four small source commits were pushed sequentially with fast-forward file updates. The captured branch head before updating this log is `bd29027320a90bd4cfb2b2d576c72af52b235250`.
@@ -681,7 +659,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Scope deliberately not imported:** no changes to `sema_funcptr.cpp` / `parser_impl.h` foreign-call dispatch, `dynamic_loading`, glibc bridge, libc forwarding, AArch64 relocation/native-object support, compiler API v3, raw-function emission, JIT loader, Makefile, or CI workflows. These remain subject to the dependency-complete audits in §8.33.3.
 - **Validation state:** only remote source edits and GitHub blob inspection were performed. No local compilation, bootstrap, unit/integration suite, runtime/ABI check, QEMU run or GitHub Actions result has been obtained for these four commits. Their correctness rationale is source-level; the next no-cache test run must specifically check the unnamed-namespace using-declaration case, incomplete `is_base_of` case, concurrent/multi-TU preprocessing and the parallel-lowering path.
 - **Next:** preserve this four-commit checkpoint; then perform the separately scoped glibc bridge/function-pointer/runtime-forwarding audit before adopting further devel5 behavior.
-
 
 ### 8.35 Original-lzcc Comparison — glibc Bridge and Callback Data Flow (2027-01-02)
 
@@ -700,7 +677,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Validation state:** remote source/tree inspection and the two-file commit only. No compiler build, bootstrap, runtime callback test, dlsym/dlopen test, Ubuntu 24.04 reproduction or GitHub Actions result has been run after `02f6749`.
 - **Next:** finish comparing and, where justified, selectively port the variadic-pointer and target-specific foreign-call paths. Then proceed to runtime forwarding as task 2.
 
-
 ### 8.36 Clang Host Toolchain and Correction to Bridge-Mode Assessment (2027-01-02)
 
 - **Makefile commit:** `4dffff580acbb1a4e7ec72523c4abd12c6f124e4` (after the original Makefile support commit `37ca554cb9cdcdf80c45a52caf1cc32f73cb2c62`; the latter's compiler-detection shell quoting was simplified in the follow-up).
@@ -712,7 +688,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Validation state:** Makefile source reviewed after push; version extraction uses the Clang `--version` banner and GCC's version dump as separate paths. No local Clang 15 build or GitHub Actions run has yet confirmed the entire bootstrap. Verify with `make clean && make CXX=clang tests` on Ubuntu 24.04, then use the exact failing bridge command/tests separately.
 - **Next:** resume task 1 with the target-specific foreign-call adapters and then runtime forwarding (task 2). Preserve the current devel6 API v2 and JIT-excluded baseline.
 
-
 ### 8.37 Native-object C Linkage for the libc Exit Hook (2027-01-02)
 
 - **Reproduction:** make clean tests CXX=lzcc now gets through host-toolchain detection but fails while compiling src/tools/mkembed.cpp. After the callback-runtime references were gated, the remaining import diagnostic is __ftl_libc_exit.
@@ -721,7 +696,6 @@ A recursive Git-tree comparison of the captured branch heads found:
 - **Correction:** commit 7df8a779b3b1438b266d4f4ec427ce32cdce54b1 changes the declaration to guarded extern "C" in C++ mode and leaves the ordinary C declaration in C mode. The call site and exported symbol spelling are unchanged.
 - **Related callback-import correction:** commit 6434487037392c0cdff177c8bcdcacffdca4b227 gates __ftl_callback_enter, __ftl_callback_prepare, and __ftl_callback_other on loads_libraries(), restoring the previous identity fallback for builds that do not load external libraries.
 - **Validation state:** the source and GitHub commits were inspected after the edits. No local or CI build has yet tested this extern "C" correction. The next check is the same make clean tests CXX=lzcc command; the native-object importer should then accept this scalar C import, but subsequent blockers remain unknown.
-
 
 ### 8.38 Runtime C Linkage Metadata in C++ Native-Object Builds (2027-01-02)
 
