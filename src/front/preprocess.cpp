@@ -5709,7 +5709,7 @@ struct Preprocessor {
                 : pf(*m.program_files), pp(m.all, none, lx, std::make_shared<MacroTable>(m.macros)) {
                 lx.includes = m.lx.includes;
                 lx.strings.resize(m.strings_at);
-                std::copy(m.lx.strings.begin() + isize(m.strings_own), m.lx.strings.end(), lx.strings.begin() + isize(m.strings_own));
+                std::copy(m.lx.strings.begin() + isize(m.strings_own), m.lx.strings.begin() + isize(m.strings_at), lx.strings.begin() + isize(m.strings_own));
                 pf.main_lines = &main_lines;
                 pp.macros.text_lx = &lx;
                 pp.trial = true, pp.strict_directives = m.strict_directives;
@@ -5720,10 +5720,11 @@ struct Preprocessor {
         Vec<Token>& to = *dst;
         const auto& units = program_files->units;
         const usize n = units.size(), names_each = 2048, base = to.size();
-        lines_from = program_files->next_line, strings_at = u32(lx.strings.size());
+
         Vec<UnitOut> outs(n);
         u64 total = 0;
         Vec<u32> order = largest_first(n, [&](usize u) { return u64(file_span(units[u].root).size()); }, total);
+        lines_from = program_files->next_line, strings_at = u32(lx.strings.size());
         u32 names_at = interner().trial_room(apart_threads * names_each);
         Atomic<usize> next{0}, seats{0}, lost{0};
         parallel_team(apart_threads, apart_work, [&] {
