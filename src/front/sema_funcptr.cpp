@@ -1524,6 +1524,12 @@ Expr* Parser::fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc lo
     for (Expr*& a : sses) c->args().push_back(a ? a : cast(int_lit(0, int_type, loc), double_type));
     return c;
 }
+bool Parser::loads_libraries() const {
+    if (glibc_bridge || !target_loads_libraries) return glibc_bridge;
+    auto f = runtime_.find("dlsym");
+    return f != runtime_.end() && f->second->referenced;
+}
+
 Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc) {
     bool narrow = rt->kind != TypeKind::Void && !rt->is_float() && rt->size < 4;
     Expr* c = mk(ExprKind::Call, narrow ? long_type : rt, loc);
@@ -1532,7 +1538,13 @@ Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc) {
     Var* id = in->params[in->fp_id];
     c->args().push_back(var_node(id, id->ty, loc));
     for (Var* p : in->params)
-        if (p != id) c->args().push_back(var_node(p, p->ty, loc));
+        if (p != id) {
+            Expr* a = var_node(p, p->ty, loc);
+            if (Type* t = Types::unqual(p->ty);
+                loads_libraries() && t->kind == TypeKind::Ptr && !t->mem_of && t->base && t->base->kind == TypeKind::Func)
+                a = fp_to_raw_arg(a, t, loc);
+            c->args().push_back(a);
+        }
     return narrow ? cast(rt->size == 1 ? cast(c, uchar_type) : c, rt) : c;
 }
 Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc) {
@@ -2177,10 +2189,6 @@ bool Parser::host_fp_callee(Func* f) const {
 }
 
 Func* Parser::raw_callback_thunk(Func* target, Type* fty, SrcLoc loc) {
-    if (!glibc_bridge && c_abi_fn(target)) {
-        Type* vt = visible_func_type(target);
-        if (vt && sig_key(vt) == sig_key(fty)) return target;
-    }
     Func* t = arena().make<Func>();
     t->name = interner().intern("__ftl_cb_thunk." + std::to_string(fp_raw_serial_++));
     t->loc = loc;
@@ -2206,9 +2214,8 @@ Func* Parser::raw_callback_thunk(Func* target, Type* fty, SrcLoc loc) {
     for (usize i = t->hidden; i < t->params.size(); ++i) args.push_back(var_ref(t->params[i], loc));
     Expr* c = call_func(target, std::move(args), loc);
     Stmt* body = mk_stmt(StmtKind::Block, loc);
-    if (glibc_bridge)
-        body->list().push_back(expr_stmt(
-            cast(call_func(runtime_func("__ftl_callback_enter"), {}, loc), void_type), loc));
+    body->list().push_back(expr_stmt(
+        cast(call_func(runtime_func("__ftl_callback_enter"), {}, loc), void_type), loc));
     if (fty->base->is_aggregate() && t->hidden) {
         if (!same_type(c->ty, fty->base)) c = cast(c, fty->base);
         Expr* slot = un(ExprKind::Deref, fty->base, var_ref(t->params[0], loc));
@@ -2216,6 +2223,9 @@ Func* Parser::raw_callback_thunk(Func* target, Type* fty, SrcLoc loc) {
         body->list().push_back(return_of(nullptr, loc));
     } else if (fty->base->kind == TypeKind::Void) {
         body->list().push_back(expr_stmt(c, loc));
+    } else if (Type* r = Types::unqual(fty->base);
+               r->kind == TypeKind::Ptr && !r->mem_of && r->base && r->base->kind == TypeKind::Func) {
+        body->list().push_back(return_of(fp_to_raw_arg(c, fty->base, loc), loc));
     } else {
         Stmt* r = mk_stmt(StmtKind::Return, loc);
         r->expr = same_type(c->ty, fty->base) ? c : cast(c, fty->base);
@@ -2271,9 +2281,8 @@ Func* Parser::fp_to_raw_helper(Type* fty, SrcLoc loc) {
     fp_to_raw_[std::move(sk)] = h;
     Override in_h(fn_, h);
     Stmt* body = mk_stmt(StmtKind::Block, loc);
-    if (glibc_bridge)
-        body->list().push_back(expr_stmt(
-            call_func(runtime_func("__ftl_callback_prepare"), {var_ref(idv, loc)}, loc), loc));
+    body->list().push_back(expr_stmt(
+        call_func(runtime_func("__ftl_callback_prepare"), {var_ref(idv, loc)}, loc), loc));
     for (auto [id, target] : targets) {
         Func* raw = raw_callback_thunk(target, fty, loc);
         Var* slot = raw_fn_slot(raw, loc);
@@ -2282,11 +2291,8 @@ Func* Parser::fp_to_raw_helper(Type* fty, SrcLoc loc) {
         s->body = block_of({return_of(var_ref(slot, loc), loc)}, loc);
         body->list().push_back(s);
     }
-    if (glibc_bridge)
-        body->list().push_back(return_of(
-            call_func(runtime_func("__ftl_callback_other"), {var_ref(idv, loc)}, loc), loc));
-    else
-        body->list().push_back(return_of(var_ref(idv, loc), loc));
+    body->list().push_back(return_of(
+        call_func(runtime_func("__ftl_callback_other"), {var_ref(idv, loc)}, loc), loc));
     h->body = body;
     return h;
 }

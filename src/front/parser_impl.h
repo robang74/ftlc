@@ -2189,6 +2189,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     static bool fp_words(const Type* t);
     Expr* fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc loc);
     Expr* fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc);
+    bool loads_libraries() const;
     Stmt* fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc);
     static bool fp_type(const Type* t) {
         return t && t->kind == TypeKind::Ptr && t->base && t->base->kind == TypeKind::Func;
