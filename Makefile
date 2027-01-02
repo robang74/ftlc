@@ -407,7 +407,8 @@ $(BUILD_DIR)/lzcc: $(DESTDIR)/lzcc-x64-linux | $(BUILD_DIR)
 	cmp "$@" "$(BUILD_DIR)/stage2"
 
 $(BUILD_DIR)/ftlc-driver: $(BUILD_DIR)/lzcc | $(BUILD_DIR)
-	printf '%s\\n' '#!/bin/sh' 'exec "$(abspath $(BUILD_DIR)/lzcc)" --driver=ftlc "$@"' > "$@"
+	echo '#!/bin/sh' > "$@"
+	echo 'exec "$(abspath $(BUILD_DIR)/lzcc)" --driver=ftlc "$$@"' >> "$@"
 	chmod +x "$@"
 
 # CI-equivalent package: build only x64-linux/normal, run tests and keep logs.
