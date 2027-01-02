@@ -881,7 +881,7 @@ jobs:
           fi
 
           if [[ "$PUBLISH_RELEASE" == true ]]; then
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false --notes-file "$notes_file"
             echo "Published public prerelease: $RELEASE_TAG"
             echo "- Public prerelease: https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
           else
@@ -908,6 +908,7 @@ jobs:
           VERSION: ${{ steps.identity.outputs.version }}
           SHORT_SHA: ${{ steps.identity.outputs.short_sha }}
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
+          SOURCE_BRANCH: ${{ steps.identity.outputs.source_branch }}
           PUBLISH_RELEASE: ${{ inputs.publish_release }}
           BUILD_RESULT: ${{ steps.compiler-build.outputs.stage3_outcome || 'skipped' }}
           ASSET_BUILD_RESULT: ${{ steps.compiler-build.outputs.asset_build_outcome || 'skipped' }}
