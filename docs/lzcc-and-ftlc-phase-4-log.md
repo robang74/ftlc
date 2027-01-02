@@ -387,3 +387,11 @@ The checkpoints below document the earlier integration work. They are not, by th
 - **Build behavior:** requesting one short target builds only its corresponding normal asset and dependency graph; it does not depend on `all` or the full release asset list. Existing filename aliases and output-file recipes are unchanged.
 - **Validation:** tested the exact GNU Make static-pattern syntax against all six target names with `make -n`; each resolved to its intended single output-file target.
 
+### 9.10 Futex/SIGSEGV trace audit (2027-01-02)
+
+- **Trace interpretation:** the final futex syscalls are still blocked when the crashing thread invokes `exit_group(4)`; strace reports them as `?` because the process is terminating. Earlier `FUTEX_WAIT` returns of `EAGAIN` and `FUTEX_WAKE` returns of zero are valid outcomes, not on their own a wakeup failure.
+- **Syscall ABI:** `src/rt/os/linux.c` uses matching `FUTEX_WAIT` (`op=0`) and `FUTEX_WAKE` (`op=1`) operations, without `FUTEX_PRIVATE_FLAG`. The unflagged operations are needed for process-shared pthread condition variables; this is not a mismatched wait/wake key.
+- **Wait/notify review:** the compiler's C++ condition-variable path links stack waiter nodes under its condition mutex, detaches and marks them before waking, and rechecks waiter state after futex returns. No specific lifetime or lost-wakeup defect was established by source review.
+- **Kernel correlation:** upstream commit `f35e3b5784221654f9cdbd6222275a7fa203f6c3` fixes a private-futex-hash resize race. This runtime uses unflagged shared futex operations, so that fix is not a direct explanation for the observed crash.
+- **Status:** no futex code changed. The previous persistent-worker stack-size ordering fix is independent and is not considered a fix for this SIGSEGV. Isolation should compare `FTLC_JOBS=1`, `FTLC_THREADS=1`, and both together, with a GDB backtrace captured before the program's SIGSEGV handler exits.
+
