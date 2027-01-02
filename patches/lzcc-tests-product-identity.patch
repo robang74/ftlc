@@ -164,7 +164,7 @@ diff --git a/tools/live/sunfall/proof/demo.sh b/tools/live/sunfall/proof/demo.sh
  sleep 4
  sed 's/ax\*ax/missing*ax/' choose.c > next.c
  mv next.c choose.c
-@@ -35,5 +35,5 @@
+@@ -35,7 +35,7 @@
  sleep 2
  sed "s/choose_NAME/choose_$tag/g" "$src/hull.c" > next.c
  mv next.c choose.c
